@@ -53,7 +53,8 @@ to_bytes() {
     numfmt --from="$from" -- "${v:-0}" 2>/dev/null || echo 0
 }
 
-# Bytes under the paths that exist, each counted once.
+# Disk space that deleting the paths frees: a hard link counts only with all its links
+# inside (uv and pnpm link their caches into venvs and node_modules).
 size_of() {
     local -a there=() p
     for p in "$@"; do
@@ -63,7 +64,9 @@ size_of() {
         echo 0
         return
     }
-    du -scb -- "${there[@]}" 2>/dev/null | tail -n 1 | cut -f1
+    find "${there[@]}" \( -type d -printf 'd\t%D:%i\t1\t%b\n' \) -o -printf 'f\t%D:%i\t%n\t%b\n' 2>/dev/null |
+        awk -F'\t' '$1 == "d" { s += $4 * 512; next } !seen[$2]++ { n[$2] = $3; b[$2] = $4 } { c[$2]++ }
+            END { for (i in n) if (c[i] >= n[i]) s += b[i] * 512; print s + 0 }'
 }
 
 # freed LABEL BYTES [DETAIL]: what a step gave back, for the summary at the end. From the
