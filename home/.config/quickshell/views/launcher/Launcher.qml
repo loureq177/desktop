@@ -183,7 +183,12 @@ ModalWindow {
 				id: content
 				Layout.fillWidth: true
 				Layout.fillHeight: true
-				Layout.preferredHeight: Math.min(root.pane.preferredHeight, Theme.listHeight)
+				Layout.preferredHeight: Math.min(root.pane.preferredHeight, root.pane.tall ? Theme.listHeight + footerRoom(36) - footerRoom(footer.visible ? footer.Layout.preferredHeight : -1) : Theme.listHeight)
+
+				// The footer with its line and spacing; -1: none.
+				function footerRoom(h: int): int {
+					return h < 0 ? 0 : column.spacing * 2 + 1 + footer.Layout.topMargin + h;
+				}
 
 				AppsPane {
 					id: apps

@@ -24,6 +24,7 @@ LauncherPane {
 	icon: editing ? "pencil" : adding ? "plus" : "keyboard"
 	placeholder: adding ? "An app, or a command to run…" : "Search keys…"
 	preferredHeight: list.preferredHeight
+	tall: true
 	error: Keybinds.lastError
 	footer: list.currentTip
 	keepFooter: !adding

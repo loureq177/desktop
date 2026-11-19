@@ -8,6 +8,8 @@ Item {
 	property string placeholder: ""
 	// As tall as the list would like to be, up to the launcher's height.
 	property int preferredHeight: 0
+	// Up to the emoji grid's height with its footer, whatever this one's footer takes.
+	property bool tall: false
 	// What the picked row does, under the list (two lines at most), or nothing.
 	property string footer: ""
 	// Room for the footer even while it is empty: a list of rows that mostly have one.

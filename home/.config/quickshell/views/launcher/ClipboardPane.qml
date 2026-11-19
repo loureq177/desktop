@@ -23,7 +23,8 @@ LauncherPane {
 
 	icon: "clipboard"
 	placeholder: "Search copied items…"
-	preferredHeight: Theme.listHeight
+	preferredHeight: Theme.listHeight * 2
+	tall: true
 
 	readonly property var items: entries.filter(e => e.preview.toLowerCase().includes(query.trim().toLowerCase()))
 	readonly property alias count: list.count

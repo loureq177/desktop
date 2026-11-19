@@ -225,10 +225,11 @@ LauncherPane {
 		var byName = (a, b) => a.label.localeCompare(b.label);
 		if (pane.q === "") {
 			var frequent = pane.apps.filter(it => Usage.score(it.usage) > 0)
-				.sort((a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b)).slice(0, list.tilesPerRow);
+				.sort((a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b)).slice(0, list.tilesPerRow)
+				.map(it => Object.assign({}, it, { subtitle: "" }));  // a tile has room for the name only
 			var heading = h => it => frequent.length > 0 ? Object.assign({ heading: h }, it) : it;
 			return (frequent.length > 0 ? [{ label: "", heading: "frequent", tiles: frequent }] : [])
-				.concat(pane.apps.slice().sort(byName).map(heading("all apps")));
+				.concat(pane.apps.filter(it => !frequent.some(f => f.usage === it.usage)).sort(byName).map(heading("all apps")));
 		}
 		// The apps, the specials and the commands, best match first, then the more used.
 		var matches = Search.rank(pane.apps.concat(pane.commands, pane.settingPages),
