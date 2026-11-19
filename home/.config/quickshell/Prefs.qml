@@ -10,11 +10,11 @@ Singleton {
 
 	readonly property var values: adapter
 	readonly property var defaults: ({
-		batteryPercent: false,
+		batteryPercent: true,
 		weather: true,
 		clock24: true,
 		clockSeconds: false,
-		clockWeekday: false,
+		clockWeekday: true,
 		// A place of one's own for the weather, by name; "" goes by the network.
 		weatherCity: "",
 		focusWallpaper: true,
