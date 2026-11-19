@@ -155,11 +155,11 @@ Rectangle {
 			Image {
 				anchors.fill: parent
 				source: root.widePicture ? notifPic.source : ""
-				sourceSize.width: 800
+				// Decoded at the size it is shown: sharper than a bigger decode scaled on the GPU.
+				sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
 				fillMode: Image.PreserveAspectCrop
 				asynchronous: true
 				cache: false
-				mipmap: true
 			}
 		}
 
