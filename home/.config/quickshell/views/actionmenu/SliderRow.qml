@@ -21,6 +21,8 @@ Rectangle {
 	// Its settings elsewhere: a "›" at the end opens them.
 	property string pageName: ""
 	signal pageRequested()
+	// Its letter, as a tile's: shown in the corner.
+	property string key: ""
 
 	Layout.fillWidth: true
 	Layout.preferredHeight: 48
@@ -149,6 +151,8 @@ Rectangle {
 
 			StyledText {
 				anchors.centerIn: parent
+				// Raised over the letter under it, as on a tile.
+				anchors.verticalCenterOffset: row.key !== "" ? -5 : 0
 				text: "›"
 				font.bold: true
 				color: pageArea.containsMouse || row.current ? Theme.textMain : Theme.textDim
@@ -170,6 +174,15 @@ Rectangle {
 				y: pageButton.height + 6
 			}
 		}
+	}
+
+	HotkeyHint {
+		anchors.right: parent.right
+		anchors.bottom: parent.bottom
+		anchors.rightMargin: 16
+		anchors.bottomMargin: 4
+		key: row.key
+		lit: row.current
 	}
 
 	// A notch of the wheel moves as far as H / L.

@@ -210,8 +210,8 @@ Drawer {
 		focus: true
 		visible: win.subView === "main"
 
-		// Enter clicks the tile, Space its badge, O opens its page (the volume's: Settings › Sound), a tile's letter = Enter,
-		// Shift + letter = Space; only moves repeat.
+		// Enter clicks the tile, Space its badge, O opens its page; the volume as a tile: Enter is Settings › Sound,
+		// Space mutes. A letter = Enter, Shift + letter = Space; only moves repeat.
 		Keys.onPressed: event => {
 			var moves = [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L, Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right];
 			if (event.isAutoRepeat && !moves.includes(event.key))
@@ -237,7 +237,7 @@ Drawer {
 			case Qt.Key_Enter:
 			case Qt.Key_Space:
 				if (win.navRow === 0)
-					Audio.toggleMute();
+					event.key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
 				else if (tile)
 					event.key === Qt.Key_Space ? tile.flip() : tile.open();
 				break;
@@ -248,6 +248,11 @@ Drawer {
 					tile.open();
 				break;
 			default:
+				if (event.key === volRow.key.charCodeAt(0)) {
+					win.navRow = 0;
+					(event.modifiers & Qt.ShiftModifier) ? Audio.toggleMute() : volRow.pageRequested();
+					break;
+				}
 				tile = win.tiles.find(t => t.key !== "" && event.key === t.key.charCodeAt(0));
 				if (!tile)
 					return;
@@ -347,6 +352,7 @@ Drawer {
 			value: Audio.volume
 			iconInteractive: true
 			wheelStep: 2
+			key: "S"
 			onSelectRequested: win.navRow = 0
 			onIconClicked: Audio.toggleMute()
 			onScrubbed: v => Audio.setVolume(v)
