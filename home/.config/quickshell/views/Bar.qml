@@ -813,8 +813,8 @@ PanelWindow {
 				BatteryIcon {
 					id: batteryIcon
 					anchors.verticalCenter: parent.verticalCenter
-					// One colour at a time: running low comes first, then keep awake.
-					color: Modes.awake && !Battery.critical ? Theme.accentBlue : Battery.color
+					// One colour at a time: the charger, running low, then keep awake.
+					color: Modes.awake && !Battery.plugged && !Battery.low ? Theme.accentBlue : Battery.color
 					percent: Prefs.values.batteryPercent
 				}
 			}

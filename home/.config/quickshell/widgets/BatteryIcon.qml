@@ -2,7 +2,7 @@ import ".."
 import QtQuick
 
 // The charge at a glance; with `percent`, its number inside the battery.
-// Below 15% the empty part glows too. Nothing on a machine without a battery.
+// At 10% and below the empty part glows too. Nothing on a machine without a battery.
 Item {
 	id: root
 

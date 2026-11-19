@@ -22,10 +22,13 @@ Singleton {
 	readonly property bool full: status === "Full"
 	readonly property bool charging: status === "Charging"
 	readonly property bool onBattery: status === "Discharging"
-	readonly property bool critical: !charging && !full && percent < 15
-	// Green on the charger, red once it runs short; no yellow step between.
-	readonly property color color: charging || full ? Theme.accentGreen
+	// On the charger, battery care's "Not charging" too: the charger's event shows at once.
+	readonly property bool plugged: charging || full || status === "Not charging"
+	readonly property bool critical: !plugged && percent <= 10
+	readonly property bool low: !plugged && percent <= 30
+	readonly property color color: plugged ? Theme.accentGreen
 		: critical ? Theme.critical
+		: low ? Theme.warning
 		: Theme.textMain
 
 	// "2 h 10 min", or "" while UPower does not know yet.
