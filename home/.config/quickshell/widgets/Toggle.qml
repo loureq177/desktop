@@ -8,13 +8,14 @@ Rectangle {
 	property bool on: false
 	// Clickable on its own; in a row the row takes the click.
 	property bool interactive: false
+	property color tone: Theme.accentBlue
 	signal toggled()
 
 	implicitWidth: 36
 	implicitHeight: 20
 	radius: height / 2
-	color: on ? Theme.accentBlue : Theme.track
-	border.color: on ? Theme.accentBlue : Theme.tileBorderHover
+	color: on ? tone : Theme.track
+	border.color: on ? tone : Theme.tileBorderHover
 	border.width: 1
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }

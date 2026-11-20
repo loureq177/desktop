@@ -94,6 +94,7 @@ Drawer {
 		}
 
 		Layout.fillWidth: true
+		Layout.columnSpan: win.tiles.length % 2 === 1 && win.tiles[win.tiles.length - 1] === tile ? 2 : 1
 		Layout.preferredHeight: 76
 		radius: Theme.roundingElement
 		color: active ? Theme.tint(tint) : Theme.glass(Theme.bgMain)
@@ -354,6 +355,7 @@ Drawer {
 			Tile {
 				key: "A"
 				command: "awake"
+				subtitle: active ? "Screen stays on" : ""
 			}
 		}
 	}

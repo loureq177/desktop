@@ -34,7 +34,7 @@ compromise on functionality.
     - Open windows under `SUPER + O`: a list of the launcher, every window with a
       live picture, on any workspace; also a right-click on the launcher's icon
     - Weather module, for where the network is or a town set in Settings
-    - Memory on the bar above 70%, always in Actions
+    - Memory on the bar above 70%
     - Tray: the apps running in the background (Discord, Steam)
 - **Hyprlock**: password
 - **Github theme**: `~/.config/ui/ui.toml`, change it with `apply-ui`: the shell,

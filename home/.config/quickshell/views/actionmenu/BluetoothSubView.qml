@@ -140,7 +140,7 @@ DeviceList {
 		id: nameCard
 		visible: root.prompting
 		title: "New name for “" + (root.renaming?.name ?? "") + "”"
-		acceptText: "Save (Enter)"
+		acceptText: "Save"
 		onAccepted: root.saveRename()
 		onCancelled: root.closeRename()
 

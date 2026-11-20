@@ -10,7 +10,7 @@ Rectangle {
 
 	property string title: ""
 	property string acceptText: ""
-	property string cancelText: "Cancel (Esc)"
+	property string cancelText: "Cancel"
 	property bool busy: false
 	default property alias content: fields.data
 

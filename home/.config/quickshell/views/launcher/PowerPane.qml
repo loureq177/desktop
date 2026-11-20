@@ -9,6 +9,8 @@ LauncherPane {
 	icon: "power"
 	placeholder: "Search the power menu…"
 	preferredHeight: list.preferredHeight
+	footer: list.currentTip
+	keepFooter: list.count > 0
 
 	function step(delta: int, repeat: bool): void {
 		list.step(delta, repeat);
@@ -32,6 +34,7 @@ LauncherPane {
 			label: c.name,
 			lineIcon: c.icon,
 			keywords: c.keywords,
+			tooltip: c.desc ?? "",
 			confirm: c.confirm,
 			chord: c.bind ? Keybinds.chordFor(c.bind) : "",
 			run: c.run

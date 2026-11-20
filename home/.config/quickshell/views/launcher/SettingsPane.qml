@@ -28,6 +28,7 @@ LauncherPane {
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : "pencil"
 	grid: mode !== "type"
+	editable: mode !== "arrange"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
 		: mode === "choose" ? "Pick " + editing.label.toLowerCase() + (editing.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "A value for " + editing.label.toLowerCase() + range(editing)
@@ -36,9 +37,12 @@ LauncherPane {
 		: "Search settings…"
 	preferredHeight: mode === "arrange" ? 380 : list.preferredHeight
 	error: Settings.lastError
-	footer: mode === "arrange" ? "" : list.currentTip
-	// The lines under the list stay while a page is open: the list does not jump from row to row.
-	keepFooter: mode === "browse" && (section !== "" || q !== "")
+	footer: mode === "arrange" ? ""
+		: mode === "type" ? [editing?.desc || "", "Enter: apply" + range(editing) + " · Esc: cancel"].filter(t => t !== "").join("\n")
+		: mode === "choose" ? (editing?.desc || "")
+		: list.currentTip
+	// The lines under the list stay while rows are shown: the list does not jump from row to row.
+	keepFooter: (mode === "browse" && list.count > 0) || mode === "type"
 	canGoBack: mode !== "browse" || section !== ""
 
 	function score(e: var): int {
@@ -216,6 +220,8 @@ LauncherPane {
 			});
 		Settings.lastError = "";
 		pane.queryRequested(mode === "type" ? (e.kind === "color" && e.source === "hyprland" ? Settings.hyprColorInput(String(e.value)) : String(e.value)) : "");
+		if (mode === "type")
+			Qt.callLater(() => pane.selectAllRequested());
 	}
 
 	function pick(value: var): void {
@@ -244,11 +250,17 @@ LauncherPane {
 
 	// The pages, what was changed here first.
 	function pageRows(): var {
-		var rows = Settings.pages.map(p => Object.assign(page(p.label, p.icon, openPage(p.key)), { pageKey: p.key }));
+		var rows = Settings.pages.map(p => Object.assign(page(p.label, p.icon, openPage(p.key)), { pageKey: p.key, chevron: true, tooltip: p.desc ?? "" }));
 		if (changedEntries.length > 0)
-			rows.unshift(Object.assign(page("Changed settings", "pencil", openPage("changed")), { pageKey: "changed", subtitle: String(changedEntries.length) }));
+			rows.unshift(Object.assign(page("Changed settings", "pencil", openPage("changed")), { pageKey: "changed", subtitle: String(changedEntries.length), chevron: true, tooltip: "Every setting changed here; Ctrl+R undoes one" }));
 		return rows;
 	}
+
+	// Quick jumps to network & Bluetooth pages when searching Settings.
+	readonly property var actionLinks: [
+		{ label: "Wi-Fi", subtitle: "Actions › Wi-Fi", lineIcon: "wifi", chevron: true, keywords: "wifi wireless internet network", tooltip: "Choose or manage Wi-Fi networks", run: () => { Panels.open("actions", "wifi"); return false; } },
+		{ label: "Bluetooth", subtitle: "Actions › Bluetooth", lineIcon: "bluetooth", chevron: true, keywords: "bluetooth headphones devices pair", tooltip: "Pair and connect Bluetooth devices", run: () => { Panels.open("actions", "bluetooth"); return false; } }
+	]
 
 	// What a page has besides its settings, when nothing is typed.
 	function extraRows(): var {
@@ -259,9 +271,9 @@ LauncherPane {
 			}), { confirm: "undo all", tooltip: "Every setting changed here back as it was" })];
 		if (section === "keyboard")
 			return [Object.assign(page("Shortcuts", "keyboard", () => {
-				Panels.open("launcher", "keys");
+				Panels.open("launcher", "keys:settings");
 				return false;
-			}), { tooltip: "See, change, remove or add shortcuts" })];
+			}), { chevron: true, tooltip: "See, change, remove or add shortcuts" })];
 		return [];
 	}
 
@@ -333,7 +345,8 @@ LauncherPane {
 			var shown = pane.mode === "type" || pane.mode === "arrange" ? [pane.editing] : Search.rank(all, e => pane.score(e));
 			// On a page, with nothing typed, what it has besides its settings.
 			var pages = pane.mode === "browse" && pane.section !== "" && pane.q === "" ? pane.extraRows() : [];
-			return pages.concat(shown.map(e => ({
+			var links = pane.mode === "browse" && pane.section === "" && pane.q !== "" ? Search.rank(pane.actionLinks, l => Search.itemScore(l, pane.q)) : [];
+			return links.concat(pages, shown.map(e => ({
 				label: e.label,
 				subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
 				tooltip: pane.mode === "browse" ? () => pane.tooltip(e) : "",

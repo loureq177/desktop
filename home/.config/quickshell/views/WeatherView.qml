@@ -98,8 +98,44 @@ Drawer {
 				id: heroRight
 				anchors.right: parent.right
 				anchors.verticalCenter: parent.verticalCenter
-				spacing: 8
+				spacing: 10
 
+				// The forecast's place: a click opens its setting in Desktop.
+				Item {
+					anchors.right: parent.right
+					visible: Weather.location !== ""
+					width: locRow.implicitWidth
+					height: locRow.implicitHeight
+
+					Row {
+						id: locRow
+						spacing: 5
+
+						LineIcon {
+							anchors.verticalCenter: parent.verticalCenter
+							name: "map-pin"
+							size: 13
+							color: locArea.containsMouse ? Theme.accentBlue : Theme.textDim
+						}
+
+						StyledText {
+							anchors.verticalCenter: parent.verticalCenter
+							text: Weather.location
+							font.pixelSize: Theme.fontSizeSmall
+							font.bold: true
+							color: locArea.containsMouse ? Theme.textMain : Theme.textDim
+						}
+					}
+
+					MouseArea {
+						id: locArea
+						anchors.fill: parent
+						anchors.margins: -4
+						hoverEnabled: true
+						cursorShape: Qt.PointingHandCursor
+						onClicked: Panels.open("launcher", "settings:desktop")
+					}
+				}
 
 				Row {
 					anchors.right: parent.right
@@ -383,11 +419,12 @@ Drawer {
 					readonly property bool more: modelData.side < 0 ? hourly.moreLeft : hourly.moreRight
 
 					x: modelData.side < 0 ? 0 : hourly.width - width
-					y: 10
+					// Centered on the chart curve, clear of the hour labels and weather icons above.
+					y: 86
 					implicitWidth: Theme.controlHeightSmall
 					implicitHeight: Theme.controlHeightSmall
 					icon: modelData.icon
-					outlined: false
+					outlined: true
 					opacity: more ? 1 : 0
 					visible: opacity > 0
 					onClicked: hourly.page(modelData.side)

@@ -583,22 +583,37 @@ PanelWindow {
 			}
 		}
 
+		Confirm {
+			id: timerStopConfirm
+		}
+
 		// The timer's time left, as the OSD draws a level; the OSD takes its place for the moment.
+		// Click twice (or right-click) to stop the timer.
 		BarCountdown {
 			wanted: Modes.timerLeft > 0 && Bars.osdScreen !== bar.screenName
 			secondsLeft: Modes.timerLeft
 			total: Modes.timerEnd - Modes.timerStart
 			icon: "timer"
 			tone: Theme.accentBlue
+			armed: timerStopConfirm.armed !== ""
+			overrideText: armed ? "Click again to stop" : ""
+			onActivated: {
+				if (timerStopConfirm.ask("timer", true))
+					Commands.script("timer stop");
+			}
+			onRightClicked: Commands.script("timer stop")
 		}
 
 		// Focus that ends on its own counts down there too, while the timer is off.
+		// Click opens Focus controls; right-click turns Focus off.
 		BarCountdown {
 			wanted: Notifications.focusLeft > 0 && Modes.timerLeft === 0 && Bars.osdScreen !== bar.screenName
 			secondsLeft: Notifications.focusLeft
 			total: (Notifications.dndUntil - Notifications.dndFrom) / 1000
 			icon: "bell-off"
 			tone: Theme.warning
+			onActivated: Panels.toggle("actions", "focus")
+			onRightClicked: Notifications.dnd = false
 		}
 
 		// What comes and goes stands first: the row grows to the left, so the rest stays put.

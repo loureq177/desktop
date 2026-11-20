@@ -30,6 +30,8 @@ FocusScope {
 			Modes.setNightLightKelvin(Math.max(strongest, Modes.nightLightKelvin - 100));
 		} else if (key === Qt.Key_Space || key === Qt.Key_N) {
 			event.isAutoRepeat || Modes.toggleNightLight();
+		} else if (key === Qt.Key_O) {
+			event.isAutoRepeat || Panels.open("launcher", "settings:desktop");
 		} else if (ListNav.back(event)) {
 			root.backRequested();
 		} else {
@@ -49,6 +51,7 @@ FocusScope {
 			title: "Night light"
 			subtitle: "From " + Settings.clockLabel(Modes.nightStart) + " to " + Settings.clockLabel(Modes.dayStart)
 			enabledState: Modes.nightLight
+			tone: Theme.warning
 			toggleKey: "N"
 			onBackClicked: root.backRequested()
 			onToggleClicked: Modes.toggleNightLight()
@@ -61,15 +64,18 @@ FocusScope {
 		}
 
 		SliderRow {
-			current: true
+			current: false
 			icon: "moon"
 			label: Modes.nightLightStrength + "%"
 			ready: true
 			muted: !Modes.nightLight
+			tone: Theme.warning
 			value: root.strength
 			iconInteractive: true
 			onIconClicked: Modes.toggleNightLight()
 			onScrubbed: v => root.setStrength(v)
+			pageName: "Night light schedule"
+			onPageRequested: Panels.open("launcher", "settings:desktop")
 		}
 	}
 }

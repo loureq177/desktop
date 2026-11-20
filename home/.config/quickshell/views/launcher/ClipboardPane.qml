@@ -22,9 +22,13 @@ LauncherPane {
 	property bool expanded: false
 
 	icon: "clipboard"
-	placeholder: "Search the clipboard…"
+	placeholder: expanded ? "Preview" : "Search the clipboard…"
+	canGoBack: expanded
+	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
 	tall: true
+	footer: expanded ? "Enter: paste · ↑↓: next or previous · Delete: remove · Esc: back"
+		: count > 0 ? "Tab: preview · Enter: paste · Delete: remove" : ""
 
 	readonly property var items: entries.filter(e => e.preview.toLowerCase().includes(query.trim().toLowerCase()))
 	readonly property alias count: list.count
@@ -472,12 +476,34 @@ LauncherPane {
 		Row {
 			anchors.top: parent.top
 			anchors.right: parent.right
-			anchors.margins: 6
-			spacing: 2
+			anchors.margins: 8
+			spacing: 6
+
+			TextButton {
+				primary: true
+				implicitHeight: Theme.controlHeightSmall
+				text: "Paste"
+				onClicked: pane.activate()
+			}
+
+			IconButton {
+				icon: "trash"
+				iconSize: 14
+				outlined: false
+				danger: true
+				implicitWidth: Theme.controlHeightSmall
+				implicitHeight: Theme.controlHeightSmall
+				onClicked: {
+					if (pane.current)
+						pane.remove(pane.current);
+				}
+			}
 
 			CloseButton {
 				icon: "x"
 				danger: false
+				implicitWidth: Theme.controlHeightSmall
+				implicitHeight: Theme.controlHeightSmall
 				onClicked: pane.expanded = false
 			}
 		}
@@ -514,15 +540,21 @@ LauncherPane {
 				flickable: wholeFlick
 			}
 
-			StyledText {
+			TextEdit {
 				id: wholeText
 				width: wholeFlick.width - (wholeFlick.ScrollBar.vertical.visible ? 10 : 0)
-				wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-				textFormat: Text.PlainText
+				readOnly: true
+				selectByMouse: true
+				wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
+				textFormat: TextEdit.PlainText
 				text: (!pane.current ? "" : whole.decoded ? pane.decodedText : whole.snip?.text ?? pane.current.preview).replace(/\t/g, "    ")
 				onTextChanged: wholeFlick.contentY = 0
-				mono: true
+				font.family: Theme.fontMono
 				font.pixelSize: Theme.fontSizeSmall
+				color: Theme.textMain
+				selectionColor: Theme.accentBlue
+				selectedTextColor: Theme.bgMain
+				renderType: Text.NativeRendering
 			}
 		}
 	}

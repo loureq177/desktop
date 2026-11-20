@@ -114,9 +114,6 @@ FocusScope {
 	}
 	onVisibleChanged: {
 		if (visible) {
-			// The page is for the devices: opening it turns the radio on.
-			if (!radioOn)
-				radioToggled();
 			errorMessage = "";
 			currentKey = items[0]?.key ?? "";
 			list.currentIndex = 0;
@@ -145,7 +142,7 @@ FocusScope {
 			return;
 		}
 		var key = event.key;
-		if (key === Qt.Key_Space || key === radioKey) {
+		if (key === Qt.Key_Space || key === radioKey || (!radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter))) {
 			event.isAutoRepeat || root.radioToggled();
 		} else if (key === Qt.Key_X || key === Qt.Key_Delete) {
 			event.isAutoRepeat || forget(currentItem);

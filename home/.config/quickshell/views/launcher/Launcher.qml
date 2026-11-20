@@ -11,8 +11,8 @@ ModalWindow {
 	property string scope: "apps"
 	readonly property var panes: ({ apps: apps, windows: windows, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings, power: power })
 	readonly property var pane: panes[scope]
-	// After the apps, in the order of their buttons.
-	readonly property var lists: ["windows", "clipboard", "emoji", "keys", "settings", "power"]
+	// The lists, in the order of their buttons.
+	readonly property var lists: ["apps", "windows", "clipboard", "emoji", "keys", "settings", "power"]
 
 	shown: Panels.active === "launcher"
 	onDismissRequested: Panels.close("launcher")
@@ -56,6 +56,10 @@ ModalWindow {
 		function onQueryRequested(text) {
 			search.text = text;
 			search.focusInput();
+		}
+		function onSelectAllRequested() {
+			search.focusInput();
+			search.selectAll();
 		}
 	}
 
@@ -113,6 +117,7 @@ ModalWindow {
 				Layout.fillWidth: true
 				icon: root.pane.canGoBack ? "arrow-left" : root.pane.icon
 				iconClickable: root.pane.canGoBack
+				editable: root.pane.editable
 				placeholder: root.pane.placeholder
 				leftRightNavigate: root.pane.grid
 
@@ -131,7 +136,7 @@ ModalWindow {
 				onSteppedColumn: (delta, repeat) => root.pane.stepColumn(delta, repeat)
 				onTabbed: (delta, repeat) => root.pane.tab(delta, repeat)
 				onSwitched: delta => {
-					var order = ["apps"].concat(root.lists);
+					var order = root.lists;
 					Panels.open("launcher", order[(order.indexOf(root.scope) + delta + order.length) % order.length]);
 				}
 				onErased: {
@@ -139,15 +144,14 @@ ModalWindow {
 						Panels.open("launcher", "apps");
 				}
 
-				// The other lists, the open one in blue: a click on it goes back to its start, or
-				// from there to the apps.
+				// The lists, the open one in blue: a click switches to it, or back to its start / apps.
 				Repeater {
 					model: root.lists
 
 					delegate: IconButton {
 						id: listButton
 						required property string modelData
-						readonly property var command: Commands.get(modelData)
+						readonly property var command: modelData === "apps" ? ({ name: "Apps & search", icon: "search", bind: "Essential: Launcher" }) : Commands.get(modelData)
 						readonly property string chord: Keybinds.chordFor(command.bind)
 						readonly property bool open: root.scope === modelData
 
@@ -160,7 +164,7 @@ ModalWindow {
 						onClicked: {
 							if (!open)
 								Panels.open("launcher", modelData);
-							else if (!root.pane.home())
+							else if (!root.pane.home() && modelData !== "apps")
 								Panels.open("launcher", "apps");
 							search.focusInput();
 						}

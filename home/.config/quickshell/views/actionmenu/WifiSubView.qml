@@ -325,7 +325,7 @@ DeviceList {
 		id: shareCard
 		visible: root.shareItem !== null
 		title: "Share “" + (root.shareItem?.name ?? "") + "”"
-		cancelText: "Close (Esc)"
+		cancelText: "Close"
 		onCancelled: root.closeShare()
 
 		Item {
@@ -374,7 +374,7 @@ DeviceList {
 		visible: root.promptItem !== null
 		title: (root.enterprise ? "Sign in to “" : "Enter password for “") + (root.promptItem?.name ?? "") + "”"
 		busy: root.isPending(root.promptItem)
-		acceptText: busy ? (root.enterprise ? "Signing in…" : "Connecting…") : (root.enterprise ? "Sign in (Enter)" : "Connect (Enter)")
+		acceptText: busy ? (root.enterprise ? "Signing in…" : "Connecting…") : (root.enterprise ? "Sign in" : "Connect")
 		onAccepted: root.submitPassword()
 		onCancelled: root.closePrompt()
 

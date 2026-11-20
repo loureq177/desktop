@@ -173,7 +173,7 @@ do
 	bind("SHIFT + code:642", "Screenshot of the screen", exec("~/.local/bin/screenshot fullscreen"))
 	bind("SUPER + D", "Dictation", exec("~/.local/bin/dictation"))
 	-- Right Control tapped alone (kanata.kbd in .files sends F19: F20 is XF86AudioMicMute to XKB).
-	bind("F19", "Dictation", exec("~/.local/bin/dictation"))
+	bind("F19", "Dictation (Right Ctrl)", exec("~/.local/bin/dictation"))
 	-- Only while dictation runs: the script turns it on and off (M.dictation_cancel).
 	local cancel = bind("escape", "Cancel dictation", exec("~/.local/bin/dictation cancel"))
 	if cancel then

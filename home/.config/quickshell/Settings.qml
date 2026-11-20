@@ -41,15 +41,15 @@ Singleton {
 	// The pages of the first list, their headings in order. What has no place of its own
 	// (curated, uiMeta) is in Advanced, by Hyprland's section.
 	readonly property var pages: [
-		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement" },
-		{ key: "sound", label: "Sound", icon: "volume-2" },
-		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar clock", subs: ["Top bar", "Clock", "Weather", "Night light", "Focus", "Launcher"] },
-		{ key: "windows", label: "Windows", icon: "app-window" },
-		{ key: "keyboard", label: "Keyboard", icon: "keyboard", subs: ["", "Typing"] },
-		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", subs: ["Mouse", "Touchpad", "Pointer"] },
-		{ key: "idle", label: "Idle & sleep", icon: "hourglass" },
-		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options" }
+		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
+		{ key: "sound", label: "Sound", icon: "volume-2", desc: "Output and input devices, volume and mute" },
+		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar clock", desc: "Top bar, clock, weather, night light, Focus and hidden apps", subs: ["Top bar", "Clock", "Weather", "Night light", "Focus", "Launcher"] },
+		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
+		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
+		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
+		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power suspend lock", desc: "Lock, screen off, sleep timeouts and battery care", subs: ["Timeouts", "Battery"] },
+		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors, lock screen and every Hyprland option" }
 	]
 
 	function page(key: string): var {
@@ -82,23 +82,23 @@ Singleton {
 		"animations:enabled": { section: "appearance", sub: "Effects", label: "Animations", icon: "activity", desc: "Windows and workspaces move instead of jumping" },
 		"input:kb_layout": { section: "keyboard", label: "Layout", icon: "languages", desc: "What the keys type" },
 		"input:kb_variant": { section: "keyboard", label: "Layout variant", icon: "languages", desc: "A variant of the layout as XKB names it (intl, dvorak); empty for none" },
-		"input:repeat_delay": { section: "keyboard", sub: "Typing", label: "Repeat after", icon: "clock", unit: "ms", desc: "How long a key is held before it repeats" },
-		"input:repeat_rate": { section: "keyboard", sub: "Typing", label: "Repeat speed", icon: "repeat", unit: "/s", desc: "Repeats a second while a key is held" },
+		"input:repeat_delay": { section: "keyboard", sub: "Typing", label: "Repeat after", icon: "clock", unit: "ms", min: 100, max: 1000, step: 25, desc: "How long a key is held before it repeats" },
+		"input:repeat_rate": { section: "keyboard", sub: "Typing", label: "Repeat speed", icon: "repeat", unit: "/s", min: 1, max: 100, step: 5, desc: "Repeats a second while a key is held" },
 		"input:numlock_by_default": { section: "keyboard", sub: "Typing", label: "Num Lock on at start", icon: "keyboard" },
 		"input:sensitivity": { section: "mouse", sub: "Mouse", label: "Pointer speed", icon: "gauge", desc: "Slower below 0, faster above; the touchpad's too" },
 		"input:accel_profile": { section: "mouse", sub: "Mouse", label: "Acceleration", icon: "mouse-pointer-2",
 			choices: [["", "Default"], ["adaptive", "Faster as it moves faster"], ["flat", "The same at any speed"]] },
 		"input:natural_scroll": { section: "mouse", sub: "Mouse", label: "Natural scrolling", icon: "arrow-down-up", desc: "The page moves with the wheel, as on a phone" },
-		"input:scroll_factor": { section: "mouse", sub: "Mouse", label: "Scroll speed", icon: "mouse", unit: "×" },
+		"input:scroll_factor": { section: "mouse", sub: "Mouse", label: "Scroll speed", icon: "mouse", unit: "×", min: 0.2, max: 5, step: 0.1 },
 		"input:left_handed": { section: "mouse", sub: "Mouse", label: "Left-handed", icon: "mouse", desc: "The buttons swapped" },
 		"input:touchpad:natural_scroll": { section: "mouse", sub: "Touchpad", label: "Natural scrolling", icon: "arrow-down-up", desc: "The page moves with the fingers, as on a phone" },
 		"input:touchpad:tap-to-click": { section: "mouse", sub: "Touchpad", label: "Tap to click", icon: "hand", desc: "One finger clicks, two right-click, three middle-click" },
 		"input:touchpad:tap-and-drag": { section: "mouse", sub: "Touchpad", label: "Tap and drag", icon: "hand", desc: "A tap, then hold and move, drags" },
 		"input:touchpad:disable_while_typing": { section: "mouse", sub: "Touchpad", label: "Off while typing", icon: "keyboard" },
 		"input:touchpad:clickfinger_behavior": { section: "mouse", sub: "Touchpad", label: "Two fingers to right-click", icon: "hand", desc: "A press with two fingers right-clicks, with three middle-clicks, instead of the pad's corners" },
-		"input:touchpad:scroll_factor": { section: "mouse", sub: "Touchpad", label: "Scroll speed", icon: "gauge", unit: "×" },
+		"input:touchpad:scroll_factor": { section: "mouse", sub: "Touchpad", label: "Scroll speed", icon: "gauge", unit: "×", min: 0.2, max: 5, step: 0.1 },
 		"cursor:hide_on_key_press": { section: "mouse", sub: "Pointer", label: "Hide while typing", icon: "mouse-pointer-2", desc: "Back as the mouse moves" },
-		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", unit: "s", desc: "Time without a move before it hides; 0 never" }
+		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", unit: "s", min: 0, max: 60, step: 1, desc: "Time without a move before it hides; 0 never" }
 	})
 
 	readonly property var hyprIcons: ({
@@ -238,9 +238,9 @@ Singleton {
 			kind: kind,
 			value: current,
 			defaultValue: o.default,
-			min: typeof o.min === "number" ? o.min : null,
-			max: typeof o.max === "number" ? o.max : null,
-			step: float ? (o.max - o.min > 10 ? 0.5 : 0.05) : 1,
+			min: cur?.min !== undefined ? cur.min : (typeof o.min === "number" ? o.min : null),
+			max: cur?.max !== undefined ? cur.max : (typeof o.max === "number" ? o.max : null),
+			step: cur?.step !== undefined ? cur.step : (float ? (o.max - o.min > 10 ? 0.5 : 0.05) : 1),
 			choices: choices,
 			icon: cur?.icon ?? hyprIcons[parts[0]] ?? "code"
 		};
@@ -298,6 +298,23 @@ Singleton {
 			icon: "sun",
 			apply: v => Brightness.setPercent(v)
 		}];
+		var activeMonitors = root.monitors.filter(m => m.x > -10000);
+		var hasSavedPos = Object.values(root.savedDisplays).some(d => d.position !== undefined);
+		var arrangementEntry = activeMonitors.length > 1 || hasSavedPos ? [{
+			id: "display:arrangement",
+			source: "display",
+			name: "Arrangement",
+			group: "Displays",
+			section: "displays",
+			sub: "",
+			label: "Arrangement",
+			desc: "Where the screens stand to each other",
+			keywords: "monitors screens layout position arrange",
+			kind: "arrange",
+			fields: ["position"],
+			value: activeMonitors.slice().sort((a, b) => a.x - b.x || a.y - b.y).map(m => displayName(m)).join(" · "),
+			icon: "layout-grid"
+		}] : [];
 		// The backlight with its panel off (lid closed) last, under the panel's name.
 		return root.monitors.reduce((list, m) => {
 			var output = displayOutput(m);
@@ -370,21 +387,7 @@ Singleton {
 					apply: v => root.setDisplay(m, { vrr: v })
 				})
 			]);
-		}, [{
-			id: "display:arrangement",
-			source: "display",
-			name: "Arrangement",
-			group: "Displays",
-			section: "displays",
-			sub: "",
-			label: "Arrangement",
-			desc: "Where the screens stand to each other",
-			keywords: "monitors screens layout position arrange",
-			kind: "arrange",
-			fields: ["position"],
-			value: root.monitors.filter(m => m.x > -10000).slice().sort((a, b) => a.x - b.x || a.y - b.y).map(m => displayName(m)).join(" · "),
-			icon: "layout-grid"
-		}]).concat(root.monitors.some(m => builtIn(m)) ? [] : brightness({ name: "eDP" }));
+		}, arrangementEntry).concat(root.monitors.some(m => builtIn(m)) ? [] : brightness({ name: "eDP" }));
 	}
 
 	readonly property var audioEntries: {
@@ -526,15 +529,20 @@ Singleton {
 		["sleep_ac_after", "Sleep plugged in after", "plug"]
 	].filter(([key]) => root.idleDefaults[key] !== undefined).map(([key, label, icon]) => {
 		var value = root.idleSaved[key] ?? root.idleDefaults[key];
-		var times = [60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600, 7200];
+		var times = [60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 14400];
 		return {
-			id: "idle:" + key, source: "idle", key: key, name: label, section: "idle", sub: "", group: "Idle & sleep",
+			id: "idle:" + key, source: "idle", key: key, name: label, section: "idle", sub: "Timeouts", group: "Idle & sleep",
 			label: label, desc: "Without input; Keep awake in Actions holds it off", keywords: "timeout suspend lock screen saver",
 			kind: "enum", value: value, icon: icon,
 			choices: times.concat(times.includes(value) ? [] : [value]).sort((a, b) => a - b).map(t => ({ label: duration(t), value: t })),
 			apply: v => root.setIdle(key, v)
 		};
-	})
+	}).concat(Modes.batteryCareSupported ? [{
+		id: "power:batterycare", source: "power", name: "Battery care", section: "idle", sub: "Battery", group: "Idle & sleep › Battery",
+		label: "Battery care", desc: "Stops charging short of full to preserve battery health", keywords: "battery charge limit threshold conservation",
+		kind: "bool", value: Modes.batteryCare, icon: "battery-medium",
+		apply: () => Commands.script("battery-care")
+	}] : [])
 
 	readonly property var entries: displayEntries.concat(audioEntries, wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
@@ -609,7 +617,9 @@ Singleton {
 		var n = Number(t.replace(",", "."));
 		if (t === "" || isNaN(n))
 			return undefined;
-		return clamp(e, e.kind === "int" ? Math.round(n) : n);
+		if ((e.min !== null && e.min !== undefined && n < e.min) || (e.max !== null && e.max !== undefined && n > e.max))
+			return undefined;
+		return e.kind === "int" ? Math.round(n) : Number(n.toFixed(4));
 	}
 
 	function clamp(e: var, n: real): real {

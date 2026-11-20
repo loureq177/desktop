@@ -12,6 +12,7 @@ Rectangle {
 	property bool ready: false
 	property bool muted: false
 	property real value: 0
+	property color tone: Theme.accentBlue
 	property bool iconInteractive: false
 	signal selectRequested()
 	signal iconClicked()
@@ -53,16 +54,16 @@ Rectangle {
 			Layout.preferredWidth: 40
 			Layout.preferredHeight: 40
 			radius: Theme.roundingSubtle
-			color: iconArea.containsMouse ? Theme.hoverBg : "transparent"
+			color: row.iconInteractive && iconArea.containsMouse ? Theme.hoverBg : "transparent"
 			border.color: iconArea.containsMouse ? Theme.tileBorderHover : Theme.tileBorder
-			border.width: 1
+			border.width: row.iconInteractive ? 1 : 0
 			opacity: row.ready ? 1.0 : 0.4
 
 			LineIcon {
 				anchors.centerIn: parent
 				name: row.icon
 				size: 22
-				color: row.muted ? Theme.textDim : Theme.accentBlue
+				color: row.muted ? Theme.textDim : row.tone
 			}
 
 			MouseArea {
@@ -108,7 +109,7 @@ Rectangle {
 					anchors.bottom: parent.bottom
 					width: parent.width * Math.max(0, Math.min(100, row.value)) / 100
 					radius: parent.radius
-					color: row.muted ? Theme.textDim : Theme.accentBlue
+					color: row.muted ? Theme.textDim : row.tone
 
 					Behavior on color {
 						ColorAnimation { duration: Theme.animFast }
@@ -137,6 +138,11 @@ Rectangle {
 			mono: true
 			font.pixelSize: Theme.fontSizeSmall
 			font.bold: true
+		}
+
+		HotkeyHint {
+			key: row.key
+			lit: row.current
 		}
 
 		// Kept empty on a row without a page: the tracks line up.
@@ -171,15 +177,6 @@ Rectangle {
 				y: pageButton.height + 6
 			}
 		}
-	}
-
-	HotkeyHint {
-		anchors.right: parent.right
-		anchors.bottom: parent.bottom
-		anchors.rightMargin: 10
-		anchors.bottomMargin: 2
-		key: row.key
-		lit: row.current
 	}
 
 	// A notch of the wheel moves as far as H / L.

@@ -20,6 +20,8 @@ LauncherPane {
 	// The row to select again once Hyprland's binds come back, or -1; or by its id.
 	property int kept: -1
 	property string keptId: ""
+	// Set when opened from Settings › Keyboard › Shortcuts so Esc returns there.
+	property string returnTo: ""
 
 	icon: editing ? "pencil" : adding ? "plus" : "keyboard"
 	placeholder: adding ? "An app, or a command to run…" : "Search shortcuts…"
@@ -28,7 +30,7 @@ LauncherPane {
 	error: Keybinds.lastError
 	footer: list.currentTip
 	keepFooter: !adding
-	canGoBack: adding || editing !== null
+	canGoBack: adding || editing !== null || returnTo !== ""
 
 	function step(delta: int, repeat: bool): void {
 		list.step(delta, repeat);
@@ -38,13 +40,22 @@ LauncherPane {
 		list.activate();
 	}
 
+	function openSection(origin: string): void {
+		returnTo = origin === "settings" ? "settings:keyboard" : "";
+	}
+
 	function back(): bool {
-		if (editing)
+		if (editing) {
 			stop();
-		else if (adding)
+		} else if (adding) {
 			leaveAdding();
-		else
+		} else if (returnTo !== "") {
+			var dest = returnTo;
+			returnTo = "";
+			Panels.open("launcher", dest);
+		} else {
 			return false;
+		}
 		return true;
 	}
 
@@ -72,6 +83,7 @@ LauncherPane {
 		Keybinds.lastError = "";
 		removal.reset();
 		adding = false;
+		returnTo = "";
 		list.rewind();
 	}
 
@@ -79,6 +91,7 @@ LauncherPane {
 		stop();
 		removal.reset();
 		adding = false;
+		returnTo = "";
 	}
 
 	// Where the row comes from, then what can be done with it: each in that form.
@@ -101,6 +114,7 @@ LauncherPane {
 		"Windows: Move window to workspace": "move", "Windows: Close window": "x", "Windows: Kill window": "circle-x",
 		"Windows: Toggle fullscreen": "maximize", "Windows: Toggle window split": "columns-2", "Windows: Toggle floating": "copy",
 		"Terminal: Scroll": "terminal", "Capture: Screenshot of the screen": "monitor",
+		"Capture: Dictation (Right Ctrl)": "audio-lines",
 		"Notifications: Open latest notification": "message-square", "Notifications: Close latest notification": "x"
 	})
 
@@ -271,15 +285,18 @@ LauncherPane {
 					}
 				}];
 				var apps = Search.rank(DesktopEntries.applications.values ?? [], e => Search.appScore(e, pane.q), (a, b) => a.name.localeCompare(b.name));
-				return apps.map(e => ({
-					label: e.name || e.id,
-					subtitle: e.genericName || "",
-					icon: e.icon,
-					run: () => {
-						pane.pick(e.name || e.id, Hypr.shellLine(Commands.entryCommand(e)));
-						return false;
-					}
-				})).concat(typed);
+				return apps.map(e => {
+					var label = e.name || e.id;
+					return {
+						label: label,
+						subtitle: e.genericName && e.genericName !== label ? e.genericName : "",
+						icon: e.icon,
+						run: () => {
+							pane.pick(label, Hypr.shellLine(Commands.entryCommand(e)));
+							return false;
+						}
+					};
+				}).concat(typed);
 			}
 			var rows = pane.q !== "" ? [] : [{
 				label: "Add a shortcut",

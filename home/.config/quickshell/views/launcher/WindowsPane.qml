@@ -14,10 +14,12 @@ import QtQuick.Layouts
 LauncherPane {
 	id: pane
 
-	// { address, title, name, icon, place, toplevel }
+	// { address, title, name, icon, place, workspace, special, toplevel }
 	property var windows: []
 	// Windows are asked for and captured only from opened() to closed().
 	property bool active: false
+	// Pick index 1 (previous window) once refreshToplevels() delivers the list.
+	property bool pickPrevious: false
 	// Where to go once the launcher has let go of the keyboard: until then Hyprland refuses
 	// any window the focus.
 	property string goingTo: ""
@@ -26,6 +28,8 @@ LauncherPane {
 	placeholder: "Search windows…"
 	grid: true
 	preferredHeight: count === 0 ? 72 : Math.ceil(count / columns) * cellHeight
+	readonly property var current: items[cells.currentIndex] ?? null
+	footer: current ? (current.special ? current.place : "Workspace " + current.workspace) + " · Enter: switch · Delete: close" : ""
 
 	readonly property var items: {
 		var needle = query.trim().toLowerCase();
@@ -60,8 +64,8 @@ LauncherPane {
 	// The window before the one in use: the first one is where you already are.
 	function opened(): void {
 		active = true;
+		pickPrevious = true;
 		goingTo = "";
-		cells.currentIndex = 1;
 		cells.positionViewAtBeginning();
 		Hyprland.refreshToplevels();
 		rebuild();
@@ -69,6 +73,7 @@ LauncherPane {
 
 	function closed(): void {
 		active = false;
+		pickPrevious = false;
 		windows = [];
 	}
 
@@ -106,19 +111,35 @@ LauncherPane {
 			var specialName = c.workspace.name.startsWith("special:") ? c.workspace.name.slice(8) : "";
 			var special = specialName ? Specials.find(specialName) : null;
 			var entry = DesktopEntries.heuristicLookup(c.class);
+			var name = special?.app ?? entry?.name ?? c.class;
+			var title = c.title || "";
+			if (title.startsWith(name + ": "))
+				title = title.slice(name.length + 2);
 			return {
 				address: c.address,
-				title: c.title,
-				name: special?.app ?? entry?.name ?? c.class,
+				title: title,
+				name: name,
 				icon: iconOf(special, entry),
-				place: special?.title ?? specialName,
+				special: specialName !== "",
+				workspace: c.workspace?.name ?? "",
+				place: special?.title ?? (specialName || (c.workspace?.name ? String(c.workspace.name) : "")),
 				toplevel: Hyprland.toplevels.values.find(t => "0x" + t.address === c.address) ?? null
 			};
 		});
-		cells.currentIndex = Math.min(keep, Math.max(count - 1, 0));
+		if (pickPrevious && count > 1) {
+			cells.currentIndex = 1;
+			pickPrevious = false;
+		} else {
+			if (loaded)
+				pickPrevious = false;
+			cells.currentIndex = Math.min(keep, Math.max(count - 1, 0));
+		}
 	}
 
-	onQueryChanged: cells.currentIndex = 0
+	onQueryChanged: {
+		pickPrevious = false;
+		cells.currentIndex = 0;
+	}
 
 	Connections {
 		target: Hyprland
@@ -209,6 +230,31 @@ LauncherPane {
 					font.pixelSize: Theme.fontSizeSmall
 					color: Theme.textDim
 					elide: Text.ElideRight
+				}
+
+				Rectangle {
+					visible: cell.modelData.place !== ""
+					Layout.preferredWidth: placeLabel.implicitWidth + 10
+					Layout.preferredHeight: 20
+					radius: Theme.roundingSubtle
+					color: cell.modelData.special ? Theme.tint() : Theme.raisedBg
+
+					StyledText {
+						id: placeLabel
+						anchors.centerIn: parent
+						text: cell.modelData.place
+						mono: !cell.modelData.special
+						font.pixelSize: Theme.fontSizeTiny
+						color: cell.modelData.special ? Theme.accentBlue : Theme.textDim
+					}
+				}
+
+				CloseButton {
+					implicitWidth: Theme.controlHeightSmall
+					implicitHeight: Theme.controlHeightSmall
+					opacity: cell.hovered || cell.selected ? 1 : 0
+					visible: opacity > 0
+					onClicked: pane.closeWindow(cell.index)
 				}
 			}
 

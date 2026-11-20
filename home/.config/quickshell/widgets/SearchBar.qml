@@ -12,6 +12,7 @@ Rectangle {
 	property bool iconClickable: false
 	property string placeholder: ""
 	property alias text: input.text
+	property bool editable: true
 	property bool leftRightNavigate: false
 	// Buttons of the window, after the field (Clear all).
 	default property alias trailing: trailingRow.data
@@ -41,12 +42,16 @@ Rectangle {
 		input.text = "";
 	}
 
+	function selectAll() {
+		input.selectAll();
+	}
+
 	color: "transparent"
 	implicitHeight: 48
 
 	MouseArea {
 		anchors.fill: parent
-		cursorShape: Qt.IBeamCursor
+		cursorShape: bar.editable ? Qt.IBeamCursor : Qt.ArrowCursor
 		onClicked: bar.focusInput()
 	}
 
@@ -95,6 +100,8 @@ Rectangle {
 			font.pixelSize: Theme.fontSizeLarge
 			color: Theme.textMain
 			selectionColor: Theme.accentBlue
+			readOnly: !bar.editable
+			cursorVisible: bar.editable && activeFocus
 			focus: true
 			clip: true
 

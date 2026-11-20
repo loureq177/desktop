@@ -51,10 +51,11 @@ function parseOpenMeteoCurrent(report) {
 
 function parseOpenMeteoHourly(report) {
 	var h = report.hourly;
+	var c = report.current;
 	return h.time.map((time, i) => ({
 		time: i === 0 ? "Now" : time.split("T")[1].slice(0, 5),
-		temp: Math.round(h.temperature_2m[i]),
-		icon: iconForWmoCode(h.weather_code[i], h.is_day[i] === 1),
+		temp: Math.round(i === 0 && c ? c.temperature_2m : h.temperature_2m[i]),
+		icon: i === 0 && c ? iconForWmoCode(c.weather_code, c.is_day === 1) : iconForWmoCode(h.weather_code[i], h.is_day[i] === 1),
 		pop: Math.round(h.precipitation_probability[i] || 0)
 	}));
 }

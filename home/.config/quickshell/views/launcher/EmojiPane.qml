@@ -13,11 +13,25 @@ LauncherPane {
 
 	property var emojis: []
 
+	function caption(raw: string): string {
+		var seen = {};
+		var words = [];
+		for (const w of String(raw || "").replace(/_/g, " ").split(/\s+/)) {
+			if (!w || seen[w])
+				continue;
+			seen[w] = true;
+			words.push(w);
+			if (words.length >= 4)
+				break;
+		}
+		return words.join(" ");
+	}
+
 	icon: "smile"
 	placeholder: "Search emoji…"
 	grid: true
 	preferredHeight: count === 0 ? 72 : Math.ceil(count / columns) * cell
-	footer: current ? current.e + "  " + String(current.k || "").split(" ").slice(0, 3).join(" ") : ""
+	footer: current ? current.e + "  " + caption(current.k) : ""
 
 	readonly property var items: {
 		var needle = query.trim().toLowerCase();
@@ -27,7 +41,8 @@ LauncherPane {
 		return used.length === 0 ? found : used.concat(found.filter(it => Usage.score("emoji:" + it.e) === 0));
 	}
 	readonly property int count: items.length
-	readonly property int cell: 76
+	// Divides Theme.listHeight (560) evenly into 7 whole rows: no half-clipped bottom row.
+	readonly property int cell: 80
 	// Room on the right for the scroll bar.
 	readonly property int columns: Math.max(1, Math.floor((width - 12) / cell))
 	readonly property var current: items[cells.currentIndex] ?? null

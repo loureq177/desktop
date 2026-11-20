@@ -10,6 +10,7 @@ RowLayout {
 	property string subtitle: ""
 	property bool enabledState: false
 	property bool isScanning: false
+	property color tone: Theme.accentBlue
 	// The key that flips the switch, shown beside it.
 	property string toggleKey: ""
 
@@ -55,6 +56,7 @@ RowLayout {
 
 	Toggle {
 		on: root.enabledState
+		tone: root.tone
 		interactive: true
 		onToggled: root.toggleClicked()
 	}

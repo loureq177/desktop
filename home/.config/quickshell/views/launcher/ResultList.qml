@@ -185,6 +185,14 @@ SelectList {
 							fillMode: Image.PreserveAspectCrop
 							asynchronous: true
 						}
+
+						Rectangle {
+							anchors.fill: parent
+							radius: Theme.roundingSubtle
+							color: "transparent"
+							border.color: tile.modelData.subtitle ? Theme.accentBlue : Theme.tileBorderHover
+							border.width: 1
+						}
 					}
 
 					IconImage {
@@ -328,6 +336,24 @@ SelectList {
 				visible: row.modelData.setting !== undefined
 				setting: row.modelData.setting ?? null
 				selected: row.selected
+				onStepRequested: delta => {
+					var e = row.modelData.setting;
+					var next = e ? Settings.stepped(e, delta) : undefined;
+					if (next !== undefined)
+						list.keepIndex(() => Settings.set(e, next));
+				}
+				onValueSet: val => {
+					var e = row.modelData.setting;
+					if (e)
+						list.keepIndex(() => Settings.set(e, val));
+				}
+			}
+
+			StyledText {
+				visible: row.modelData.chevron === true
+				text: "›"
+				font.bold: true
+				color: row.selected ? Theme.textMain : Theme.textDim
 			}
 
 			KeyCaps {

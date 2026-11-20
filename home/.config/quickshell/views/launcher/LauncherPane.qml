@@ -16,6 +16,8 @@ Item {
 	property bool keepFooter: false
 	// Somewhere to step back to: the field's icon is an arrow then, as Esc or Backspace.
 	property bool canGoBack: false
+	// Whether the search bar accepts typing (off for screen arrangement and clipboard preview).
+	property bool editable: true
 	// What went wrong, in red under the list, or nothing.
 	property string error: ""
 	// A grid: Left and Right move to the next cell, Up and Down by a row.
@@ -23,6 +25,7 @@ Item {
 
 	// The field's text, set from here (a value to edit).
 	signal queryRequested(string text)
+	signal selectAllRequested()
 
 	// `repeat`: the key is held down.
 	function step(delta: int, repeat: bool): void {

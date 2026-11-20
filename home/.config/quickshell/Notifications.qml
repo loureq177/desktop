@@ -78,11 +78,40 @@ Singleton {
 	// nid -> RetainableLock, see keepImage().
 	property var imageLocks: ({})
 
+	// Human-readable app name: resolves reverse-DNS ids (com.mitchellh.ghostty -> Ghostty)
+	// and groups browser web-app notifications under their special app (web.whatsapp.com -> WhatsApp).
+	function specialForBody(body: string): var {
+		var first = (body || "").trim().split("\n")[0].trim().toLowerCase();
+		if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(first))
+			return null;
+		var parts = first.split(".");
+		return Specials.list.find(sp => {
+			if (!sp.app)
+				return false;
+			var token = sp.app.toLowerCase().replace(/[^a-z0-9]/g, "");
+			return parts.some(p => p.length >= 4 && (token.includes(p) || p.includes(token)));
+		}) ?? null;
+	}
+
+	function displayAppName(n): string {
+		var web = specialForBody(n.body);
+		if (web)
+			return web.app;
+		var raw = (n.appName || n.desktopEntry || "").trim();
+		if (raw === "")
+			return "";
+		var entry = (n.desktopEntry ? DesktopEntries.byId(n.desktopEntry) : null)
+			?? DesktopEntries.byId(raw)
+			?? (raw.includes(".") ? DesktopEntries.heuristicLookup(raw) : null);
+		return entry?.name || raw;
+	}
+
 	function row(n): var {
 		var now = Date.now();
 		return {
 			nid: n.id,
-			appName: n.appName || n.desktopEntry || "",
+			appName: root.displayAppName(n),
+			rawApp: n.appName || n.desktopEntry || "",
 			desktopEntry: n.desktopEntry || "",
 			summary: n.summary || "",
 			body: n.body || "",
@@ -237,8 +266,16 @@ Singleton {
 		}
 	}
 
-	// An app's icon by its desktop entry or name, else the icon it named; "" for none.
+	// An app's icon by its special, desktop entry or name, else the icon it named; "" for none.
 	function appIconFor(desktopEntry: string, appName: string, appIcon: string): string {
+		var sp = appName !== "" ? Specials.list.find(s => s.app === appName) : null;
+		if (sp?.appIcon) {
+			if (sp.appIcon.startsWith("icons/"))
+				return "file://" + Quickshell.shellDir + "/" + sp.appIcon;
+			var spPath = Quickshell.iconPath(sp.appIcon, true);
+			if (spPath !== "")
+				return spPath;
+		}
 		var entry = (desktopEntry !== "" ? DesktopEntries.byId(desktopEntry) : null) ?? (appName !== "" ? DesktopEntries.heuristicLookup(appName) : null);
 		var name = entry?.icon || (appIcon !== "" && !appIcon.includes("/") && !appIcon.startsWith("image:") ? appIcon : "");
 		return name !== "" ? Quickshell.iconPath(name, true) : "";
@@ -293,13 +330,19 @@ Singleton {
 		var isDefault = a => a.identifier === "default";
 		// One the app has closed (WhatsApp closes the last on each message): its newest
 		// open one leads to the same window, which a class can't find for the web apps.
+		var key = entry ? (entry.desktopEntry || entry.rawApp || entry.appName) : "";
 		var n = root.live(nid) ?? (entry ? server.trackedNotifications.values.filter(t =>
-			(t.desktopEntry || t.appName) === (entry.desktopEntry || entry.appName) && t.actions.some(isDefault)).pop() : null);
+			(t.desktopEntry || t.appName) === key && t.actions.some(isDefault)).pop() : null);
 		var action = n?.actions.find(isDefault);
-		if (action)
+		if (action) {
 			action.invoke();
-		else if (entry && (entry.desktopEntry || entry.appName))
-			Hypr.focusApp(entry.desktopEntry || entry.appName);
+		} else if (entry) {
+			var sp = Specials.list.find(s => s.app === entry.appName);
+			if (sp)
+				Hypr.toggleSpecial(sp.name);
+			else if (key !== "")
+				Hypr.focusApp(key);
+		}
 		// A critical one (the timer's alarm) is seen once clicked: it closes.
 		if (root.live(nid)?.urgency === NotificationUrgency.Critical)
 			root.dismiss(nid);

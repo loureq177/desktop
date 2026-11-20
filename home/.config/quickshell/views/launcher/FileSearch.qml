@@ -12,8 +12,8 @@ Item {
 	property string query: ""
 	property int limit: 6
 	readonly property string home: Quickshell.env("HOME")
-	// Caches, app data and dependencies: tens of thousands of paths that would fill fd's 1000.
-	readonly property var skipped: [".git", ".cache", "Cache", "Code Cache", ".venv", "node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".local/share", ".local/lib", ".local/state", ".var", ".triton", ".sklauncher", ".config/mozilla", ".config/chromium",
+	// Caches, app data, agent dirs and stow bin symlinks: paths that would clutter or duplicate user files.
+	readonly property var skipped: [".git", ".cache", "Cache", "Code Cache", ".venv", "node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".local/bin", ".local/share", ".local/lib", ".local/state", ".var", ".triton", ".sklauncher", ".claude", ".gemini", ".opencode", ".config/mozilla", ".config/chromium",
 		// Build by-products nobody opens, which git-ignored folders are full of.
 		"*.aux", "*.bbl", "*.bcf", "*.blg", "*.fdb_latexmk", "*.fls", "*.lof", "*.lot", "*.toc", "*.out", "*.run.xml", "*.synctex.gz", "*.pyc", "*.o"]
 	readonly property var words: query.trim().toLowerCase().split(/\s+/).filter(w => w !== "")

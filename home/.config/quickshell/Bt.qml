@@ -13,9 +13,10 @@ Singleton {
 	readonly property string icon: !enabled ? "bluetooth-off" : connected.length > 0 ? "bluetooth-connected" : "bluetooth"
 	// What is connected: on or off the switch already shows.
 	readonly property string status: !adapter ? "No adapter"
+		: !enabled ? ""
 		: connected.length > 1 ? connected.length + " connected"
 		: connected.length === 1 ? name(connected[0])
-		: ""
+		: "Not connected"
 
 	// What a device calls itself, falling back to its address.
 	function name(d): string {

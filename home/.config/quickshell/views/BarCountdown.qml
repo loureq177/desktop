@@ -4,7 +4,7 @@ import QtQuick
 
 // A countdown in the middle of the bar, calm out of the corner of an eye: whole minutes in
 // dim colours, its own colour and the seconds only in the last minute.
-Row {
+Rectangle {
 	id: root
 
 	property bool wanted: false
@@ -12,9 +12,15 @@ Row {
 	property int total: 0
 	property string icon: ""
 	property color tone: Theme.accentBlue
+	property string overrideText: ""
+	property bool armed: false
+	readonly property bool hovered: area.containsMouse
 	readonly property bool last: secondsLeft <= 60
 	// Moves once a minute, as the text does.
 	readonly property int shown: last ? secondsLeft : Math.ceil(secondsLeft / 60) * 60
+
+	signal activated()
+	signal rightClicked()
 
 	function text(s: int): string {
 		if (s <= 60)
@@ -25,55 +31,82 @@ Row {
 
 	anchors.centerIn: parent
 	height: parent.height
-	spacing: 10
+	width: row.implicitWidth + 16
+	radius: Theme.roundingElement
+	color: armed ? Theme.tint(Theme.warning) : hovered ? Theme.raisedBg : "transparent"
 	visible: opacity > 0
 	opacity: wanted ? 1 : 0
-	layer.enabled: true
-	layer.effect: Halo {}
 
 	Behavior on opacity {
 		NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 	}
-
-	LineIcon {
-		anchors.verticalCenter: parent.verticalCenter
-		name: root.icon
-		color: root.last ? root.tone : Theme.textDim
+	Behavior on color {
+		ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 	}
 
-	Level {
-		anchors.verticalCenter: parent.verticalCenter
-		height: 6
-		radius: 3
-		value: root.total > 0 ? root.shown / root.total : 0
-		fill: root.last ? root.tone : Theme.textDim
-	}
+	Row {
+		id: row
+		anchors.centerIn: parent
+		height: parent.height
+		spacing: 10
+		layer.enabled: true
+		layer.effect: Halo {}
 
-	// As wide as its longest text: the row stays put as it changes.
-	StyledText {
-		id: time
-		anchors.verticalCenter: parent.verticalCenter
-		width: Math.max(startRoom.width, lastRoom.width)
-		text: root.text(root.secondsLeft)
-		mono: true
-		font.bold: root.last
-		font.pixelSize: Theme.fontSizeBar
-		color: root.last ? Theme.textMain : Theme.textDim
-
-		TextMetrics {
-			id: startRoom
-			font.family: time.font.family
-			font.pixelSize: time.font.pixelSize
-			font.bold: true
-			text: root.text(root.total)
+		LineIcon {
+			anchors.verticalCenter: parent.verticalCenter
+			name: root.icon
+			color: root.armed ? Theme.warning : root.last ? root.tone : Theme.textDim
 		}
 
-		TextMetrics {
-			id: lastRoom
-			font.family: time.font.family
-			font.pixelSize: time.font.pixelSize
-			font.bold: true
-			text: "0:00"
+		Level {
+			anchors.verticalCenter: parent.verticalCenter
+			visible: root.overrideText === ""
+			height: 6
+			radius: 3
+			value: root.total > 0 ? root.shown / root.total : 0
+			fill: root.last ? root.tone : Theme.textDim
+		}
+
+		// As wide as its longest text: the row stays put as it changes.
+		StyledText {
+			id: time
+			anchors.verticalCenter: parent.verticalCenter
+			width: root.overrideText !== "" ? implicitWidth : Math.max(startRoom.width, lastRoom.width)
+			text: root.overrideText !== "" ? root.overrideText : root.text(root.secondsLeft)
+			mono: root.overrideText === ""
+			font.bold: root.last || root.armed
+			font.pixelSize: Theme.fontSizeBar
+			color: root.armed ? Theme.warning : root.last ? Theme.textMain : Theme.textDim
+
+			TextMetrics {
+				id: startRoom
+				font.family: time.font.family
+				font.pixelSize: time.font.pixelSize
+				font.bold: true
+				text: root.text(root.total)
+			}
+
+			TextMetrics {
+				id: lastRoom
+				font.family: time.font.family
+				font.pixelSize: time.font.pixelSize
+				font.bold: true
+				text: "0:00"
+			}
+		}
+	}
+
+	MouseArea {
+		id: area
+		anchors.fill: parent
+		hoverEnabled: true
+		cursorShape: Qt.PointingHandCursor
+		acceptedButtons: Qt.LeftButton | Qt.RightButton
+		onClicked: mouse => {
+			if (mouse.button === Qt.RightButton)
+				root.rightClicked();
+			else
+				root.activated();
 		}
 	}
 }

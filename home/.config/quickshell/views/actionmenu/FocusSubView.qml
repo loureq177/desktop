@@ -77,6 +77,7 @@ FocusScope {
 			subtitle: !Notifications.dnd ? "" : Notifications.dndUntil > 0
 				? "Until " + Notifications.clockText(Notifications.dndUntil) : "Until turned off"
 			enabledState: Notifications.dnd
+			tone: Theme.warning
 			toggleKey: "F"
 			onBackClicked: root.backRequested()
 			onToggleClicked: Notifications.dnd = !Notifications.dnd

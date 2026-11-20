@@ -23,6 +23,8 @@ Rectangle {
 
 	property bool isSelected: false
 	property bool isToast: false
+	property bool expanded: false
+	readonly property bool expandable: !isToast && (bodyText.truncated || expanded)
 
 	readonly property bool critical: urgency === NotificationUrgency.Critical
 
@@ -152,14 +154,32 @@ Rectangle {
 		}
 
 		StyledText {
+			id: bodyText
 			Layout.fillWidth: true
 			// Browsers put the site and an empty line before the message.
 			text: root.body.replace(/\n\s*\n/g, "\n")
 			color: Theme.textDim
 			wrapMode: Text.Wrap
-			maximumLineCount: 3
+			maximumLineCount: root.expanded ? 24 : 3
 			elide: Text.ElideRight
 			visible: text !== ""
+		}
+
+		StyledText {
+			visible: root.expandable
+			text: root.expanded ? "Show less" : "Show more"
+			font.pixelSize: Theme.fontSizeTiny
+			font.bold: true
+			color: expandArea.containsMouse ? Theme.textMain : Theme.accentBlue
+
+			MouseArea {
+				id: expandArea
+				anchors.fill: parent
+				anchors.margins: -4
+				hoverEnabled: true
+				cursorShape: Qt.PointingHandCursor
+				onClicked: root.expanded = !root.expanded
+			}
 		}
 
 		ClippingRectangle {

@@ -18,6 +18,7 @@ LauncherPane {
 	icon: commandsOnly ? "zap" : q.startsWith("=") ? "calculator" : "search"
 	placeholder: "Search…"
 	preferredHeight: list.preferredHeight
+	footer: list.currentTip
 	// The most used apps' tiles, picked: Left and Right go among them.
 	grid: q === "" && list.items[list.currentIndex]?.tiles !== undefined
 
@@ -101,7 +102,7 @@ LauncherPane {
 		lineIcon: c.icon,
 		group: c.group,
 		usage: "cmd:" + c.id,
-		// What it does is found by typing, not shown.
+		tooltip: c.desc ?? "",
 		keywords: [c.desc, c.keywords].filter(k => k).join(" "),
 		confirm: c.confirm,
 		chord: c.bind ? Keybinds.chordFor(c.bind) : "",
@@ -130,13 +131,16 @@ LauncherPane {
 		return [h ? h + " h" : "", m ? m + " min" : "", s ? s + " s" : ""].filter(x => x).join(" ");
 	}
 
-	// The settings' pages, ranked with the apps: "appearance" is the page before a command
-	// that says the word.
+	// The settings' pages, ranked with the apps: "appearance" finds the page, but a direct
+	// setting match (like "wallpaper") is not buried behind a keyword-only page match.
 	readonly property var settingPages: q.length < 2 || commandsOnly || !settingsPane ? [] : Settings.pages.map(p => ({
 		label: p.label,
 		subtitle: "Settings",
 		lineIcon: p.icon,
 		page: true,
+		pageKey: p.key,
+		chevron: true,
+		tooltip: p.desc ?? "",
 		keywords: p.keywords ?? "",
 		run: () => {
 			Panels.open("launcher", "settings");
@@ -233,7 +237,11 @@ LauncherPane {
 				.concat(pane.apps.filter(it => !frequent.some(f => f.usage === it.usage)).sort(byName).map(heading("all apps")));
 		}
 		// The apps, the specials and the commands, best match first, then the more used.
-		var matches = Search.rank(pane.apps.concat(pane.commands, pane.settingPages),
+		// A setting page matched only by a keyword yields when one of its own settings matched directly.
+		var ql = pane.q.toLowerCase();
+		var directSections = new Set(pane.settingRows.filter(r => Search.fieldScore(r.label, ql) !== -1).map(r => r.setting.section));
+		var pages = pane.settingPages.filter(p => Search.fieldScore(p.label, ql) !== -1 || !directSections.has(p.pageKey));
+		var matches = Search.rank(pane.apps.concat(pane.commands, pages),
 			it => it.entry ? Search.appScore(it.entry, pane.q) : it.page ? Search.matchScore([[it.label, 0], [it.keywords, 6]], pane.q) : Search.itemScore(it, pane.q),
 			(a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b));
 		return timer.concat(calc === null ? [] : [{
