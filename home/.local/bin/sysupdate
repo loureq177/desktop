@@ -439,7 +439,7 @@ check_pacnew() {
     for f in "${files[@]}"; do
         attention+=("$f to merge: DIFFPROG=\"nvim -d\" pacdiff -s")
     done
-    notify dialog-warning normal "Pacnew files detected" "Configuration merge needed for:\n$(printf '%s\n' "${files[@]}")"
+    notify dialog-warning normal "Config files to merge" "New versions (.pacnew) of:\n$(printf '%s\n' "${files[@]}")"
 }
 
 # --- The run -----------------------------------------------------------------
@@ -530,7 +530,7 @@ if ((${#reboot_reasons[@]})); then
     attention+=("Restart: $reason")
     notify system-reboot critical "Reboot recommended" "$(printf '%s\n' "${reboot_reasons[@]}")"
 else
-    notify archlinux normal "Update complete" "System update completed successfully."
+    notify archlinux normal "Update complete" "The system is up to date"
 fi
 
 if ((${#attention[@]})); then

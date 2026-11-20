@@ -221,6 +221,10 @@ def main():
     # "Adwaita Sans 12" as Qt reads a font: "Adwaita Sans,12".
     family, _, size = cfg["font"]["ui"].rpartition(" ")
     values["font_ui_qt"] = f"{family},{size}"
+    # The shell's smaller corners (Theme.qml): two thirds of a window's, then 0.6 of that.
+    element = max(6, round(cfg["rounding"]["window"] * 2 / 3))
+    values["rounding_element"] = element
+    values["rounding_subtle"] = max(3, round(element * 0.6))
 
     # Everything is rendered before anything is written: a bad template
     # leaves the old files in place.

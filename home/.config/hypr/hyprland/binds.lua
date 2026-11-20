@@ -2,6 +2,8 @@ local apps = require("hyprland.apps")
 local specials = require("hyprland.specials")
 local workspaces = require("hyprland.workspaces")
 
+local M = {}
+
 -- Keys changed in the shell's keys list (SUPER + /), from ~/.config/hypr/keys.lua:
 -- { ["Windows: Close window"] = { mods = "ALT", key = "W" } }; with no key (a line
 -- of several, 1..9 or H J K L) only the modifiers change, `off` removes the bind,
@@ -28,7 +30,7 @@ local function section(name)
 			local key = to.key or keys:match("([^%s+]+)%s*$")
 			keys = to.mods ~= "" and to.mods .. " + " .. key or key
 		end
-		hl.bind(keys, action, opts)
+		return hl.bind(keys, action, opts)
 	end
 end
 
@@ -63,9 +65,9 @@ do
 	local bind = section("Launcher")
 	bind("SUPER + O", "Open windows", panel("launcher-windows"))
 	bind("SUPER + S", "Settings", panel("launcher-settings"))
-	bind("SUPER + E", "Emojis", panel("launcher-emoji"))
-	bind("SUPER + V", "Clipboard history", panel("launcher-clipboard"))
-	bind("SUPER + slash", "Keybindings", panel("launcher-keys"))
+	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
+	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
+	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
 end
 
 do
@@ -114,7 +116,7 @@ end
 
 do
 	-- In the order of their keys.
-	local bind = section("Special Workspaces")
+	local bind = section("Special workspaces")
 	local keyed = {}
 	for name, app in pairs(specials.list) do
 		if app.key then
@@ -172,6 +174,16 @@ do
 	bind("SUPER + D", "Dictation", exec("~/.local/bin/dictation"))
 	-- Right Control tapped alone (kanata.kbd in .files sends F19: F20 is XF86AudioMicMute to XKB).
 	bind("F19", "Dictation", exec("~/.local/bin/dictation"))
+	-- Only while dictation runs: the script turns it on and off (M.dictation_cancel).
+	local cancel = bind("escape", "Cancel dictation", exec("~/.local/bin/dictation cancel"))
+	if cancel then
+		cancel:set_enabled(false)
+	end
+	function M.dictation_cancel(on)
+		if cancel then
+			cancel:set_enabled(on)
+		end
+	end
 end
 
 do
@@ -300,3 +312,5 @@ end
 hl.define_submap("keycapture", function()
 	hl.bind("XF86Tools", hl.dsp.submap("reset"))
 end)
+
+return M

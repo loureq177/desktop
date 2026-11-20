@@ -25,8 +25,8 @@ if [[ -n "$TRIMMED_TEXT" ]]; then
     printf "%s" "$TRIMMED_TEXT" | wl-copy || true
     PREVIEW="${TRIMMED_TEXT:0:100}"
     (( ${#TRIMMED_TEXT} > 100 )) && PREVIEW="${PREVIEW}..."
-    notify-send --app-name "OCR" -t 5000 "OCR" -i "ocrfeeder" "Text copied to clipboard:\n$PREVIEW"
+    notify-send --app-name "OCR" -t 5000 "Text copied" -i "ocrfeeder" "$PREVIEW"
 else
     play_sound dialog-warning
-    notify-send --app-name "OCR" -t 5000 "OCR" -i "dialog-warning" "No text recognized."
+    notify-send --app-name "OCR" -t 5000 "No text found" -i "dialog-warning"
 fi

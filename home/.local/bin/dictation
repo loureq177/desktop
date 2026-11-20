@@ -17,11 +17,22 @@ asr_python() {
     sed -n '1s/^#!//p' "$(command -v onnx-asr)"
 }
 
+CANCELLED="$RUN_DIR/dictation_cancelled"
+
+# Esc cancels while dictation runs: binds.lua's bind, on only then.
+esc_cancels() {
+    hyprctl eval "require('hyprland.binds').dictation_cancel($1)" 200>&- >/dev/null 2>&1 || true
+}
+
+# Before the lock: a transcription under way holds it, and drops its text on seeing this.
+if [[ "${1:-}" == "cancel" ]]; then
+    : >"$CANCELLED"
+fi
+
 exec 200>"$LOCK_FILE"
 flock -n 200 || exit 0
 
-stop() {
-    trap 'rm -f "$STATE_FILE"' EXIT
+end_recording() {
     if [[ -f "$PID_FILE" ]]; then
         local pid
         pid=$(cat "$PID_FILE" 2>/dev/null || true)
@@ -38,6 +49,17 @@ stop() {
         wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1 200>&- || true
         rm -f "$UNMUTED"
     fi
+}
+
+cancel() {
+    end_recording
+    rm -f "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$CANCELLED"
+    esc_cancels false
+}
+
+stop() {
+    trap 'rm -f "$STATE_FILE" "$CANCELLED"; esc_cancels false' EXIT
+    end_recording
 
     if [[ ! -f "$AUDIO_RAW" ]] || [[ $(stat -c%s "$AUDIO_RAW" 2>/dev/null || echo 0) -lt 8000 ]]; then
         rm -f "$AUDIO_RAW" "$AUDIO_CLEAN"
@@ -55,12 +77,12 @@ stop() {
         TEXT=$(onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$MODEL" -q int8 "$AUDIO_CLEAN" 200>&- 2>/dev/null) || rc=$?
     if ((rc != 0)); then
         TEXT=""
-        notify-send --app-name "Dictation" -i "dialog-warning" "Dictation" \
-            "Transcription failed (onnx-asr exit $rc)." 200>&- 2>/dev/null || true
+        notify-send --app-name "Dictation" -i "dialog-warning" "Transcription failed" \
+            "onnx-asr exited with $rc" 200>&- 2>/dev/null || true
     fi
     TEXT="$(printf '%s' "$TEXT" | tr '\n\r' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
-    if [[ -n "$TEXT" ]]; then
+    if [[ -n "$TEXT" && ! -f "$CANCELLED" ]]; then
         printf "%s " "$TEXT" | wl-copy 200>&- || true
         sleep 0.05
         wtype -M shift -k Insert -m shift 200>&- 2>/dev/null || true
@@ -71,23 +93,26 @@ stop() {
 
 start() {
     if [[ ! -s "$MODEL/encoder-model.int8.onnx" ]] || ! command -v onnx-asr >/dev/null; then
-        notify-send --app-name "Dictation" -i "dialog-warning" "Dictation" \
-            "onnx-asr or the speech model is missing (install.sh installs them)." 200>&- 2>/dev/null || true
+        notify-send --app-name "Dictation" -i "dialog-warning" "Dictation is not installed" \
+            "onnx-asr or the speech model is missing: install.sh installs them" 200>&- 2>/dev/null || true
         exit 1
     fi
     # A muted microphone is on while recording, muted again after.
     if wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | grep -q MUTED; then
         wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0 200>&- && : >"$UNMUTED"
     fi
-    rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN"
+    rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN" "$CANCELLED"
     echo recording >"$STATE_FILE"
     pw-record --rate 16000 --channels 1 "$AUDIO_RAW" 200>&- >/dev/null 2>&1 &
     echo $! >"$PID_FILE"
+    esc_cancels true
     # The model loads while you speak; one loaded already stays.
     setsid -f "$(asr_python)" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true
 }
 
-if [[ "${1:-}" == "stop" || -f "$PID_FILE" ]]; then
+if [[ "${1:-}" == "cancel" ]]; then
+    cancel
+elif [[ "${1:-}" == "stop" || -f "$PID_FILE" ]]; then
     stop
 else
     start
