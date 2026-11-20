@@ -33,8 +33,8 @@ PopupWindow {
 		close();
 	}
 
-	// Under the icon, the gap the panels keep from the bar.
-	anchor.rect.y: (anchor.item?.height ?? 0) + Theme.barMarginY
+	// Its top where the panels' is: the same gap from the bar.
+	anchor.rect.y: anchor.item ? Theme.panelTop - anchor.item.mapToItem(null, 0, 0).y : 0
 	anchor.rect.height: 1
 	anchor.edges: Edges.Top
 	anchor.gravity: Edges.Bottom
@@ -52,16 +52,23 @@ PopupWindow {
 		id: opener
 		menu: root.current
 	}
+	// A tick on one line keeps the room for it on all: the labels start in one column.
+	readonly property bool tickRoom: (opener.children?.values ?? []).some(e => e && e.buttonType !== QsMenuButtonType.None)
 
 	Rectangle {
 		id: card
 
 		width: Math.max(180, Math.min(320, column.implicitWidth + 12))
 		height: column.implicitHeight + 12
-		color: Theme.glass(Theme.bgCard)
-		border.color: Theme.border
-		border.width: Theme.borderSize
-		radius: Theme.roundingWindow
+		color: "transparent"
+
+		Squircle {
+			anchors.fill: parent
+			z: -1
+			color: Theme.glass(Theme.bgCard)
+			borderColor: Theme.border
+			borderWidth: Theme.borderSize
+		}
 		focus: true
 
 		Keys.onEscapePressed: root.close()
@@ -156,7 +163,7 @@ PopupWindow {
 			spacing: 8
 
 			LineIcon {
-				visible: row.icon !== "" || row.checkable
+				visible: row.icon !== "" || root.tickRoom
 				name: row.icon !== "" ? row.icon : row.checked ? "check" : ""
 				size: 14
 				color: Theme.textMain

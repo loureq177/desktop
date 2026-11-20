@@ -53,7 +53,11 @@ Singleton {
 	readonly property int roundingElement: Math.max(6, Math.round(roundingWindow * 2 / 3))
 	readonly property int roundingSubtle: Math.max(3, Math.round(roundingElement * 0.6))
 	readonly property int paddingCard: 16
-	readonly property int paddingItem: 8
+	// Buttons: in a header or a form, and inside a row.
+	readonly property int controlHeight: 30
+	readonly property int controlHeightSmall: 24
+	// A row of a drawer's lists (Wi-Fi, Bluetooth, Focus).
+	readonly property int rowHeightDrawer: 48
 	// The launcher; its lists stop growing at whole rows, never a few pixels short of one.
 	readonly property int windowWidth: 960
 	readonly property int listHeight: 10 * rowHeight
@@ -100,6 +104,10 @@ Singleton {
 	readonly property color selectionBorder: alpha(textMain, 0.12)
 	// A button under the pointer: a tint, so the glass stays glass.
 	readonly property color hoverBg: alpha(textMain, 0.06)
+	// A raised neutral fill: keycaps, an off badge.
+	readonly property color raisedBg: alpha(textMain, 0.10)
+	// The empty part of a level or a slider.
+	readonly property color track: alpha(textMain, 0.16)
 
 	// What is on or chosen, in its colour (the accent unless said): one fill and one edge.
 	function tint(c) {
@@ -107,6 +115,13 @@ Singleton {
 	}
 	function tintBorder(c) {
 		return alpha(c ?? accentBlue, 0.3);
+	}
+	function tintHover(c) {
+		return alpha(c ?? accentBlue, 0.24);
+	}
+	// A filled control under the pointer: a primary button, an on badge.
+	function hoverOn(c) {
+		return Qt.lighter(c, 1.15);
 	}
 
 	// Hairlines around tiles, rows and buttons: a tint of the text colour, so

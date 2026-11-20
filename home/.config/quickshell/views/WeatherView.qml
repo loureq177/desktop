@@ -34,6 +34,7 @@ Drawer {
 		spacing: 16
 
 		Item {
+			visible: !!Weather.current
 			width: parent.width
 			height: Math.max(heroLeft.implicitHeight, heroRight.implicitHeight)
 
@@ -41,7 +42,7 @@ Drawer {
 				id: heroLeft
 				anchors.left: parent.left
 				anchors.verticalCenter: parent.verticalCenter
-				spacing: 14
+				spacing: 16
 
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
@@ -99,32 +100,6 @@ Drawer {
 				anchors.verticalCenter: parent.verticalCenter
 				spacing: 8
 
-				Row {
-					anchors.right: parent.right
-					spacing: 6
-
-					LineIcon {
-						visible: Weather.location !== ""
-						name: "map-pin"
-						color: Theme.accentBlue
-						size: Theme.fontSizeSmall
-						anchors.verticalCenter: parent.verticalCenter
-					}
-
-					StyledText {
-						text: Weather.location.toUpperCase()
-						color: Theme.textDim
-						font.pixelSize: Theme.fontSizeSmall
-						font.bold: true
-						font.letterSpacing: 1
-						anchors.verticalCenter: parent.verticalCenter
-					}
-
-					CloseButton {
-						anchors.verticalCenter: parent.verticalCenter
-						onClicked: Panels.close("weather")
-					}
-				}
 
 				Row {
 					anchors.right: parent.right
@@ -140,12 +115,13 @@ Drawer {
 
 						Column {
 							required property var modelData
-							spacing: 3
+							spacing: 4
 
 							StyledText {
 								text: modelData.label
 								color: Theme.textDim
 								font.pixelSize: Theme.fontSizeTiny
+								font.bold: true
 								font.letterSpacing: 1
 							}
 							StyledText {
@@ -158,22 +134,30 @@ Drawer {
 			}
 		}
 
+		// No forecast yet: the error as every panel says one, and a way to try again.
 		ColumnLayout {
 			visible: !Weather.current
 			width: parent.width
-			spacing: 6
+			spacing: 10
+
+			ErrorBanner {
+				visible: Weather.lastError !== ""
+				Layout.fillWidth: true
+				message: Weather.lastError
+			}
 
 			StyledText {
+				visible: Weather.lastError === ""
 				Layout.alignment: Qt.AlignHCenter
-				text: Weather.lastError !== "" ? Weather.lastError : "Fetching weather…"
-				color: Weather.lastError !== "" ? Theme.critical : Theme.textDim
+				text: "Fetching the forecast…"
+				color: Theme.textDim
 				font.pixelSize: Theme.fontSizeSmall
-				font.italic: Weather.lastError === ""
 			}
 
 			TextButton {
 				visible: Weather.lastError !== ""
 				Layout.alignment: Qt.AlignHCenter
+				icon: "rotate-cw"
 				text: "Retry"
 				onClicked: Weather.refresh()
 			}
@@ -400,8 +384,8 @@ Drawer {
 
 					x: modelData.side < 0 ? 0 : hourly.width - width
 					y: 10
-					implicitWidth: 24
-					implicitHeight: 24
+					implicitWidth: Theme.controlHeightSmall
+					implicitHeight: Theme.controlHeightSmall
 					icon: modelData.icon
 					outlined: false
 					opacity: more ? 1 : 0
@@ -428,7 +412,7 @@ Drawer {
 			Row {
 				id: forecastRow
 				anchors.horizontalCenter: parent.horizontalCenter
-				spacing: 36
+				spacing: 32
 
 				Repeater {
 					model: Weather.forecastDays
@@ -447,12 +431,13 @@ Drawer {
 
 						Column {
 							anchors.verticalCenter: parent.verticalCenter
-							spacing: 3
+							spacing: 4
 
 							StyledText {
 								text: modelData.dayName.toUpperCase()
 								color: Theme.textDim
-								font.pixelSize: Theme.fontSizeSmall
+								font.pixelSize: Theme.fontSizeTiny
+								font.bold: true
 								font.letterSpacing: 1
 							}
 

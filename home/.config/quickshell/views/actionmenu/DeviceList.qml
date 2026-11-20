@@ -13,6 +13,8 @@ FocusScope {
 	property string title: ""
 	property string subtitle: ""
 	property string offIcon: ""
+	// Said, under offIcon, when a search found nothing.
+	property string emptyText: ""
 	property int radioKey: 0
 	property bool radioOn: false
 	property bool scanning: false
@@ -185,7 +187,7 @@ FocusScope {
 
 		ErrorBanner {
 			visible: root.radioOn && !root.prompting && (root.errorMessage !== "" || forgetConfirm.armed !== "")
-			message: forgetConfirm.armed !== "" ? (forgetConfirm.byPointer ? "Click the bin again" : "Press X again") + " to forget \"" + (root.items.find(i => i.key === forgetConfirm.armed)?.name ?? "") + "\"" : root.errorMessage
+			message: forgetConfirm.armed !== "" ? (forgetConfirm.byPointer ? "Click" : "X") + " again to forget “" + (root.items.find(i => i.key === forgetConfirm.armed)?.name ?? "") + "”" : root.errorMessage
 		}
 
 		Item {
@@ -195,28 +197,20 @@ FocusScope {
 
 			ColumnLayout {
 				anchors.centerIn: parent
-				spacing: 12
+				spacing: 16
 
-			LineIcon {
-				Layout.alignment: Qt.AlignHCenter
-				name: root.offIcon
-				size: 48
-				color: Theme.textMuted
-			}
+				EmptyState {
+					Layout.alignment: Qt.AlignHCenter
+					icon: root.offIcon
+					text: root.title + " is off"
+				}
 
-			StyledText {
-				Layout.alignment: Qt.AlignHCenter
-				text: root.title + " is off"
-				font.bold: true
-			}
-
-			TextButton {
-				Layout.alignment: Qt.AlignHCenter
-				Layout.topMargin: 8
-				primary: true
-				text: "Turn on"
-				onClicked: root.radioToggled()
-			}
+				TextButton {
+					Layout.alignment: Qt.AlignHCenter
+					primary: true
+					text: "Turn on"
+					onClicked: root.radioToggled()
+				}
 			}
 		}
 
@@ -239,7 +233,7 @@ FocusScope {
 				readonly property bool connected: modelData.connected
 				readonly property bool busy: root.isPending(modelData)
 
-				height: 50
+				height: Theme.rowHeightDrawer
 				color: connected ? Theme.tint() : Theme.glass(Theme.bgMain)
 				border.color: connected ? Theme.tintBorder() : Theme.tileBorder
 				border.width: 1
@@ -292,13 +286,17 @@ FocusScope {
 						Layout.fillWidth: true
 						spacing: 1
 
+						// The lock right after the name, on every row.
 						RowLayout {
+							Layout.fillWidth: true
 							spacing: 6
 
+							// Its own width, less only when the row has no more.
 							StyledText {
-								Layout.fillWidth: true
+								Layout.minimumWidth: 0
+								Layout.preferredWidth: implicitWidth
 								text: row.modelData.name
-								font.bold: row.connected || row.selected
+								font.bold: row.connected
 								color: row.connected ? Theme.accentBlue : Theme.textMain
 								elide: Text.ElideRight
 							}
@@ -308,6 +306,10 @@ FocusScope {
 								name: "lock"
 								size: 13
 								color: Theme.textDim
+							}
+
+							Item {
+								Layout.fillWidth: true
 							}
 						}
 
@@ -360,15 +362,15 @@ FocusScope {
 
 					TextButton {
 						visible: row.connected
-						implicitHeight: 26
+						implicitHeight: Theme.controlHeightSmall
 						text: "Disconnect"
 						onClicked: root.disconnectRequested(row.modelData)
 					}
 
 					IconButton {
 						visible: root.renameable && row.modelData.saved
-						implicitWidth: 26
-						implicitHeight: 26
+						implicitWidth: Theme.controlHeightSmall
+						implicitHeight: Theme.controlHeightSmall
 						icon: "pencil"
 						iconSize: 14
 						outlined: false
@@ -377,8 +379,8 @@ FocusScope {
 
 					IconButton {
 						visible: root.shareable && row.modelData.share === true
-						implicitWidth: 26
-						implicitHeight: 26
+						implicitWidth: Theme.controlHeightSmall
+						implicitHeight: Theme.controlHeightSmall
 						icon: "qr-code"
 						iconSize: 14
 						outlined: false
@@ -387,8 +389,8 @@ FocusScope {
 
 					IconButton {
 						visible: row.modelData.saved || row.connected
-						implicitWidth: 26
-						implicitHeight: 26
+						implicitWidth: Theme.controlHeightSmall
+						implicitHeight: Theme.controlHeightSmall
 						icon: "trash"
 						iconSize: 14
 						outlined: false
@@ -405,12 +407,11 @@ FocusScope {
 				}
 			}
 
-			StyledText {
+			EmptyState {
 				anchors.centerIn: parent
 				visible: root.items.length === 0 && !root.scanning
-				text: "Nothing found"
-				font.pixelSize: Theme.fontSizeSmall
-				color: Theme.textDim
+				icon: root.offIcon
+				text: root.emptyText
 			}
 		}
 	}

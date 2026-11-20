@@ -7,7 +7,7 @@ LauncherPane {
 	id: pane
 
 	icon: "power"
-	placeholder: "Search…"
+	placeholder: "Search the power menu…"
 	preferredHeight: list.preferredHeight
 
 	function step(delta: int, repeat: bool): void {

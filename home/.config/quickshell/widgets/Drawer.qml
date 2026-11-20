@@ -77,11 +77,17 @@ FocusScope {
 		width: root.cardWidth
 		height: Math.min(root.maxHeight, root.contentHeight + Theme.paddingCard * 2)
 		opacity: root.handoff ? root.progress : 1
-		color: Theme.glass(Theme.bgCard)
-		border.color: Theme.border
-		border.width: Theme.borderSize
-		radius: Theme.roundingWindow
+		color: "transparent"
 		clip: true
+
+		// The windows' corners, not a circle's.
+		Squircle {
+			anchors.fill: parent
+			z: -1
+			color: Theme.glass(Theme.bgCard)
+			borderColor: Theme.border
+			borderWidth: Theme.borderSize
+		}
 
 		Behavior on height {
 			NumberAnimation {

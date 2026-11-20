@@ -10,8 +10,8 @@ Drawer {
 	id: win
 
 	name: "notifications"
-	// The header, its line and what the list has; the drawer's most is the rest.
-	contentHeight: 32 + 1 + 2 * column.spacing + (list.count > 0 ? list.contentHeight : 140)
+	// The list and Clear all under it; the drawer's most is the rest.
+	contentHeight: list.count > 0 ? list.contentHeight + column.spacing + clearAll.implicitHeight : 140
 
 	onOpened: {
 		list.currentIndex = 0;
@@ -28,59 +28,6 @@ Drawer {
 		id: column
 		anchors.fill: parent
 		spacing: 12
-
-		RowLayout {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 32
-			spacing: 10
-
-			StyledText {
-				text: "Notifications"
-				font.pixelSize: Theme.fontSizeLarge
-				font.bold: true
-			}
-
-			Rectangle {
-				visible: list.count > 0
-				implicitWidth: countLabel.implicitWidth + 12
-				implicitHeight: 20
-				radius: height / 2
-				color: Theme.tint()
-				border.color: Theme.tintBorder()
-				border.width: 1
-
-				StyledText {
-					id: countLabel
-					anchors.centerIn: parent
-					text: list.count
-					mono: true
-					font.pixelSize: Theme.fontSizeTiny
-					font.bold: true
-					color: Theme.accentBlue
-				}
-			}
-
-			Item {
-				Layout.fillWidth: true
-			}
-
-			TextButton {
-				visible: list.count > 0
-				icon: "list-x"
-				text: "Clear all"
-				onClicked: Notifications.clear()
-			}
-
-			CloseButton {
-				onClicked: Panels.close("notifications")
-			}
-		}
-
-		Rectangle {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 1
-			color: Theme.border
-		}
 
 		SelectList {
 			id: list
@@ -105,6 +52,7 @@ Drawer {
 				RowLayout {
 					anchors.fill: parent
 					anchors.bottomMargin: 4
+					anchors.rightMargin: 6
 					spacing: 8
 
 					IconImage {
@@ -116,12 +64,14 @@ Drawer {
 						asynchronous: true
 					}
 
+					// As the launcher's headings are.
 					StyledText {
 						Layout.fillWidth: true
-						text: group.section || "Other"
-						mono: true
+						text: (group.section || "Other").toUpperCase()
+						font.pixelSize: Theme.fontSizeTiny
 						font.bold: true
-						color: Theme.textDim
+						font.letterSpacing: 1
+						color: Theme.textMuted
 						elide: Text.ElideRight
 					}
 
@@ -134,8 +84,8 @@ Drawer {
 					}
 
 					CloseButton {
-						implicitWidth: 22
-						implicitHeight: 22
+						implicitWidth: Theme.controlHeightSmall
+						implicitHeight: Theme.controlHeightSmall
 						onClicked: Notifications.dismissApp(group.section)
 					}
 				}
@@ -170,28 +120,25 @@ Drawer {
 			}
 		}
 
+		// Under the list, at the right, as the clipboard's.
+		TextButton {
+			id: clearAll
+			visible: list.count > 0
+			Layout.alignment: Qt.AlignRight
+			icon: "list-x"
+			text: "Clear all"
+			onClicked: Notifications.clear()
+		}
+
 		Item {
 			visible: list.count === 0
 			Layout.fillWidth: true
 			Layout.fillHeight: true
 
-			ColumnLayout {
+			EmptyState {
 				anchors.centerIn: parent
-				spacing: 10
-
-				LineIcon {
-					Layout.alignment: Qt.AlignHCenter
-					name: "bell"
-					size: 44
-					color: Theme.textMuted
-				}
-
-				StyledText {
-					Layout.alignment: Qt.AlignHCenter
-					text: "No notifications"
-					font.bold: true
-					color: Theme.textDim
-				}
+				icon: "bell"
+				text: "No notifications"
 			}
 		}
 	}

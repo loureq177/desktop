@@ -45,7 +45,7 @@ Singleton {
 		var state = full ? "Full" : charging ? (toFull !== "" ? "Charging, full in " + toFull : "Charging")
 			: status === "Not charging" ? "Plugged in, not charging"
 			: onBattery && left !== "" ? left + " left" : "";
-		return [percent + "%", state].filter(t => t !== "").join("  ·  ");
+		return [percent + "%", state].filter(t => t !== "").join(" · ");
 	}
 
 	// The lowest level warned of: once at 10% and 5%, again after charging; UPower

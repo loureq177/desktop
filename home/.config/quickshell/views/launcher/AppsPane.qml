@@ -149,7 +149,8 @@ LauncherPane {
 	readonly property var settingRows: {
 		if (q.length < 2 || commandsOnly || !settingsPane)
 			return [];
-		return Search.rank(Settings.entries, e => Search.settingScore(e, q, false)).slice(0, 4).map(e => ({
+		// Advanced's raw options only in the settings' own search: they are Hyprland's words.
+		return Search.rank(Settings.entries.filter(e => e.section !== "advanced"), e => Search.settingScore(e, q, false)).slice(0, 4).map(e => ({
 			label: e.label,
 			subtitle: e.group,
 			lineIcon: e.icon,
@@ -205,7 +206,7 @@ LauncherPane {
 		anchors.fill: parent
 		emptyText: files.searching ? "" : "Nothing matches"
 		armedId: removal.armed
-		armedText: "Press Delete again to hide it from the launcher"
+		armedText: "Delete again to hide it from the launcher"
 	}
 
 	readonly property var rows: {

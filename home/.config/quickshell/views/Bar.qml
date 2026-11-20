@@ -136,7 +136,7 @@ PanelWindow {
 	// are textMain, the workspaces textDim.
 
 	// The bar has no background of its own, so hover is a tint rather than a solid fill.
-	readonly property color hoverColor: Theme.alpha(Theme.textMain, 0.1)
+	readonly property color hoverColor: Theme.raisedBg
 
 	component Pill: Rectangle {
 		id: pill
@@ -146,6 +146,8 @@ PanelWindow {
 		property string value: ""
 		property color textColor: Theme.textMain
 		property bool isActive: false
+		// The colour of the tint while active: red for a recording.
+		property color tone: Theme.accentBlue
 		// The panel this module opens, if any.
 		property string panel: ""
 		property bool custom: false
@@ -177,7 +179,7 @@ PanelWindow {
 		visible: revealed > 0
 		opacity: revealed
 		clip: revealed < 1
-		color: isActive ? Theme.tint() : (hovered && clickable ? bar.hoverColor : "transparent")
+		color: isActive ? Theme.tint(tone) : (hovered && clickable ? bar.hoverColor : "transparent")
 		radius: Theme.roundingElement
 
 		Component.onCompleted: revealed = Qt.binding(() => wanted ? 1 : 0)
@@ -600,10 +602,11 @@ PanelWindow {
 		}
 
 		// What comes and goes stands first: the row grows to the left, so the rest stays put.
+		// A hair apart: two tinted pills side by side stay two.
 		RowLayout {
 			anchors.right: parent.right
 			anchors.verticalCenter: parent.verticalCenter
-			spacing: 0
+			spacing: 2
 
 			// The tray apps that have something to show (Discord, Steam), in the bar's colour;
 			// click as the app does, right-click for its menu.
@@ -660,6 +663,7 @@ PanelWindow {
 				shown: Modes.dictation !== ""
 				custom: true
 				textColor: listening ? Theme.critical : Theme.textMain
+				tone: listening ? Theme.critical : Theme.accentBlue
 				isActive: true
 				interactive: listening
 				onActivated: Commands.script("dictation stop")
@@ -761,6 +765,7 @@ PanelWindow {
 				text: "●"
 				value: "REC"
 				textColor: Theme.critical
+				tone: Theme.critical
 				isActive: true
 				onActivated: Commands.run("record")
 			}
@@ -770,6 +775,7 @@ PanelWindow {
 				interactive: false
 				icon: "screen-share"
 				textColor: Theme.accentPurple
+				tone: Theme.accentPurple
 				isActive: true
 			}
 
@@ -850,7 +856,7 @@ PanelWindow {
 				StyledText {
 					id: time
 					anchors.verticalCenter: parent.verticalCenter
-					text: Qt.formatDateTime(clock.now, (Prefs.values.clock24 ? "hh:mm" : "h:mm") + (Prefs.values.clockSeconds ? ":ss" : "") + (Prefs.values.clock24 ? "" : " AP"))
+					text: Qt.formatDateTime(clock.now, Prefs.values.clockSeconds ? "hh:mm:ss" : "hh:mm")
 					mono: true
 					font.bold: true
 					font.pixelSize: Theme.fontSizeBar

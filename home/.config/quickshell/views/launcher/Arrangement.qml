@@ -135,9 +135,10 @@ Item {
 			width: modelData.w * root.zoom
 			height: modelData.h * root.zoom
 			radius: Theme.roundingElement
+			// Chosen as anything on or picked is: a tint and its edge, one width.
 			color: chosen ? Theme.tint() : Theme.bgHover
-			border.width: chosen ? 2 : 1
-			border.color: chosen ? Theme.accentBlue : Theme.border
+			border.width: 1
+			border.color: chosen ? Theme.tintBorder() : Theme.border
 			z: dragging ? 2 : chosen ? 1 : 0
 
 			Column {
@@ -203,8 +204,8 @@ Item {
 		horizontalAlignment: buttons.visible ? Text.AlignLeft : Text.AlignHCenter
 		elide: Text.ElideRight
 		text: root.draft.length < 2 ? "One screen: nothing to arrange"
-			: root.apart ? "A screen touches none of the others: the pointer cannot reach it"
-			: "←↑↓→ move  ·  Tab next screen  ·  drag with the mouse  ·  Enter applies  ·  Esc leaves it as it was"
+			: root.apart ? "A screen touches none of the others: the pointer can't reach it"
+			: "←↑↓→: move · Tab: next screen · Drag with the mouse · Enter: apply · Esc: cancel"
 		font.pixelSize: Theme.fontSizeTiny
 		color: root.apart ? Theme.warning : Theme.textDim
 	}

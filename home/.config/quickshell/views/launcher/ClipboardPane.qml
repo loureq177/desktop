@@ -7,7 +7,7 @@ import QtQuick.Controls
 
 // The clipboard history (cliphist), newest first: a card an entry, showing what it holds,
 // the first lines of a text or the image itself. Tab opens the picked one whole, in place
-// of the list; Enter pastes it, the card's X or Delete deletes it, Clear all under the list.
+// of the list; Enter pastes it, the card's X or Delete deletes it, Clear all under the list, at the right.
 LauncherPane {
 	id: pane
 
@@ -22,7 +22,7 @@ LauncherPane {
 	property bool expanded: false
 
 	icon: "clipboard"
-	placeholder: "Search copied items…"
+	placeholder: "Search the clipboard…"
 	preferredHeight: Theme.listHeight * 2
 	tall: true
 
@@ -300,10 +300,8 @@ LauncherPane {
 			readonly property var image: pane.imageInfo(modelData.preview)
 			readonly property var snip: pane.snippets[modelData.id] ?? null
 
+			// A row as the launcher's other lists have: no card of its own, the selection marks it.
 			height: body.height + 24
-			color: Theme.glass(Theme.bgMain)
-			border.color: Theme.tileBorder
-			border.width: 1
 
 			Component.onCompleted: pane.want(modelData)
 
@@ -382,8 +380,8 @@ LauncherPane {
 					icon: "maximize-2"
 					iconSize: 14
 					outlined: false
-					implicitWidth: 28
-					implicitHeight: 28
+					implicitWidth: Theme.controlHeightSmall
+					implicitHeight: Theme.controlHeightSmall
 					onClicked: {
 						card.view.currentIndex = card.index;
 						pane.expanded = true;
@@ -406,9 +404,10 @@ LauncherPane {
 		height: pane.entries.length > 0 && !pane.expanded ? 34 : 0
 		visible: height > 0
 
+		// At the right, as the notifications' Clear all.
 		TextButton {
-			anchors.left: parent.left
-			anchors.leftMargin: 4
+			anchors.right: parent.right
+			anchors.rightMargin: 4
 			anchors.bottom: parent.bottom
 			icon: pane.wipeArmed ? "triangle-alert" : "list-x"
 			text: pane.wipeArmed ? "Click again to clear all" : "Clear all"
@@ -417,12 +416,11 @@ LauncherPane {
 		}
 	}
 
-	StyledText {
+	EmptyState {
 		visible: list.count === 0 && (pane.loaded || pane.failed)
 		anchors.centerIn: list
-		font.pixelSize: Theme.fontSizeSmall
-		color: Theme.textDim
-		text: pane.failed ? "cliphist failed — is it installed?" : pane.entries.length === 0 ? "No clipboard entries" : "Nothing matches"
+		icon: pane.failed ? "circle-x" : pane.entries.length === 0 ? "clipboard" : "search"
+		text: pane.failed ? "Couldn't read the clipboard history" : pane.entries.length === 0 ? "Nothing copied yet" : "Nothing matches"
 	}
 
 	// The picked entry whole, where the list was: Tab, Esc or its X go back, Up and Down

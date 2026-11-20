@@ -29,8 +29,8 @@ Row {
 			Rectangle {
 				visible: parent.modelData.cap
 				anchors.fill: parent
-				radius: Theme.roundingSubtle + 1
-				color: Theme.alpha(Theme.textMain, root.highlighted ? 0.1 : 0.05)
+				radius: Theme.roundingSubtle
+				color: root.highlighted ? Theme.raisedBg : Theme.hoverBg
 				border.color: Theme.tileBorder
 				border.width: 1
 			}

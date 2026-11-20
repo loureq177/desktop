@@ -55,6 +55,11 @@ Drawer {
 	}
 	onSubViewChanged: pages[subView].forceActiveFocus()
 
+	// On the brightness row the dim behind lifts: the level shows as it is.
+	readonly property bool onBrightness: shown && subView === "main" && sliders[navRow] === briRow
+	onOnBrightnessChanged: Brightness.hold("actions", onBrightness)
+	Component.onDestruction: Brightness.hold("actions", false)
+
 	// A switch, a page, or both: the badge flips the switch, the rest opens the page;
 	// `command` fills it in from Commands.
 	component Tile: Rectangle {
@@ -134,9 +139,9 @@ Drawer {
 				radius: Theme.roundingSubtle
 				// The same for every tile: filled while on; only a page's tile has it as a switch of its own.
 				// Off: a tint of the text with an edge, as the tile's own glass is the same dark.
-				color: tile.active ? (tile.badgeHovered ? Qt.lighter(tile.tint, 1.15) : tile.tint)
-					: Theme.alpha(Theme.textMain, tile.badgeHovered ? 0.16 : 0.09)
-				border.color: tile.active ? "transparent" : tile.badgeHovered ? Theme.tileBorderHover : Theme.alpha(Theme.textMain, 0.14)
+				color: tile.active ? (tile.badgeHovered ? Theme.hoverOn(tile.tint) : tile.tint)
+					: tile.badgeHovered ? Theme.track : Theme.raisedBg
+				border.color: tile.active ? "transparent" : Theme.tileBorderHover
 				border.width: 1
 
 				Behavior on color { ColorAnimation { duration: Theme.animFast } }
@@ -238,12 +243,14 @@ Drawer {
 			case Qt.Key_Space:
 				if (win.navRow === 0)
 					event.key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
+				else if (win.navRow < win.sliders.length)
+					event.key === Qt.Key_Space || briRow.pageRequested();
 				else if (tile)
 					event.key === Qt.Key_Space ? tile.flip() : tile.open();
 				break;
 			case Qt.Key_O:
-				if (win.navRow === 0)
-					volRow.pageRequested();
+				if (win.navRow < win.sliders.length)
+					win.sliders[win.navRow].pageRequested();
 				else if (tile?.page)
 					tile.open();
 				break;
@@ -253,6 +260,11 @@ Drawer {
 					(event.modifiers & Qt.ShiftModifier) ? Audio.toggleMute() : volRow.pageRequested();
 					break;
 				}
+				if (briRow.visible && event.key === briRow.key.charCodeAt(0)) {
+					win.navRow = 1;
+					briRow.pageRequested();
+					break;
+				}
 				tile = win.tiles.find(t => t.key !== "" && event.key === t.key.charCodeAt(0));
 				if (!tile)
 					return;
@@ -260,86 +272,6 @@ Drawer {
 				(event.modifiers & Qt.ShiftModifier) ? tile.flip() : tile.open();
 			}
 			event.accepted = true;
-		}
-
-		RowLayout {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 32
-
-			StyledText {
-				Layout.fillWidth: true
-				text: "Actions"
-				font.pixelSize: Theme.fontSizeLarge
-				font.bold: true
-			}
-
-			// Always here: the bar shows it only when it is high. A click opens the activity special.
-			Rectangle {
-				id: memPill
-				readonly property bool hovered: memArea.containsMouse
-				readonly property color tone: Memory.percent >= 90 ? Theme.critical : Memory.percent >= 75 ? Theme.warning : Theme.textDim
-
-				visible: Memory.percent >= 0
-				implicitWidth: memRow.implicitWidth + 20
-				implicitHeight: 26
-				radius: Theme.roundingSubtle
-				color: hovered ? Theme.hoverBg : "transparent"
-				border.color: hovered ? Theme.tileBorderHover : Theme.tileBorder
-				border.width: 1
-
-				Behavior on color { ColorAnimation { duration: Theme.animFast } }
-
-				Press {
-					id: memPress
-					target: memPill
-				}
-
-				Lit {
-					anchors.centerIn: parent
-					lit: memPill.hovered
-					rest: memPill.tone
-
-					Row {
-						id: memRow
-						spacing: 6
-
-						LineIcon {
-							anchors.verticalCenter: parent.verticalCenter
-							name: "memory-stick"
-							size: 14
-							color: memPill.tone
-						}
-
-						StyledText {
-							anchors.verticalCenter: parent.verticalCenter
-							text: Memory.percent + "%"
-							mono: true
-							font.pixelSize: Theme.fontSizeSmall
-							color: memPill.tone
-						}
-					}
-				}
-
-				MouseArea {
-					id: memArea
-					anchors.fill: parent
-					hoverEnabled: true
-					cursorShape: Qt.PointingHandCursor
-					onPressed: memPress.restart()
-					onClicked: Hypr.toggleSpecial("activity")
-				}
-
-				Tip {
-					text: "Memory in use  ·  a click opens the Activity Monitor"
-					visible: memPill.hovered
-					x: memPill.width - width
-					y: memPill.height + 6
-				}
-			}
-
-			CloseButton {
-				onClicked: Panels.close("actions")
-			}
 		}
 
 		SliderRow {
@@ -369,8 +301,11 @@ Drawer {
 			label: Brightness.percent + "%"
 			ready: visible
 			value: Brightness.percent
+			key: "D"
 			onSelectRequested: win.navRow = 1
 			onScrubbed: v => Brightness.setPercent(v)
+			pageName: "Display settings"
+			onPageRequested: Panels.open("launcher", "settings:displays")
 		}
 
 		GridLayout {

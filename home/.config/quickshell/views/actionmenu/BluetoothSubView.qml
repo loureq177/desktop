@@ -14,6 +14,7 @@ DeviceList {
 	title: "Bluetooth"
 	subtitle: radioOn && scanning ? "Scanning…" : ""
 	offIcon: "bluetooth-off"
+	emptyText: "No devices in range"
 	radioKey: Qt.Key_B
 	radioOn: btAdapter?.enabled ?? false
 	scanning: btAdapter?.discovering ?? false
@@ -85,9 +86,9 @@ DeviceList {
 
 	function openRename(item): void {
 		renaming = item;
-		nameInput.text = Bt.name(item.device);
-		nameInput.selectAll();
-		nameInput.forceActiveFocus();
+		nameField.input.text = Bt.name(item.device);
+		nameField.input.selectAll();
+		nameField.input.forceActiveFocus();
 	}
 
 	function closeRename(): void {
@@ -97,7 +98,7 @@ DeviceList {
 
 	// An empty one gives the device's own name back (BlueZ's alias).
 	function saveRename(): void {
-		renaming.device.name = nameInput.text.trim();
+		renaming.device.name = nameField.input.text.trim();
 		closeRename();
 	}
 
@@ -138,33 +139,15 @@ DeviceList {
 	FormCard {
 		id: nameCard
 		visible: root.prompting
-		title: "New name for \"" + (root.renaming?.name ?? "") + "\""
+		title: "New name for “" + (root.renaming?.name ?? "") + "”"
 		acceptText: "Save (Enter)"
 		onAccepted: root.saveRename()
 		onCancelled: root.closeRename()
 
-		Rectangle {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 36
-			radius: Theme.roundingSubtle
-			color: Theme.glass(Theme.bgCard)
-			border.color: nameInput.activeFocus ? Theme.accentBlue : Theme.border
-			border.width: 1
-
-			TextInput {
-				id: nameInput
-				anchors.fill: parent
-				anchors.leftMargin: 10
-				anchors.rightMargin: 10
-				verticalAlignment: TextInput.AlignVCenter
-				font.family: Theme.fontMono
-				font.pixelSize: Theme.fontSizeSmall
-				color: Theme.textMain
-				selectionColor: Theme.accentBlue
-				clip: true
-				Keys.onEscapePressed: root.closeRename()
-				onAccepted: root.saveRename()
-			}
+		FormField {
+			id: nameField
+			Keys.onEscapePressed: root.closeRename()
+			onAccepted: root.saveRename()
 		}
 	}
 }

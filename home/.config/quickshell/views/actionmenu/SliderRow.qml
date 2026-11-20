@@ -88,10 +88,9 @@ Rectangle {
 				anchors.left: parent.left
 				anchors.right: parent.right
 				anchors.verticalCenter: parent.verticalCenter
-				height: slideArea.pressed ? 17 : 15
-				// As the icon box beside it: both sit on the row.
-				radius: Theme.roundingSubtle
-				color: Theme.bgHover
+				height: slideArea.pressed ? 16 : 14
+				radius: height / 2
+				color: Theme.track
 				border.color: slideArea.containsMouse || slideArea.pressed ? Theme.tileBorderHover : Theme.tileBorder
 				border.width: 1
 				clip: true
@@ -151,8 +150,6 @@ Rectangle {
 
 			StyledText {
 				anchors.centerIn: parent
-				// Raised over the letter under it, as on a tile.
-				anchors.verticalCenterOffset: row.key !== "" ? -5 : 0
 				text: "›"
 				font.bold: true
 				color: pageArea.containsMouse || row.current ? Theme.textMain : Theme.textDim
@@ -168,7 +165,7 @@ Rectangle {
 			}
 
 			Tip {
-				text: row.pageName + "  ·  O"
+				text: row.pageName + " · O"
 				visible: pageArea.containsMouse
 				x: pageButton.width - width
 				y: pageButton.height + 6
@@ -179,8 +176,8 @@ Rectangle {
 	HotkeyHint {
 		anchors.right: parent.right
 		anchors.bottom: parent.bottom
-		anchors.rightMargin: 16
-		anchors.bottomMargin: 4
+		anchors.rightMargin: 10
+		anchors.bottomMargin: 2
 		key: row.key
 		lit: row.current
 	}

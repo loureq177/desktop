@@ -8,8 +8,8 @@ Rectangle {
 
 	width: 180
 	height: 4
-	radius: 2
-	color: Theme.alpha(Theme.textMain, 0.25)
+	radius: height / 2
+	color: Theme.track
 
 	Rectangle {
 		width: parent.width * Math.min(1, Math.max(0, parent.value))

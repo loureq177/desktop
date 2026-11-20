@@ -20,8 +20,8 @@ Rectangle {
 
 	signal clicked()
 
-	implicitWidth: 32
-	implicitHeight: 32
+	implicitWidth: Theme.controlHeight
+	implicitHeight: Theme.controlHeight
 	radius: Theme.roundingSubtle
 	color: hovered ? Theme.hoverBg : "transparent"
 	border.color: !outlined ? "transparent" : hovered ? Theme.tileBorderHover : Theme.tileBorder

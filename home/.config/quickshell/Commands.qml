@@ -34,8 +34,8 @@ Singleton {
 
 	// hyprshutdown closes every app, ends Hyprland, then runs `then`; mesa-egl (the
 	// machine's own) keeps it off the sleeping NVIDIA GPU.
-	function shutdown(then: string): void {
-		const args = then ? ["hyprshutdown", "--post-cmd", then] : ["hyprshutdown"];
+	function shutdown(then: string, label: string): void {
+		const args = ["hyprshutdown", "--top-label", label].concat(then ? ["--post-cmd", then] : []);
 		Hypr.exec(["sh", "-c", 'if [ -x "$0" ]; then exec "$0" "$@"; fi; exec "$@"', root.bin + "mesa-egl", ...args]);
 	}
 
@@ -60,13 +60,13 @@ Singleton {
 	// The most used first: the "/" list shows them in this order, and a name
 	// that matches two of them picks the first.
 	readonly property var all: (Modes.recording ? [
-		{ id: "record", group: "capture", name: "Stop recording", desc: "Save the screen recording", icon: "circle-stop", alert: true, run: () => script("record-screen") }
+		{ id: "record", group: "capture", name: "Stop recording", desc: "Saves the screen recording", icon: "circle-stop", alert: true, run: () => script("record-screen") }
 	] : [
 		{ id: "record", group: "capture", name: "Record screen", desc: "An area, a window or a monitor", icon: "video", keywords: "video", run: () => capture(bin + "record-screen") },
 		{ id: "record-mic", group: "capture", name: "Record screen with microphone", desc: "Your voice mixed in", icon: "mic", run: () => capture(bin + "record-screen --mic") },
 		{ id: "record-cam", group: "capture", name: "Record screen with microphone and camera", desc: "Your voice and a camera overlay", icon: "webcam", keywords: "webcam", run: () => capture(bin + "record-screen --mic --cam") }
 	]).concat([
-		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window, or click for the screen", icon: "camera", run: () => capture(bin + "screenshot region") },
+		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => capture(bin + "screenshot region") },
 		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => script("dictation") },
 		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => capture("hyprpicker -a --notify") },
 		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => capture(bin + "ocr") },
@@ -75,8 +75,8 @@ Singleton {
 		{ id: "nightlight", group: "modes", name: "Night light", desc: "Turns on at " + Settings.clockLabel(Modes.nightStart), icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "blue light", run: () => Modes.toggleNightLight() },
 		Modes.timerLeft > 0
 			? { id: "timer", group: "modes", name: "Stop timer", desc: Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
-			: { id: "timer", group: "modes", name: "Timer", desc: "Type the minutes: /timer 25", icon: "timer", keywords: "countdown alarm", query: "/timer ", run: () => script("timer") },
-		{ id: "awake", group: "modes", name: "Keep awake", desc: "The screen stays on", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") },
+			: { id: "timer", group: "modes", name: "Timer", desc: "Counts down: /timer 25", icon: "timer", keywords: "countdown alarm", query: "/timer ", run: () => script("timer") },
+		{ id: "awake", group: "modes", name: "Keep awake", desc: "Keeps the screen on", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") },
 		...(Modes.batteryCareSupported ? [
 			{ id: "batterycare", group: "modes", name: "Battery care", desc: "Stops charging short of full", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "charge limit", run: () => script("battery-care") }
 		] : []),
@@ -86,9 +86,9 @@ Singleton {
 
 		{ id: "windows", group: "system", bind: "Launcher: Open windows", name: "Open windows", desc: "Every window, on any workspace", icon: "app-window", keywords: "overview apps switcher running", run: () => open("launcher", "windows") },
 		{ id: "settings", group: "system", bind: "Launcher: Settings", name: "Settings", desc: "Displays, sound, appearance, keyboard, mouse, sleep", icon: "settings", keywords: "config preferences", run: () => open("launcher", "settings") },
-		{ id: "clipboard", group: "system", bind: "Launcher: Clipboard history", name: "Clipboard", desc: "What was copied", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },
-		{ id: "emoji", group: "system", bind: "Launcher: Emojis", name: "Emoji", desc: "Pick one: pasted and copied", icon: "smile", keywords: "smiley", run: () => open("launcher", "emoji") },
-		{ id: "keys", group: "system", bind: "Launcher: Keybindings", name: "Keybindings", desc: "See, change, remove or add keys", icon: "keyboard", keywords: "shortcuts hotkeys binds", run: () => open("launcher", "keys") },
+		{ id: "clipboard", group: "system", bind: "Launcher: Clipboard", name: "Clipboard", desc: "What was copied", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },
+		{ id: "emoji", group: "system", bind: "Launcher: Emoji", name: "Emoji", desc: "Pick one: pasted and copied", icon: "smile", keywords: "smiley", run: () => open("launcher", "emoji") },
+		{ id: "keys", group: "system", bind: "Launcher: Shortcuts", name: "Shortcuts", desc: "See, change, remove or add shortcuts", icon: "keyboard", keywords: "shortcuts hotkeys binds", run: () => open("launcher", "keys") },
 		{ id: "actions", group: "system", bind: "System & Tools: Actions", name: "Actions", desc: "Volume, brightness and the switches", icon: "sliders-horizontal", keywords: "quick settings", run: () => open("actions", "") },
 		{ id: "weather", group: "system", bind: "System & Tools: Weather", name: "Weather", desc: "The forecast", icon: "cloud-sun", run: () => open("weather", "") },
 		{ id: "notifications", group: "system", bind: "Notifications: Toggle notification center", name: "Notifications", desc: "The notification center", icon: "bell", run: () => open("notifications", "") },
@@ -97,13 +97,13 @@ Singleton {
 
 		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", desc: "Lock, suspend, log out, reboot, power off", icon: "power", keywords: "shutdown session", run: () => open("launcher", "power") },
 		{ id: "lock", group: "session", name: "Lock", desc: "Locks the screen", icon: "lock", run: () => Hypr.exec(["loginctl", "lock-session"]) },
-		{ id: "suspend", group: "session", name: "Suspend", desc: "Lock and sleep", icon: "moon", run: () => Hypr.exec(["sh", "-c", "loginctl lock-session && systemctl suspend"]) },
-		{ id: "logout", group: "session", name: "Log out", desc: "Close the apps, end the session", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("") },
-		{ id: "reboot", group: "session", name: "Reboot", desc: "Close the apps, restart", icon: "rotate-cw", confirm: "reboot", run: () => shutdown("systemctl reboot --no-wall") },
+		{ id: "suspend", group: "session", name: "Suspend", desc: "Locks and sleeps", icon: "bed", run: () => Hypr.exec(["sh", "-c", "loginctl lock-session && systemctl suspend"]) },
+		{ id: "logout", group: "session", name: "Log out", desc: "Closes the apps, ends the session", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },
+		{ id: "reboot", group: "session", name: "Reboot", desc: "Closes the apps, reboots", icon: "rotate-cw", confirm: "reboot", run: () => shutdown("systemctl reboot --no-wall", "Rebooting…") },
 		...(Modes.dgpuSupported ? [Modes.dgpuOff
-			? { id: "dgpu", group: "session", name: "Reboot with dGPU", desc: "For external screens and games", icon: "rotate-cw", confirm: "reboot", keywords: "nvidia gpu", run: () => shutdown(root.bin + "dgpu on; systemctl reboot --no-wall") }
-			: { id: "dgpu", group: "session", name: "Reboot without dGPU", desc: "Faster boot, no screens on its ports", icon: "rotate-cw", confirm: "reboot", keywords: "nvidia gpu integrated", run: () => shutdown(root.bin + "dgpu off; systemctl reboot --no-wall") }
+			? { id: "dgpu", group: "session", name: "Reboot with dGPU", desc: "For external screens and games", icon: "rotate-cw", confirm: "reboot", keywords: "nvidia gpu", run: () => shutdown(root.bin + "dgpu on; systemctl reboot --no-wall", "Rebooting…") }
+			: { id: "dgpu", group: "session", name: "Reboot without dGPU", desc: "Faster boot, no screens on its ports", icon: "rotate-cw", confirm: "reboot", keywords: "nvidia gpu integrated", run: () => shutdown(root.bin + "dgpu off; systemctl reboot --no-wall", "Rebooting…") }
 		] : []),
-		{ id: "poweroff", group: "session", name: "Power off", desc: "Close the apps, shut down", icon: "power", confirm: "power off", keywords: "shutdown", run: () => shutdown("systemctl poweroff --no-wall") }
+		{ id: "poweroff", group: "session", name: "Power off", desc: "Closes the apps, powers off", icon: "power", confirm: "power off", keywords: "shutdown", run: () => shutdown("systemctl poweroff --no-wall", "Powering off…") }
 	])
 }

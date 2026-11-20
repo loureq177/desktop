@@ -3,7 +3,6 @@ import "../../widgets"
 import "../../widgets/ListNav.js" as ListNav
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import Quickshell.Wayland
 import Quickshell.Widgets
 import QtQuick
@@ -65,7 +64,7 @@ LauncherPane {
 		cells.currentIndex = 1;
 		cells.positionViewAtBeginning();
 		Hyprland.refreshToplevels();
-		refresh();
+		rebuild();
 	}
 
 	function closed(): void {
@@ -93,61 +92,40 @@ LauncherPane {
 		return name ? Quickshell.iconPath(name, true) : "";
 	}
 
-	function refresh(): void {
-		if (clients.running)
-			refreshTimer.restart();
-		else
-			clients.running = true;
+	// Hyprland's own record of each window, filled in by refreshToplevels(); the list follows it.
+	readonly property var clients: active ? Hyprland.toplevels.values.map(t => t.lastIpcObject) : []
+	// Every window known in full: until then an empty list is no news.
+	readonly property bool loaded: clients.every(c => !!c.address)
+	onClientsChanged: Qt.callLater(rebuild)
+
+	function rebuild(): void {
+		if (!active)
+			return;
+		var keep = cells.currentIndex;
+		windows = clients.filter(c => c.address && c.mapped && !c.hidden).sort((a, b) => a.focusHistoryID - b.focusHistoryID).map(c => {
+			var specialName = c.workspace.name.startsWith("special:") ? c.workspace.name.slice(8) : "";
+			var special = specialName ? Specials.find(specialName) : null;
+			var entry = DesktopEntries.heuristicLookup(c.class);
+			return {
+				address: c.address,
+				title: c.title,
+				name: special?.app ?? entry?.name ?? c.class,
+				icon: iconOf(special, entry),
+				place: special?.title ?? specialName,
+				toplevel: Hyprland.toplevels.values.find(t => "0x" + t.address === c.address) ?? null
+			};
+		});
+		cells.currentIndex = Math.min(keep, Math.max(count - 1, 0));
 	}
 
 	onQueryChanged: cells.currentIndex = 0
-
-	Timer {
-		id: refreshTimer
-		interval: 50
-		onTriggered: pane.refresh()
-	}
 
 	Connections {
 		target: Hyprland
 		enabled: pane.active
 		function onRawEvent(ev) {
-			if (["openwindow", "closewindow", "windowtitlev2", "movewindowv2"].includes(ev.name)) {
+			if (["openwindow", "closewindow", "windowtitlev2", "movewindowv2"].includes(ev.name))
 				Hyprland.refreshToplevels();
-				refreshTimer.restart();
-			}
-		}
-	}
-
-	Process {
-		id: clients
-		command: ["hyprctl", "clients", "-j"]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				if (!pane.active)
-					return;
-				var all = [];
-				try {
-					all = JSON.parse(this.text);
-				} catch (e) {
-					return;
-				}
-				var keep = cells.currentIndex;
-				pane.windows = all.filter(c => c.mapped && !c.hidden).sort((a, b) => a.focusHistoryID - b.focusHistoryID).map(c => {
-					var specialName = c.workspace.name.startsWith("special:") ? c.workspace.name.slice(8) : "";
-					var special = specialName ? Specials.find(specialName) : null;
-					var entry = DesktopEntries.heuristicLookup(c.class);
-					return {
-						address: c.address,
-						title: c.title,
-						name: special?.app ?? entry?.name ?? c.class,
-						icon: pane.iconOf(special, entry),
-						place: special?.title ?? specialName,
-						toplevel: Hyprland.toplevels.values.find(t => "0x" + t.address === c.address) ?? null
-					};
-				});
-				cells.currentIndex = Math.min(keep, Math.max(pane.count - 1, 0));
-			}
 		}
 	}
 
@@ -272,7 +250,7 @@ LauncherPane {
 	}
 
 	StyledText {
-		visible: pane.count === 0 && !clients.running
+		visible: pane.count === 0 && pane.loaded
 		anchors.centerIn: parent
 		font.pixelSize: Theme.fontSizeSmall
 		color: Theme.textDim

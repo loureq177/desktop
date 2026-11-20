@@ -106,7 +106,7 @@ FocusScope {
 				required property var modelData
 				readonly property double end: root.endOf(modelData)
 
-				height: 44
+				height: Theme.rowHeightDrawer
 				color: Theme.glass(Theme.bgMain)
 				border.color: Theme.tileBorder
 				border.width: 1
@@ -124,13 +124,12 @@ FocusScope {
 					StyledText {
 						Layout.fillWidth: true
 						text: row.modelData.name
-						font.bold: row.selected
 						elide: Text.ElideRight
 					}
 
 					StyledText {
 						visible: row.end > 0
-						text: "until " + Notifications.clockText(row.end)
+						text: "Until " + Notifications.clockText(row.end)
 						mono: true
 						font.pixelSize: Theme.fontSizeSmall
 						color: Theme.textDim

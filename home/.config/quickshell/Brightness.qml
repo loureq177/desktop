@@ -14,6 +14,22 @@ Singleton {
 	// The keys changed it: the OSD shows the new level.
 	signal adjusted()
 
+	// A brightness control in use, by name (hold()): the panels lift their dim so the level
+	// shows as it is.
+	property var holders: ({})
+	readonly property bool adjusting: Object.keys(holders).length > 0
+
+	function hold(name: string, on: bool): void {
+		if (!!holders[name] === on)
+			return;
+		var next = Object.assign({}, holders);
+		if (on)
+			next[name] = true;
+		else
+			delete next[name];
+		holders = next;
+	}
+
 	function read(): void {
 		if (!query.running)
 			query.running = true;

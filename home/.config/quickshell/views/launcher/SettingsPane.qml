@@ -28,7 +28,7 @@ LauncherPane {
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : "pencil"
 	grid: mode !== "type"
-	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter applies the arrangement, Esc leaves it as it was" : "Arrange the screens")
+	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
 		: mode === "choose" ? "Pick " + editing.label.toLowerCase() + (editing.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "A value for " + editing.label.toLowerCase() + range(editing)
 		: !Settings.loaded ? "Loading settings…"
@@ -53,8 +53,9 @@ LauncherPane {
 		else if (e.section === "advanced" && e.source === "ui")
 			more.push(e.name + " in ui.toml");
 		if (Settings.changed(e))
-			more.push("Changed here: Ctrl+R puts it back");
-		return [e.desc ?? "", more.join("  ·  ")].filter(t => t !== "").join("\n");
+			more.push("Changed here · Ctrl+R: undo");
+		// Never an empty line under the list: without words of its own, where it lives.
+		return [e.desc || e.group || "", more.join(" · ")].filter(t => t !== "").join("\n");
 	}
 
 	function range(e: var): string {
@@ -255,12 +256,12 @@ LauncherPane {
 			return [Object.assign(page("Undo all", "rotate-cw", () => {
 				Settings.resetAll();
 				return false;
-			}), { confirm: "undo all" })];
+			}), { confirm: "undo all", tooltip: "Every setting changed here back as it was" })];
 		if (section === "keyboard")
-			return [page("Shortcuts", "keyboard", () => {
+			return [Object.assign(page("Shortcuts", "keyboard", () => {
 				Panels.open("launcher", "keys");
 				return false;
-			})];
+			}), { tooltip: "See, change, remove or add shortcuts" })];
 		return [];
 	}
 
@@ -347,5 +348,6 @@ LauncherPane {
 		}
 
 		emptyText: !Settings.loaded ? "Loading settings…" : pane.section === "changed" && pane.q === "" ? "Nothing changed" : "Nothing matches"
+		emptyIcon: !Settings.loaded ? "" : pane.section === "changed" && pane.q === "" ? "check" : "search"
 	}
 }

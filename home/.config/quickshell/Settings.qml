@@ -1,5 +1,6 @@
 pragma Singleton
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
 
@@ -21,8 +22,9 @@ Singleton {
 
 	readonly property string savedPath: Quickshell.env("HOME") + "/.config/hypr/settings.lua"
 
-	// The screens as Hyprland reports them; the mode and scale chosen here, by output.
-	property var monitors: []
+	// The screens as Hyprland reports them (Quickshell's copy, refreshMonitors()); the mode and
+	// scale chosen here, by output.
+	readonly property var monitors: Hyprland.monitors.values.map(m => m.lastIpcObject).filter(m => m.name && m.name !== "FALLBACK")
 	property var savedDisplays: ({})
 
 	// Left out: what ui.toml decides (look.lua), changed there instead, Xwayland, which
@@ -46,7 +48,7 @@ Singleton {
 		{ key: "windows", label: "Windows", icon: "app-window" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", subs: ["Mouse", "Touchpad", "Pointer"] },
-		{ key: "idle", label: "Idle & sleep", icon: "power" },
+		{ key: "idle", label: "Idle & sleep", icon: "hourglass" },
 		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options" }
 	]
 
@@ -69,34 +71,34 @@ Singleton {
 	readonly property var curated: ({
 		"general:layout": { section: "windows", label: "Layout", icon: "layout-grid", desc: "How new windows share the screen",
 			choices: [["dwindle", "Split in halves"], ["master", "One large, the rest stacked"], ["scrolling", "Side by side, scrolling"], ["monocle", "One at a time"]] },
-		"input:follow_mouse": { section: "windows", label: "Focus follows the mouse", icon: "mouse-pointer-2", desc: "The window under the pointer takes the keyboard",
-			choices: [[1, "On"], [0, "Off: a click focuses"]] },
+		"input:follow_mouse": { section: "windows", label: "Keyboard focus", icon: "mouse-pointer-2", desc: "Which window takes the keyboard",
+			choices: [[1, "Follows the pointer"], [0, "On a click"]] },
 		"general:resize_on_border": { section: "windows", label: "Resize from the edges", icon: "maximize-2", desc: "Drag a window's border, or the gap beside it" },
 		"misc:focus_on_activate": { section: "windows", label: "Bring forward what asks for it", icon: "app-window", desc: "An app that asks to be seen (a link opened in the browser) comes to the front" },
 		"decoration:dim_inactive": { section: "appearance", sub: "Windows", label: "Dim inactive windows", icon: "contrast", desc: "All but the focused window a little darker" },
-		"decoration:dim_strength": { section: "appearance", sub: "Windows", label: "How much they dim", icon: "contrast", desc: "Focus dims them more while it is on" },
+		"decoration:dim_strength": { section: "appearance", sub: "Windows", label: "How much they dim", icon: "contrast", unit: "%", desc: "Focus dims them more while it is on" },
 		"decoration:shadow:enabled": { section: "appearance", sub: "Effects", label: "Window shadows", icon: "square" },
 		"decoration:blur:enabled": { section: "appearance", sub: "Effects", label: "Blur", icon: "sparkles", desc: "Frosted glass behind the panels and see-through windows" },
 		"animations:enabled": { section: "appearance", sub: "Effects", label: "Animations", icon: "activity", desc: "Windows and workspaces move instead of jumping" },
 		"input:kb_layout": { section: "keyboard", label: "Layout", icon: "languages", desc: "What the keys type" },
 		"input:kb_variant": { section: "keyboard", label: "Layout variant", icon: "languages", desc: "A variant of the layout as XKB names it (intl, dvorak); empty for none" },
-		"input:repeat_delay": { section: "keyboard", sub: "Typing", label: "Repeat after", icon: "clock", desc: "How long a key is held before it repeats, in milliseconds" },
-		"input:repeat_rate": { section: "keyboard", sub: "Typing", label: "Repeat speed", icon: "repeat", desc: "Repeats a second while a key is held" },
+		"input:repeat_delay": { section: "keyboard", sub: "Typing", label: "Repeat after", icon: "clock", unit: "ms", desc: "How long a key is held before it repeats" },
+		"input:repeat_rate": { section: "keyboard", sub: "Typing", label: "Repeat speed", icon: "repeat", unit: "/s", desc: "Repeats a second while a key is held" },
 		"input:numlock_by_default": { section: "keyboard", sub: "Typing", label: "Num Lock on at start", icon: "keyboard" },
 		"input:sensitivity": { section: "mouse", sub: "Mouse", label: "Pointer speed", icon: "gauge", desc: "Slower below 0, faster above; the touchpad's too" },
 		"input:accel_profile": { section: "mouse", sub: "Mouse", label: "Acceleration", icon: "mouse-pointer-2",
 			choices: [["", "Default"], ["adaptive", "Faster as it moves faster"], ["flat", "The same at any speed"]] },
 		"input:natural_scroll": { section: "mouse", sub: "Mouse", label: "Natural scrolling", icon: "arrow-down-up", desc: "The page moves with the wheel, as on a phone" },
-		"input:scroll_factor": { section: "mouse", sub: "Mouse", label: "Scroll speed", icon: "mouse" },
+		"input:scroll_factor": { section: "mouse", sub: "Mouse", label: "Scroll speed", icon: "mouse", unit: "×" },
 		"input:left_handed": { section: "mouse", sub: "Mouse", label: "Left-handed", icon: "mouse", desc: "The buttons swapped" },
 		"input:touchpad:natural_scroll": { section: "mouse", sub: "Touchpad", label: "Natural scrolling", icon: "arrow-down-up", desc: "The page moves with the fingers, as on a phone" },
 		"input:touchpad:tap-to-click": { section: "mouse", sub: "Touchpad", label: "Tap to click", icon: "hand", desc: "One finger clicks, two right-click, three middle-click" },
 		"input:touchpad:tap-and-drag": { section: "mouse", sub: "Touchpad", label: "Tap and drag", icon: "hand", desc: "A tap, then hold and move, drags" },
 		"input:touchpad:disable_while_typing": { section: "mouse", sub: "Touchpad", label: "Off while typing", icon: "keyboard" },
 		"input:touchpad:clickfinger_behavior": { section: "mouse", sub: "Touchpad", label: "Two fingers to right-click", icon: "hand", desc: "A press with two fingers right-clicks, with three middle-clicks, instead of the pad's corners" },
-		"input:touchpad:scroll_factor": { section: "mouse", sub: "Touchpad", label: "Scroll speed", icon: "gauge" },
+		"input:touchpad:scroll_factor": { section: "mouse", sub: "Touchpad", label: "Scroll speed", icon: "gauge", unit: "×" },
 		"cursor:hide_on_key_press": { section: "mouse", sub: "Pointer", label: "Hide while typing", icon: "mouse-pointer-2", desc: "Back as the mouse moves" },
-		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", desc: "Seconds without a move before it hides; 0 never" }
+		"cursor:inactive_timeout": { section: "mouse", sub: "Pointer", label: "Hide when still", icon: "clock", unit: "s", desc: "Time without a move before it hides; 0 never" }
 	})
 
 	readonly property var hyprIcons: ({
@@ -109,13 +111,13 @@ Singleton {
 	readonly property var uiMeta: ({
 		"colors.accent_blue": { section: "appearance", sub: "Colors", label: "Accent", icon: "palette", desc: "What is on or picked, and one end of the windows' border", presets: true },
 		"colors.accent_purple": { section: "appearance", sub: "Colors", label: "Second accent", icon: "palette", desc: "The other end of the windows' border", presets: true },
-		"rounding.window": { section: "appearance", sub: "Windows", label: "Corner rounding", icon: "rounded-corner", min: 0, max: 24, desc: "How round the corners of windows and panels are, in pixels" },
-		"border.size": { section: "appearance", sub: "Windows", label: "Border width", icon: "square", min: 0, max: 8, desc: "The coloured edge of the focused window, in pixels" },
-		"spacing.gaps_in": { section: "appearance", sub: "Windows", label: "Gaps between windows", icon: "move", min: 0, max: 40 },
-		"spacing.gaps_out": { section: "appearance", sub: "Windows", label: "Gaps at the screen's edges", icon: "move", min: 0, max: 60 },
+		"rounding.window": { section: "appearance", sub: "Windows", label: "Corner rounding", icon: "rounded-corner", min: 0, max: 24, unit: "px", desc: "How round the corners of windows and panels are" },
+		"border.size": { section: "appearance", sub: "Windows", label: "Border width", icon: "square", min: 0, max: 8, unit: "px", desc: "The colored edge of the focused window" },
+		"spacing.gaps_in": { section: "appearance", sub: "Windows", label: "Gaps between windows", icon: "move", min: 0, max: 40, unit: "px" },
+		"spacing.gaps_out": { section: "appearance", sub: "Windows", label: "Gaps at the screen's edges", icon: "move", min: 0, max: 60, unit: "px" },
 		"spacing.fill_single": { section: "appearance", sub: "Windows", label: "A lone window fills the screen", icon: "panel-top", desc: "Up to the bar, with no gaps, while it is the only one on its workspace" },
-		"opacity.inactive": { section: "appearance", sub: "Windows", label: "Inactive window opacity", icon: "contrast", min: 0.5, max: 1, step: 0.05 },
-		"opacity.dim_special": { section: "appearance", sub: "Windows", label: "Dim behind special workspaces", icon: "contrast", min: 0, max: 1, step: 0.05, desc: "How dark the desktop gets behind an app's special workspace and the panels" },
+		"opacity.inactive": { section: "appearance", sub: "Windows", label: "Inactive window opacity", icon: "contrast", min: 0.5, max: 1, step: 0.05, unit: "%" },
+		"opacity.dim_special": { section: "appearance", sub: "Windows", label: "Dim behind special workspaces", icon: "contrast", min: 0, max: 1, step: 0.05, unit: "%", desc: "How dark the desktop gets behind an app's special workspace and the panels" },
 		"font.family": { section: "appearance", sub: "Text", label: "Shell font", icon: "type", desc: "The bar, the panels and the lock screen" },
 		"font.mono": { section: "appearance", sub: "Text", label: "Monospace font", icon: "type", desc: "Terminals and numbers on the bar" },
 		"font.ui": { section: "appearance", sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
@@ -124,9 +126,9 @@ Singleton {
 		"theme.icon": { section: "appearance", sub: "Apps", label: "Icon theme", icon: "palette" },
 		"theme.gtk": { section: "appearance", sub: "Apps", label: "App theme", icon: "app-window", desc: "How GTK apps look" },
 		"rounding.power": { sub: "Windows", label: "Corner shape", min: 1, max: 10, step: 0.5, desc: "2 is a circle's arc, higher is squarer, as on a phone" },
-		"opacity.active": { sub: "Windows", label: "Active window opacity", min: 0.5, max: 1, step: 0.05 },
-		"lock.brightness": { sub: "Lock screen", label: "Background brightness", min: 0, max: 1, step: 0.05, desc: "The blurred desktop behind the clock" },
-		"lock.vibrancy": { sub: "Lock screen", label: "Background vibrancy", min: 0, max: 1, step: 0.05 },
+		"opacity.active": { sub: "Windows", label: "Active window opacity", min: 0.5, max: 1, step: 0.05, unit: "%" },
+		"lock.brightness": { sub: "Lock screen", label: "Background brightness", min: 0, max: 1, step: 0.05, unit: "%", desc: "The blurred desktop behind the clock" },
+		"lock.vibrancy": { sub: "Lock screen", label: "Background vibrancy", min: 0, max: 1, step: 0.05, unit: "%" },
 		"colors.bg_main": { sub: "Theme colors", label: "Background" },
 		"colors.bg_card": { sub: "Theme colors", label: "Panels" },
 		"colors.bg_hover": { sub: "Theme colors", label: "Hover" },
@@ -147,7 +149,7 @@ Singleton {
 	// Asked at every open; ui.toml again after each change (apply-ui, the shell follows ui.json).
 	function refresh(): void {
 		describe.running = true;
-		monitorsQuery.running = true;
+		Hyprland.refreshMonitors();
 		uiDump.running = true;
 		wallpaperList.running = true;
 		bedtimeGet.running = true;
@@ -178,6 +180,7 @@ Singleton {
 			section: section,
 			sub: meta.sub,
 			label: meta.label,
+			unit: meta.unit,
 			desc: meta.desc ?? "",
 			kind: choices ? "enum" : v.kind === "str" ? "text" : v.kind,
 			stepless: choices !== null && !meta.sizes,
@@ -230,6 +233,7 @@ Singleton {
 			order: cur ? Object.keys(curated).indexOf(o.name) : 1000 + order,
 			stepless: o.name === "input:kb_layout",
 			label: cur?.label ?? humanize(last),
+			unit: cur?.unit,
 			desc: cur?.desc ?? (o.description ? o.description.charAt(0).toUpperCase() + o.description.slice(1) : ""),
 			kind: kind,
 			value: current,
@@ -286,6 +290,7 @@ Singleton {
 			label: "Brightness",
 			desc: "The built-in display's backlight",
 			kind: "int",
+			unit: "%",
 			value: Brightness.percent,
 			min: 0,
 			max: 100,
@@ -318,7 +323,7 @@ Singleton {
 					name: m.name + " mode",
 					label: "Resolution and refresh",
 					value: currentMode(m),
-					choices: modes.map(s => ({ label: s.replace("@", " · ").replace(/\.00$/, "") + " Hz", value: s })),
+					choices: modes.map(s => ({ label: s.replace("x", "×").replace("@", " · ").replace(/\.00$/, "") + " Hz", value: s })),
 					icon: "monitor",
 					apply: v => root.setDisplay(m, { mode: v, scale: root.scales(m).find(s => Math.abs(s - m.scale) < 0.001) ?? m.scale })
 				}),
@@ -389,18 +394,18 @@ Singleton {
 			value: node?.id ?? -1, choices: Audio.devices(sinks), apply: v => Audio.choose(v)
 		});
 		var level = (name, value, icon, apply) => Object.assign({}, common, {
-			id: "audio:" + name, name: name, label: name, sub: "Levels", kind: "int", min: 0, max: 100, step: 2, icon: icon, value: value, apply: apply
+			id: "audio:" + name, name: name, label: name, sub: "Levels", kind: "int", unit: "%", min: 0, max: 100, step: 2, icon: icon, value: value, apply: apply
 		});
-		var mute = (name, value, apply) => Object.assign({}, common, {
-			id: "audio:" + name, name: name, label: name, sub: "Levels", kind: "bool", icon: "volume-x", value: value, apply: apply
+		var mute = (name, value, apply, icon) => Object.assign({}, common, {
+			id: "audio:" + name, name: name, label: name, sub: "Levels", kind: "bool", icon: icon, value: value, apply: apply
 		});
 		return [
-			device("Output", true, Audio.sink, "speaker"),
-			device("Input", false, Audio.source, "mic"),
+			Object.assign(device("Output", true, Audio.sink, "speaker"), { desc: "Where the sound plays" }),
+			Object.assign(device("Input", false, Audio.source, "mic"), { desc: "The microphone in use" }),
 			level("Output volume", Audio.volume, "volume-2", v => Audio.setVolume(v)),
-			mute("Output muted", Audio.muted, () => Audio.toggleMute()),
+			mute("Output muted", Audio.muted, () => Audio.toggleMute(), "volume-x"),
 			level("Input volume", Audio.inputVolume, "mic", v => Audio.setInputVolume(v)),
-			mute("Input muted", Audio.inputMuted, () => Audio.toggleInputMute())
+			mute("Input muted", Audio.inputMuted, () => Audio.toggleInputMute(), "mic-off")
 		];
 	}
 
@@ -412,8 +417,7 @@ Singleton {
 		return [
 			entry("batteryPercent", "Top bar", "Battery percentage", "Inside the battery, not only on hover", "battery-medium"),
 			entry("weather", "Top bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
-			entry("clock24", "Clock", "24-hour time", "Off: 2:05 PM", "calendar", { keywords: "12-hour am pm format" }),
-			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "calendar"),
+			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
 			entry("clockWeekday", "Clock", "Day of the week", "Before the date: Wed 4 Nov", "calendar", { keywords: "date" }),
 			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
 				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" }),
@@ -422,10 +426,10 @@ Singleton {
 		];
 	}
 
-	// A time of day as the clock shows it: "20:00" or "8:00 PM".
+	// A time of day as the clock shows it: "06:00".
 	function clockLabel(hhmm: string): string {
 		var [h, m] = hhmm.split(":").map(Number);
-		return Prefs.values.clock24 ? h + ":" + (m < 10 ? "0" : "") + m : Qt.formatTime(new Date(2000, 0, 1, h, m), "h:mm AP");
+		return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
 	}
 
 	function halfHours(from: int, to: int): var {
@@ -519,7 +523,7 @@ Singleton {
 		["lock_after", "Lock the screen after", "lock"],
 		["screen_off_after", "Turn the screen off after", "monitor"],
 		["sleep_battery_after", "Sleep on battery after", "battery-medium"],
-		["sleep_ac_after", "Sleep plugged in after", "power"]
+		["sleep_ac_after", "Sleep plugged in after", "plug"]
 	].filter(([key]) => root.idleDefaults[key] !== undefined).map(([key, label, icon]) => {
 		var value = root.idleSaved[key] ?? root.idleDefaults[key];
 		var times = [60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600, 7200];
@@ -542,12 +546,17 @@ Singleton {
 			return e.value ? "On" : "Off";
 		if (e.kind === "enum")
 			return String((e.choices ?? []).find(c => c.value === e.value)?.label ?? e.value);
+		// A share as a percent; a unit after the number ("12 px", "1×", "20/s").
+		if (e.unit === "%" && (e.kind === "int" || e.kind === "float"))
+			return Math.round(Number(e.value) * (e.max !== null && e.max <= 1 ? 100 : 1)) + "%";
+		if (e.unit && (e.kind === "int" || e.kind === "float"))
+			return Number(Number(e.value).toFixed(3)) + (/^[a-z]/.test(e.unit) ? " " : "") + e.unit;
 		if (e.kind === "float")
 			return String(Number(Number(e.value).toFixed(3)));
 		if (e.kind === "color" && e.source === "hyprland")
 			return hyprColorInput(String(e.value));
 		// Hyprland's empty string is "[[EMPTY]]".
-		return ["", "[[EMPTY]]"].includes(String(e.value)) ? (e.emptyLabel ?? "(none)") : String(e.value);
+		return ["", "[[EMPTY]]"].includes(String(e.value)) ? (e.emptyLabel ?? "None") : String(e.value);
 	}
 
 	// Hyprland reports a colour as AARRGGBB (and an angle, for a gradient);
@@ -918,20 +927,6 @@ Singleton {
 	}
 
 	Process {
-		id: monitorsQuery
-		command: ["hyprctl", "monitors", "-j"]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				try {
-					root.monitors = JSON.parse(this.text).filter(m => m.name !== "FALLBACK");
-				} catch (e) {
-					root.lastError = "hyprctl monitors: " + e;
-				}
-			}
-		}
-	}
-
-	Process {
 		id: displayApply
 
 		property string output: ""
@@ -970,7 +965,7 @@ Singleton {
 	Timer {
 		id: monitorsAfter
 		interval: 300
-		onTriggered: monitorsQuery.running = true
+		onTriggered: Hyprland.refreshMonitors()
 	}
 
 	FileView {

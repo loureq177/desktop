@@ -31,6 +31,7 @@ Rectangle {
 		TextInput {
 			id: input
 			Layout.fillWidth: true
+			renderType: TextInput.NativeRendering
 			echoMode: root.secret && !root.shown ? TextInput.Password : TextInput.Normal
 			font.family: Theme.fontMono
 			font.pixelSize: Theme.fontSizeSmall
@@ -51,8 +52,8 @@ Rectangle {
 
 		IconButton {
 			visible: root.secret
-			Layout.preferredWidth: 26
-			Layout.preferredHeight: 26
+			Layout.preferredWidth: Theme.controlHeightSmall
+			Layout.preferredHeight: Theme.controlHeightSmall
 			icon: root.shown ? "eye-off" : "eye"
 			outlined: false
 			onClicked: root.shown = !root.shown

@@ -30,8 +30,14 @@ StandbyWindow {
 	Rectangle {
 		width: root.fullWidth
 		height: root.fullHeight
+		// Gone while the brightness changes: the level shows undimmed.
+		property real lift: Brightness.adjusting ? 0 : 1
 		color: Theme.backdropColor
-		opacity: root.level
+		opacity: root.level * lift
+
+		Behavior on lift {
+			NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+		}
 
 		MouseArea {
 			anchors.fill: parent

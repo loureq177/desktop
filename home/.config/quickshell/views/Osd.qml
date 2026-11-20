@@ -25,7 +25,7 @@ PanelWindow {
 		: kind === "timer" ? "timer"
 		: kind === "focus" ? (Notifications.dnd ? "bell-off" : "bell")
 		: kind === "kill" ? "circle-x"
-		: Audio.icon
+		: muted ? "volume-x" : Audio.icon
 	readonly property color tone: muted ? Theme.textDim : kind === "focus" && Notifications.dnd ? Theme.warning : kind === "kill" ? Theme.critical : Theme.accentBlue
 
 	readonly property string wallpaperName: Wallpaper.path.replace(/^.*\//, "").replace(/\.[^.]*$/, "")
@@ -134,13 +134,13 @@ PanelWindow {
 				fill: win.tone
 			}
 
-			// A fixed room: the line does not shift between 9% and 10%.
+			// A fixed room: the line does not shift between 9% and 10%, or to "Muted".
 			StyledText {
 				anchors.verticalCenter: parent.verticalCenter
 				visible: win.kind === "volume" || win.kind === "brightness"
-				width: 38
+				width: 50
 				horizontalAlignment: Text.AlignRight
-				text: win.value + "%"
+				text: win.muted ? "Muted" : win.value + "%"
 				mono: true
 				font.bold: true
 				font.pixelSize: Theme.fontSizeBar
@@ -167,10 +167,10 @@ PanelWindow {
 			StyledText {
 				anchors.verticalCenter: parent.verticalCenter
 				visible: win.kind === "kill"
-				width: Math.min(implicitWidth, 420)
-				elide: Text.ElideRight
+				width: Math.min(implicitWidth, 640)
+				elide: Text.ElideMiddle
 				textFormat: Text.PlainText
-				text: "Again to kill " + win.killName + " and all its windows"
+				text: (Keybinds.prose(Keybinds.chordFor("Windows: Kill window")) || "Press") + " again to kill " + win.killName + ", all its windows"
 				font.bold: true
 				font.pixelSize: Theme.fontSizeBar
 			}
@@ -269,8 +269,10 @@ PanelWindow {
 				Hypr.dispatch("hl.dsp.window.kill()");
 				return;
 			}
-			var cls = w.lastIpcObject?.class ?? "";
-			win.killName = DesktopEntries.heuristicLookup(cls)?.name || cls || w.title;
+			// The app id from Wayland: lastIpcObject is empty until a refresh, and a lookup of ""
+			// returns some app (Ansys, closing the calculator).
+			var cls = w.wayland?.appId || w.lastIpcObject?.class || "";
+			win.killName = (cls !== "" ? DesktopEntries.heuristicLookup(cls)?.name : "") || w.title || cls;
 			win.killArmed = w.address;
 			win.show("kill");
 		}

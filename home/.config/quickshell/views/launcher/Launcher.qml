@@ -78,11 +78,16 @@ ModalWindow {
 		width: Theme.windowWidth
 		// As tall as what the list has.
 		height: column.implicitHeight + Theme.paddingCard * 2
-		color: Theme.glass(Theme.bgCard)
-		border.color: Theme.border
-		border.width: Theme.borderSize
-		radius: Theme.roundingWindow
+		color: "transparent"
 		clip: true
+
+		Squircle {
+			anchors.fill: parent
+			z: -1
+			color: Theme.glass(Theme.bgCard)
+			borderColor: Theme.border
+			borderWidth: Theme.borderSize
+		}
 
 		Behavior on height {
 			enabled: root.shown && !root.animating
@@ -146,8 +151,8 @@ ModalWindow {
 						readonly property string chord: Keybinds.chordFor(command.bind)
 						readonly property bool open: root.scope === modelData
 
-						implicitWidth: 32
-						implicitHeight: 32
+						implicitWidth: Theme.controlHeight
+						implicitHeight: Theme.controlHeight
 						icon: command.icon
 						iconSize: 18
 						outlined: false
@@ -161,7 +166,7 @@ ModalWindow {
 						}
 
 						Tip {
-							text: listButton.command.name + (listButton.chord !== "" ? "  ·  " + listButton.chord : "")
+							text: listButton.command.name + (listButton.chord !== "" ? " · " + Keybinds.prose(listButton.chord) : "")
 							visible: listButton.hovered && !listButton.wasClicked
 							x: Math.round((listButton.width - width) / 2)
 							y: listButton.height + 6
@@ -229,9 +234,13 @@ ModalWindow {
 
 				SettingsPane {
 					id: settings
+					// On Brightness the dim behind lifts: the level shows as it is.
+					readonly property bool onBrightness: root.shown && visible && current?.id === "display:brightness"
 					anchors.fill: parent
 					visible: root.scope === "settings"
 					query: visible ? search.text : ""
+					onOnBrightnessChanged: Brightness.hold("settings", onBrightness)
+					Component.onDestruction: Brightness.hold("settings", false)
 				}
 
 				PowerPane {

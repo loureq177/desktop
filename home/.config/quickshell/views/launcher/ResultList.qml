@@ -15,6 +15,7 @@ SelectList {
 
 	property var items: []
 	property string emptyText: ""
+	property string emptyIcon: "search"
 	// The chord of the row being edited, as it is pressed: no new list per key.
 	property string editingChord: ""
 	// The row asking for a second press, by its armId, and what it says: no new list.
@@ -30,7 +31,7 @@ SelectList {
 		var it = items[currentIndex];
 		return !it ? "" : typeof it.tooltip === "function" ? it.tooltip() : (it.tooltip ?? "");
 	}
-	readonly property int preferredHeight: items.length === 0 ? 72
+	readonly property int preferredHeight: items.length === 0 ? 120
 		: items.reduce((h, it) => h + (it.tiles ? tileHeight : Theme.rowHeight), 0) + items.filter((it, i) => headingAt(i) !== "").length * headingHeight
 
 	// The item picked: the row, or its tile.
@@ -98,11 +99,10 @@ SelectList {
 		id: confirm
 	}
 
-	StyledText {
-		visible: list.items.length === 0
+	EmptyState {
+		visible: list.items.length === 0 && list.emptyText !== ""
 		anchors.centerIn: parent
-		font.pixelSize: Theme.fontSizeSmall
-		color: Theme.textDim
+		icon: list.emptyIcon
 		text: list.emptyText
 	}
 
@@ -114,7 +114,7 @@ SelectList {
 		readonly property string heading: list.headingAt(index)
 		readonly property bool armed: modelData.confirm !== undefined && confirm.armed === modelData.label
 		readonly property bool armedOutside: list.armedId !== "" && modelData.armId === list.armedId
-		readonly property color tint: modelData.accent ? Theme.accentGreen
+		readonly property color tint: modelData.accent ? Theme.accentBlue
 			: armed || armedOutside ? Theme.warning
 			: selected ? Theme.textMain : Theme.textDim
 
@@ -216,7 +216,7 @@ SelectList {
 						color: tile.modelData.subtitle ? Theme.accentBlue : Theme.textMain
 						elide: Text.ElideRight
 						textFormat: Text.PlainText
-						text: tile.modelData.label + (tile.modelData.subtitle ? "  ·  " + tile.modelData.subtitle : "")
+						text: tile.modelData.label + (tile.modelData.subtitle ? " · " + tile.modelData.subtitle : "")
 					}
 				}
 			}
@@ -307,7 +307,7 @@ SelectList {
 			StyledText {
 				Layout.maximumWidth: row.width * 0.55
 				font.bold: row.modelData.accent ?? false
-				color: row.modelData.accent ? Theme.accentGreen : Theme.textMain
+				color: row.modelData.accent ? Theme.accentBlue : Theme.textMain
 				elide: Text.ElideRight
 				textFormat: Text.PlainText
 				text: row.modelData.label
@@ -320,7 +320,7 @@ SelectList {
 				elide: Text.ElideRight
 				text: row.armedOutside ? list.armedText
 					: row.armed && confirm.byPointer ? "Click again to " + row.modelData.confirm
-					: row.armed ? "Press " + (row.modelData.chord ? row.modelData.chord + " or " : "") + "Enter again to " + row.modelData.confirm
+					: row.armed ? (row.modelData.chord ? Keybinds.prose(row.modelData.chord) + " or " : "") + "Enter again to " + row.modelData.confirm
 					: (row.modelData.subtitle ?? "")
 			}
 

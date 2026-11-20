@@ -63,7 +63,7 @@ Singleton {
 
 	// A time of day as the bar's clock writes it.
 	function clockText(ms: double): string {
-		return Qt.formatDateTime(new Date(ms), Prefs.values.clock24 ? "hh:mm" : "h:mm AP");
+		return Qt.formatDateTime(new Date(ms), "hh:mm");
 	}
 
 	readonly property ListModel history: ListModel {}

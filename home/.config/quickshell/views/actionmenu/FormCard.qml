@@ -20,7 +20,8 @@ Rectangle {
 	Layout.fillWidth: true
 	radius: Theme.roundingElement
 	color: Theme.glass(Theme.bgMain)
-	border.color: Theme.accentBlue
+	// A plain edge: the field in it takes the accent while it is typed in.
+	border.color: Theme.tileBorderHover
 	border.width: 1
 	implicitHeight: column.implicitHeight + 2 * column.anchors.margins
 
@@ -30,21 +31,13 @@ Rectangle {
 		anchors.margins: 12
 		spacing: 10
 
-		RowLayout {
+		// No X of its own: Cancel is the way out.
+		StyledText {
 			Layout.fillWidth: true
-			spacing: 8
-
-			StyledText {
-				Layout.fillWidth: true
-				text: root.title
-				font.pixelSize: Theme.fontSizeSmall
-				font.bold: true
-				elide: Text.ElideRight
-			}
-
-			CloseButton {
-				onClicked: root.cancelled()
-			}
+			text: root.title
+			font.pixelSize: Theme.fontSizeSmall
+			font.bold: true
+			elide: Text.ElideRight
 		}
 
 		ColumnLayout {

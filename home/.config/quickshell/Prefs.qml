@@ -10,9 +10,8 @@ Singleton {
 
 	readonly property var values: adapter
 	readonly property var defaults: ({
-		batteryPercent: true,
+		batteryPercent: false,
 		weather: true,
-		clock24: true,
 		clockSeconds: false,
 		clockWeekday: true,
 		// A place of one's own for the weather, by name; "" goes by the network.
@@ -51,7 +50,6 @@ Singleton {
 
 			property bool batteryPercent: root.defaults.batteryPercent
 			property bool weather: root.defaults.weather
-			property bool clock24: root.defaults.clock24
 			property bool clockSeconds: root.defaults.clockSeconds
 			property bool clockWeekday: root.defaults.clockWeekday
 			property string weatherCity: root.defaults.weatherCity

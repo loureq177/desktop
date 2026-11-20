@@ -18,6 +18,7 @@ Item {
 	readonly property bool hasPicture: root.source !== "" && img.status !== Image.Error
 	// Width over height once it has loaded: a screenshot is shown whole, under the text.
 	readonly property real aspect: img.status === Image.Ready && img.sourceSize.height > 0 ? img.sourceSize.width / img.sourceSize.height : 1
+	readonly property size natural: img.status === Image.Ready ? img.sourceSize : Qt.size(0, 0)
 
 	implicitWidth: root.hasPicture ? root.size : 0
 	implicitHeight: root.hasPicture ? root.size : 0

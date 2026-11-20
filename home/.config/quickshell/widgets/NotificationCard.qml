@@ -27,8 +27,9 @@ Rectangle {
 	readonly property bool critical: urgency === NotificationUrgency.Critical
 
 	readonly property bool hovered: hover.hovered
-	// A wide picture (a screenshot) whole under the text, not a square crop beside it.
-	readonly property bool widePicture: notifPic.hasPicture && notifPic.aspect >= 1.2
+	// A screenshot, wide or a tall snip, whole under the text; an avatar or a small icon
+	// stays a square beside it.
+	readonly property bool bigPicture: notifPic.hasPicture && (notifPic.aspect >= 1.2 || Math.max(notifPic.natural.width, notifPic.natural.height) > 256)
 
 	signal activated()
 	signal dismissed()
@@ -36,16 +37,29 @@ Rectangle {
 	implicitHeight: Math.max(bodyCol.implicitHeight, notifPic.implicitHeight) + Theme.notifPadV * 2
 	// A toast lights up under the pointer; in the center the pointer moves the
 	// selection instead (HoverSelect there).
-	color: isToast ? (hoverArea.containsMouse ? Theme.glass(Theme.bgHover) : Theme.glass(Theme.bgCard)) : Theme.glass(Theme.bgMain)
+	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.glass(Theme.bgHover) : Theme.glass(Theme.bgCard)) : Theme.glass(Theme.bgMain)
 	// A hairline: a heavy edge round a toast looked pasted on.
-	border.color: critical ? Theme.critical : isToast ? Theme.tileBorderHover : Theme.tileBorder
-	border.width: 1
-	// A toast is a card of its own on the screen, as the panels are.
-	radius: isToast ? Theme.roundingWindow : Theme.roundingElement
+	readonly property color edge: critical ? Theme.critical : isToast ? Theme.tileBorderHover : Theme.tileBorder
+	color: isToast ? "transparent" : face
+	border.color: isToast ? "transparent" : edge
+	border.width: isToast ? 0 : 1
+	radius: Theme.roundingElement
 	clip: true
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+	// A toast is a card of its own on the screen, as the panels are: their corners.
+	Squircle {
+		visible: root.isToast
+		anchors.fill: parent
+		z: -1
+		color: root.face
+		borderColor: root.edge
+		borderWidth: 1
+
+		Behavior on color { ColorAnimation { duration: Theme.animFast } }
+	}
 
 	FadeHighlight {
 		selected: root.isSelected && !root.isToast
@@ -74,22 +88,24 @@ Rectangle {
 		anchors.topMargin: Theme.notifPadV
 		image: root.image
 		appIcon: root.appIcon
-		size: root.widePicture ? 0 : 64
+		size: root.bigPicture ? 0 : 64
 	}
 
 	ColumnLayout {
 		id: bodyCol
-		anchors.left: notifPic.hasPicture && !root.widePicture ? notifPic.right : parent.left
-		anchors.leftMargin: notifPic.hasPicture && !root.widePicture ? 12 : Theme.notifPadH
-		anchors.right: closeBtn.left
-		anchors.rightMargin: 8
+		anchors.left: notifPic.hasPicture && !root.bigPicture ? notifPic.right : parent.left
+		anchors.leftMargin: notifPic.hasPicture && !root.bigPicture ? 12 : Theme.notifPadH
+		// To the card's padding: only the first line keeps clear of the X.
+		anchors.right: parent.right
+		anchors.rightMargin: Theme.notifPadH
 		anchors.top: parent.top
 		anchors.topMargin: Theme.notifPadV + Math.max(0, (notifPic.implicitHeight - implicitHeight) / 2)
-		spacing: 3
+		spacing: 4
 
 		// A toast says whose it is; in the center the group's heading does, and the time is here.
 		RowLayout {
 			Layout.fillWidth: true
+			Layout.rightMargin: closeBtn.width
 			spacing: 6
 			visible: root.isToast && root.appName !== ""
 
@@ -101,18 +117,21 @@ Rectangle {
 				asynchronous: true
 			}
 
+			// As the center's group headings.
 			StyledText {
 				Layout.fillWidth: true
-				text: root.appName
-				mono: true
+				text: root.appName.toUpperCase()
+				font.pixelSize: Theme.fontSizeTiny
 				font.bold: true
-				color: Theme.textDim
+				font.letterSpacing: 1
+				color: Theme.textMuted
 				elide: Text.ElideRight
 			}
 		}
 
 		RowLayout {
 			Layout.fillWidth: true
+			Layout.rightMargin: !root.isToast || root.appName === "" ? closeBtn.width : 0
 			spacing: 8
 			visible: root.summary !== "" || !root.isToast
 
@@ -125,7 +144,7 @@ Rectangle {
 
 			StyledText {
 				visible: !root.isToast
-				text: Qt.formatTime(new Date(root.time), "hh:mm")
+				text: Notifications.clockText(root.time)
 				mono: true
 				font.pixelSize: Theme.fontSizeSmall
 				color: Theme.textDim
@@ -144,17 +163,18 @@ Rectangle {
 		}
 
 		ClippingRectangle {
-			visible: root.widePicture
-			// Past the close button's column, to the card's padding: even on both sides.
-			Layout.preferredWidth: root.width - Theme.notifPadH * 2
+			// At most 220 high and never enlarged; a little cropped rather than a sliver short of the width.
+			readonly property real shownHeight: Math.min(220, notifPic.natural.height, bodyCol.width / notifPic.aspect)
+			visible: root.bigPicture
 			Layout.topMargin: 6
-			Layout.preferredHeight: Math.min(220, width / notifPic.aspect)
+			Layout.preferredWidth: Math.min(bodyCol.width, shownHeight * notifPic.aspect * 1.1)
+			Layout.preferredHeight: shownHeight
 			radius: Theme.roundingElement
 			color: Theme.bgMain
 
 			Image {
 				anchors.fill: parent
-				source: root.widePicture ? notifPic.source : ""
+				source: root.bigPicture ? notifPic.source : ""
 				// Decoded at the size it is shown: sharper than a bigger decode scaled on the GPU.
 				sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
 				fillMode: Image.PreserveAspectCrop
@@ -188,8 +208,8 @@ Rectangle {
 		anchors.top: parent.top
 		anchors.right: parent.right
 		anchors.margins: 6
-		implicitWidth: 24
-		implicitHeight: 24
+		implicitWidth: Theme.controlHeightSmall
+		implicitHeight: Theme.controlHeightSmall
 		onClicked: root.dismissed()
 	}
 }

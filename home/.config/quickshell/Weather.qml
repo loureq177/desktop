@@ -24,6 +24,20 @@ Singleton {
 	// The town set in the settings, once found: { city, name, latitude, longitude }.
 	property var cityPlace: null
 
+	// Open-Meteo answered curl's own User-Agent with 403 (2026-11-20); a name of its own passes.
+	readonly property var curl: ["curl", "-fsS", "-A", "weather-widget/1.0"]
+	readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/quickshell"
+
+	// A report shown, fresh or the last one kept (up to 2 h old: "Now" is its first hour).
+	function show(report): void {
+		current = WeatherModel.parseOpenMeteoCurrent(report);
+		hourlyForecast = WeatherModel.parseOpenMeteoHourly(report);
+		forecastDays = WeatherModel.parseOpenMeteoDaily(report, Qt.formatDate(new Date(), "yyyy-MM-dd"));
+		today = WeatherModel.parseTodayHighLow(report);
+		lastError = "";
+		retries = 0;
+	}
+
 	function refresh(): void {
 		var city = Prefs.values.weatherCity.trim();
 		if (city !== "" && cityPlace?.city === city) {
@@ -33,7 +47,7 @@ Singleton {
 		}
 		if (city !== "" && !cityProc.running) {
 			cityProc.city = city;
-			cityProc.command = ["curl", "-fsS", "--max-time", "4", "https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=" + encodeURIComponent(city)];
+			cityProc.command = root.curl.concat(["--max-time", "4", "https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=" + encodeURIComponent(city)]);
 			cityProc.running = true;
 			return;
 		}
@@ -61,7 +75,7 @@ Singleton {
 	function fetchForecast(latitude: real, longitude: real): void {
 		if (forecastProc.running)
 			return;
-		forecastProc.command = ["curl", "-fsS", "--max-time", "6", "https://api.open-meteo.com/v1/forecast"
+		forecastProc.command = root.curl.concat(["--max-time", "6", "https://api.open-meteo.com/v1/forecast"
 			+ "?latitude=" + latitude
 			+ "&longitude=" + longitude
 			+ "&daily=weather_code,temperature_2m_max,temperature_2m_min"
@@ -69,11 +83,28 @@ Singleton {
 			+ "&hourly=temperature_2m,precipitation_probability,weather_code,is_day"
 			+ "&forecast_hours=27"
 			+ "&forecast_days=4"
-			+ "&timezone=auto"];
+			+ "&timezone=auto"]);
 		forecastProc.running = true;
 	}
 
-	Component.onCompleted: refresh()
+	Component.onCompleted: {
+		Quickshell.execDetached(["mkdir", "-p", cacheDir]);
+		try {
+			var kept = JSON.parse(cacheFile.text());
+			if (Date.now() - kept.time < 2 * 3600 * 1000) {
+				location = kept.location;
+				show(kept.report);
+			}
+		} catch (e) {}
+		refresh();
+	}
+
+	FileView {
+		id: cacheFile
+		path: root.cacheDir + "/weather.json"
+		blockLoading: true
+		printErrors: false
+	}
 
 	FileView {
 		id: placeFile
@@ -127,7 +158,7 @@ Singleton {
 	Process {
 		id: ipProc
 		// ipwho.is answers 200 with success=false when it cannot place the address.
-		command: ["curl", "-fsS", "--max-time", "4", "https://ipwho.is/?fields=success,city,latitude,longitude"]
+		command: root.curl.concat(["--max-time", "4", "https://ipwho.is/?fields=success,city,latitude,longitude"])
 		onExited: code => {
 			if (code !== 0)
 				root.fail("Offline — couldn't detect location");
@@ -163,12 +194,8 @@ Singleton {
 					return;
 				try {
 					var report = JSON.parse(this.text);
-					root.current = WeatherModel.parseOpenMeteoCurrent(report);
-					root.hourlyForecast = WeatherModel.parseOpenMeteoHourly(report);
-					root.forecastDays = WeatherModel.parseOpenMeteoDaily(report, Qt.formatDate(new Date(), "yyyy-MM-dd"));
-					root.today = WeatherModel.parseTodayHighLow(report);
-					root.lastError = "";
-					root.retries = 0;
+					root.show(report);
+					cacheFile.setText(JSON.stringify({ time: Date.now(), location: root.location, report: report }));
 				} catch (e) {
 					root.fail("Couldn't read the forecast");
 				}

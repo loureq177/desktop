@@ -22,7 +22,7 @@ LauncherPane {
 	property string keptId: ""
 
 	icon: editing ? "pencil" : adding ? "plus" : "keyboard"
-	placeholder: adding ? "An app, or a command to run…" : "Search keys…"
+	placeholder: adding ? "An app, or a command to run…" : "Search shortcuts…"
 	preferredHeight: list.preferredHeight
 	tall: true
 	error: Keybinds.lastError
@@ -86,11 +86,11 @@ LauncherPane {
 		if (e.removed)
 			return "Removed here\nEnter or Ctrl+R: bring it back";
 		if (!e.editable)
-			return "The shell's own\nIt cannot be changed here";
+			return "The shell's own\nIt can't be changed here";
 		var added = Keybinds.custom(e);
 		var keys = e.modsOnly ? "Enter: new modifiers, " + e.label + " stay" : "Enter: new keys";
 		return (added ? "Added here: " + Keybinds.saved[e.id].run : Keybinds.changed(e) ? "Changed here" : "From the config") + "\n"
-			+ [keys, Keybinds.changed(e) && !added ? "Ctrl+R: back to the config's" : "", "Delete twice: remove"].filter(t => t !== "").join("  ·  ");
+			+ [keys, Keybinds.changed(e) && !added ? "Ctrl+R: back to the config's" : "", "Delete twice: remove"].filter(t => t !== "").join(" · ");
 	}
 
 	// What a key does, as an icon: the command's or the special's own, else by its words.
@@ -113,7 +113,7 @@ LauncherPane {
 			return "hand";
 		if (e.category === "In the launcher")
 			return "eye-off";
-		if (e.category === "Special Workspaces")
+		if (e.category === "Special workspaces")
 			return Specials.list.find(sp => sp.title === e.action)?.icon || "app-window";
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? (e.category === "Custom" ? "zap" : "keyboard");
 	}
@@ -175,14 +175,14 @@ LauncherPane {
 			return;
 		// Alone, a key that types would stop typing it everywhere.
 		if ((mask & ~1) === 0 && key !== "" && !/^(F\d+|print|Insert|Delete|Home|End|Page_Up|Page_Down)$/.test(key)) {
-			Keybinds.lastError = "That key types: it needs SUPER, CTRL or ALT with it";
+			Keybinds.lastError = "That key types: it needs Super, Ctrl or Alt with it";
 			return;
 		}
 		var line = editing;
 		var index = list.currentIndex;
 		stop();
 		if (key === "") {
-			Keybinds.lastError = "That key cannot be bound here";
+			Keybinds.lastError = "That key can't be bound here";
 		} else if (Keybinds.rebind(line, mask, line.modsOnly ? "" : key)) {
 			if (line.run) {
 				keptId = line.id;
@@ -220,7 +220,7 @@ LauncherPane {
 		interval: 25000
 		onTriggered: {
 			pane.stop();
-			Keybinds.lastError = "No keys pressed, the bind stays as it was";
+			Keybinds.lastError = "No keys pressed: the shortcut stays as it was";
 		}
 	}
 
@@ -246,13 +246,13 @@ LauncherPane {
 
 		editingChord: pane.editing ? Keybinds.chordOf(pane.held, pane.editing.modsOnly ? pane.editing.label : "…") : ""
 		armedId: removal.armed
-		armedText: "Press Delete again to remove"
+		armedText: "Delete again to remove"
 		items: {
 			// A new line has no row of its own yet.
 			if (pane.editing?.run)
 				return [{
 					label: pane.editing.action,
-					subtitle: "Press the new keys · Esc leaves it",
+					subtitle: "Press the new keys · Esc: cancel",
 					editing: true,
 					lineIcon: "pencil",
 					changed: true,
@@ -282,7 +282,7 @@ LauncherPane {
 				})).concat(typed);
 			}
 			var rows = pane.q !== "" ? [] : [{
-				label: "Add a new key",
+				label: "Add a shortcut",
 				tooltip: "Your own\nEnter: pick an app or type a command, then press its keys",
 				lineIcon: "plus",
 				run: () => {
@@ -295,7 +295,7 @@ LauncherPane {
 				var changed = Keybinds.changed(e);
 				return {
 					label: e.action,
-					subtitle: now ? (e.modsOnly ? "Hold the new modifiers, press a key · Esc leaves it" : "Press the new keys · Esc leaves it")
+					subtitle: now ? (e.modsOnly ? "Hold the new modifiers, press a key · Esc: cancel" : "Press the new keys · Esc: cancel")
 						: e.removed ? (pane.q === "" ? e.from : "Removed from " + e.from)
 						: pane.q === "" ? "" : e.category,
 					editing: now,
@@ -319,6 +319,7 @@ LauncherPane {
 			}));
 		}
 
-		emptyText: Keybinds.loaded ? "Nothing matches" : "Loading keys…"
+		emptyText: Keybinds.loaded ? "Nothing matches" : "Loading shortcuts…"
+		emptyIcon: Keybinds.loaded ? "search" : ""
 	}
 }

@@ -7,8 +7,8 @@ Rectangle {
 
 	Layout.fillWidth: true
 	radius: Theme.roundingElement
-	color: Theme.alpha(Theme.critical, 0.10)
-	border.color: Theme.alpha(Theme.critical, 0.40)
+	color: Theme.tint(Theme.critical)
+	border.color: Theme.tintBorder(Theme.critical)
 	border.width: 1
 	implicitHeight: row.implicitHeight + 16
 

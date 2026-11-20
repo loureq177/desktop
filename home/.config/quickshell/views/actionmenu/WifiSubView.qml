@@ -31,6 +31,7 @@ DeviceList {
 	title: "Wi-Fi"
 	subtitle: radioOn && scanning ? "Scanning…" : ""
 	offIcon: "wifi-off"
+	emptyText: "No networks in range"
 	radioKey: Qt.Key_W
 	radioOn: Networking.wifiEnabled
 	prompting: promptItem !== null || shareItem !== null
@@ -57,7 +58,8 @@ DeviceList {
 				name: net.name,
 				net: net,
 				strength: strength,
-				icon: Net.signalIcon(strength),
+				// Not "wifi-off" for a network not measured yet: that reads as the radio off.
+				icon: strength > 0 ? Net.signalIcon(strength) : "wifi-zero",
 				// The whole fan faint behind the level: a weak one is a dot otherwise.
 				iconBase: "wifi",
 				connected: net.connected,
@@ -300,7 +302,7 @@ DeviceList {
 			if (code === 0)
 				root.closePrompt();
 			else
-				root.errorMessage = root.said(joinErr.text, "wifi-join") || "Could not sign in";
+				root.errorMessage = root.said(joinErr.text, "wifi-join") || "Couldn't sign in";
 		}
 	}
 
@@ -315,14 +317,14 @@ DeviceList {
 			if (code === 0)
 				qrImage.source = root.shareFile;
 			else
-				root.errorMessage = root.said(shareErr.text, "wifi-share") || "Could not make the code";
+				root.errorMessage = root.said(shareErr.text, "wifi-share") || "Couldn't make the code";
 		}
 	}
 
 	FormCard {
 		id: shareCard
 		visible: root.shareItem !== null
-		title: "Share \"" + (root.shareItem?.name ?? "") + "\""
+		title: "Share “" + (root.shareItem?.name ?? "") + "”"
 		cancelText: "Close (Esc)"
 		onCancelled: root.closeShare()
 
@@ -370,7 +372,7 @@ DeviceList {
 	FormCard {
 		id: passwordCard
 		visible: root.promptItem !== null
-		title: (root.enterprise ? "Sign in to \"" : "Enter password for \"") + (root.promptItem?.name ?? "") + "\""
+		title: (root.enterprise ? "Sign in to “" : "Enter password for “") + (root.promptItem?.name ?? "") + "”"
 		busy: root.isPending(root.promptItem)
 		acceptText: busy ? (root.enterprise ? "Signing in…" : "Connecting…") : (root.enterprise ? "Sign in (Enter)" : "Connect (Enter)")
 		onAccepted: root.submitPassword()

@@ -28,7 +28,7 @@ Singleton {
 		"period": ".",
 		"slash": "/",
 		"space": "SPACE",
-		"return": "RETURN",
+		"return": "ENTER",
 		"escape": "ESC",
 		"print": "PRINT",
 		// kanata's Right Control tapped alone.
@@ -181,6 +181,11 @@ Singleton {
 		return root.entries.find(e => e.id === id)?.chord ?? "";
 	}
 
+	// A chord as text says it, not as keycaps show it: "SUPER + SHIFT + Q" is "Super+Shift+Q".
+	function prose(chord: string): string {
+		return chord.split(" + ").map(k => /^[A-Z]{2,}$/.test(k) ? k.charAt(0) + k.slice(1).toLowerCase() : k).join("+");
+	}
+
 	function changed(line: var): bool {
 		return line.editable === true && root.saved[line.id] !== undefined;
 	}
@@ -209,7 +214,7 @@ Singleton {
 			&& keys.includes(String(b.key).toLowerCase()));
 		if (taken) {
 			var what = (taken.description || "").trim();
-			root.lastError = chordOf(mask, keyLabel(taken.key)) + " is taken" + (what !== "" ? " by " + what : "");
+			root.lastError = prose(chordOf(mask, keyLabel(taken.key))) + " is taken" + (what !== "" ? " by " + what : "");
 			return false;
 		}
 		var next = Object.assign({}, root.saved);
