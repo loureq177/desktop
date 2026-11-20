@@ -1,34 +1,16 @@
 #!/usr/bin/env bash
+# Once a day (check-updates.timer, which also catches up after sleep or a day off).
 set -euo pipefail
-
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/check-updates"
-STAMP="$STATE_DIR/last-check"
-# Run from a terminal, it skips the cooldown.
-FORCE=0
-[[ -t 1 ]] && FORCE=1
-
-NOW=$(date +%s)
-COOLDOWN=86400
-
-if (( !FORCE )) && [[ -f "$STAMP" ]]; then
-    LAST_CHECK=$(<"$STAMP")
-    if [[ "$LAST_CHECK" =~ ^[0-9]+$ ]] && (( NOW - LAST_CHECK < COOLDOWN )); then
-        exit 0
-    fi
-fi
 
 rc=0
 official_list=$(checkupdates 2>/dev/null) || rc=$?
 if (( rc != 0 && rc != 2 )); then
-    [[ -t 1 ]] && echo "check-updates: checkupdates failed (exit $rc); not recording this run." >&2
+    [[ -t 1 ]] && echo "check-updates: checkupdates failed (exit $rc)." >&2
     exit 0
 fi
 official_count=$(grep -c . <<<"$official_list" || true)
 pacnew_count=$(pacdiff -o 2>/dev/null | grep -c . || true)
 total=$official_count
-
-mkdir -p "$STATE_DIR"
-printf '%s\n' "$NOW" >"$STAMP"
 
 if [[ -t 1 ]]; then
     echo "Updates check completed: $official_count packages, $pacnew_count .pacnew"
@@ -40,8 +22,8 @@ if (( total > 0 || pacnew_count > 0 )); then
         body="Packages: $official_count"
         (( pacnew_count > 0 )) && body=$(printf '%s\n.pacnew files: %s' "$body" "$pacnew_count")
     else
-        summary=".pacnew files detected ($pacnew_count)"
-        body="System configuration merge required."
+        summary="Config files to merge ($pacnew_count)"
+        body="New versions (.pacnew) wait to be merged"
     fi
     # Waits for the answer: the card or its button starts the upgrade.
     action=$(notify-send --app-name "System update" -i archlinux \
