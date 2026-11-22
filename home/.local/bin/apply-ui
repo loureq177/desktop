@@ -217,10 +217,22 @@ def dump():
             values.append({"section": section, "key": key, "value": value, "kind": kind, "before": before.get(f"{section}.{key}")})
 
     icons, cursors, gtk = installed_themes()
-    try:
-        modes = [m for m in ("dark", "light") if m in load_theme(cfg["theme"]["name"])]
-    except OSError:
-        modes = [cfg["theme"]["mode"]]
+    mode = cfg["theme"]["mode"]
+    themes = {}
+    for path in sorted(THEMES_DIR.glob("*.toml")):
+        try:
+            themes[path.stem] = load_theme(path.stem)
+        except (OSError, ValueError):
+            pass
+    current = themes.get(cfg["theme"]["name"], {})
+    modes = [m for m in ("dark", "light") if m in current] or [mode]
+    # The theme's own colours for the accents, each once.
+    palette = current.get(mode, {})
+    accents = {}
+    for key, label in (("accent_blue", "Blue"), ("accent_purple", "Purple"), ("accent_green", "Green"), ("teal", "Teal"),
+                       ("pink", "Pink"), ("orange", "Orange"), ("warning", "Yellow"), ("critical", "Red")):
+        if key in palette:
+            accents.setdefault(palette[key], label)
 
     def families(*pattern):
         out = subprocess.run(["fc-list", *pattern, "family"], capture_output=True, text=True).stdout
@@ -230,6 +242,11 @@ def dump():
         "theme.icon": sorted(icons - {"hicolor", "default"}),
         "theme.cursor": sorted(cursors - {"default"}),
         "theme.gtk": sorted(gtk),
+        "theme.name": [
+            {"label": t.get("name", stem), "value": stem, "swatch": t.get(mode, t.get("dark", {})).get("accent_blue", "")}
+            for stem, t in themes.items()
+        ],
+        "accents": [[color, label] for color, label in accents.items()],
         "theme.mode": [{"label": m.capitalize(), "value": m} for m in modes],
         "font.family": families(":"),
         "font.mono": families(":spacing=mono"),

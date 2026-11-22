@@ -7,14 +7,14 @@
  * "dialog" like every other, so its header bar dresses the other GTK 3
  * dialogs too. What sits under "filechooser" is the file chooser's own. */
 
-@define-color ui_bg #0d1117;
-@define-color ui_card #161b22;
-@define-color ui_hover #21262d;
-@define-color ui_border #30363d;
-@define-color ui_accent #58a6ff;
-@define-color ui_text #c9d1d9;
-@define-color ui_dim #8b949e;
-@define-color ui_muted #484f58;
+@define-color ui_bg #ffffff;
+@define-color ui_card #f6f8fa;
+@define-color ui_hover #eaeef2;
+@define-color ui_border #d0d7de;
+@define-color ui_accent #0969da;
+@define-color ui_text #1f2328;
+@define-color ui_dim #656d76;
+@define-color ui_muted #8c959f;
 
 /* --- the window ---------------------------------------------------------- */
 

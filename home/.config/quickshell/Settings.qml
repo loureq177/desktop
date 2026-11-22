@@ -121,6 +121,7 @@ Singleton {
 		"font.family": { section: "appearance", sub: "Text", label: "Shell font", icon: "type", desc: "The bar, the panels and the lock screen" },
 		"font.mono": { section: "appearance", sub: "Text", label: "Monospace font", icon: "type", desc: "Terminals and numbers on the bar" },
 		"font.ui": { section: "appearance", sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
+		"theme.name": { section: "appearance", sub: "Colors", label: "Theme", icon: "palette", desc: "The desktop's colours, apps and terminal too; each in dark and light" },
 		"theme.mode": { section: "appearance", sub: "Colors", label: "Mode", icon: "contrast", desc: "The whole desktop dark or light, apps and terminal too" },
 		"theme.cursor": { section: "appearance", sub: "Pointer", label: "Cursor theme", icon: "mouse-pointer-2" },
 		"font.size_cursor": { section: "appearance", sub: "Pointer", label: "Cursor size", icon: "mouse-pointer-2", sizes: [16, 20, 24, 32, 40, 48, 64] },
@@ -147,9 +148,8 @@ Singleton {
 		"colors.orange": { sub: "Theme colors", label: "Orange" }
 	})
 
-	// GitHub's palette, for the accents.
-	readonly property var accentPresets: [["#58a6ff", "Blue"], ["#bc8cff", "Purple"], ["#3fb950", "Green"], ["#39c5cf", "Teal"],
-		["#f778ba", "Pink"], ["#db6d28", "Orange"], ["#d29922", "Yellow"], ["#f85149", "Red"]]
+	// The theme's own colours, for the accents (apply-ui --dump).
+	readonly property var accentPresets: uiChoices.accents ?? []
 
 	// Asked at every open; ui.toml again after each change (apply-ui, the shell follows ui.json).
 	function refresh(): void {
