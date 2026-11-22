@@ -50,7 +50,8 @@ show_plan() {
     printf '\n%s  Up to you:\n' "$dim"
     printf '    · browser and special workspaces: asked next, unless already answered\n'
     printf '    · .files: zsh, Ghostty, nvim and the terminal tools (--no-dotfiles leaves it out)\n'
-    printf '    · the speech model for dictation, about 150 MB, if the download works\n%s' "$nc"
+    printf '    · the speech model for dictation, about 150 MB, if the download works\n'
+    printf '    · a cloud drive as a folder (Google Drive, OneDrive...): asked next, signed in to at the first start\n%s' "$nc"
     printf '\n  Enter starts, Ctrl+C stops.'
     read -r _
 }
@@ -78,6 +79,8 @@ if needs_pick; then
     command -v python3 &>/dev/null || sudo pacman -S --noconfirm --needed python
     if [ "$DEFAULTS" -eq 0 ] && [ -t 0 ]; then
         home/.local/bin/apply-apps --pick --no-reload
+        # Only the question: the sign-in needs a browser, so the session's first start has it.
+        home/.local/bin/cloud-drive add --later || true
     else
         home/.local/bin/apply-apps --defaults --no-reload
     fi
@@ -92,5 +95,10 @@ sudo env XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" install/system.sh "
 user=()
 [ "$DOTFILES" -eq 1 ] || user+=(--no-dotfiles)
 install/user.sh "${user[@]}"
+
+# Run from a session, the browser is there: the cloud drive picked above signs in now.
+if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -t 0 ]; then
+    ~/.local/bin/cloud-drive add --pending || _log_warn "The cloud drive is not added: /Add cloud drive in the launcher."
+fi
 
 _log_ok "Desktop installed. Reboot, or log in on tty1."

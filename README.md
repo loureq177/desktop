@@ -48,10 +48,13 @@ compromise on functionality.
   fonts), the bar, keyboard, mouse and touchpad, sleep; every other Hyprland option in
   Advanced; searchable, changed on the spot, each change undone in one place
 - **LocalSend** for files to and from the phone: started from the launcher, in the tray while it runs
-- **Cloud drives** as folders: `cloud-drive add Cloud` signs in to Google Drive in the
-  browser and mounts it at `~/Cloud` (any rclone backend: `cloud-drive add OneDrive onedrive`);
-  files come down as they are opened, saves go up in seconds, changes from the phone show
-  within half a minute
+- **Cloud drives** as folders: `/Add cloud drive` in the launcher (or `cloud-drive add`)
+  picks Google Drive, OneDrive, Dropbox or pCloud, signs in in the browser and mounts it at
+  `~/Cloud` (any rclone backend: `cloud-drive add NAME TYPE`); files come down as they are
+  opened, saves go up in seconds, changes from the phone show within half a minute. Google
+  Drive needs a client of your own (rclone's shared one stops working in 2026): made once in
+  the Google Cloud console, `cloud-drive` lists the steps; `cloud-drive client NAME` moves an
+  older remote onto it
 - **Keys** under `SUPER + /`: every bind, Enter gives it new keys, Delete twice
   removes it, the first row adds a new one (kept in `~/.config/hypr/keys.lua`),
   Ctrl+R gives the config's back
@@ -84,7 +87,8 @@ makers' releases once picked) and the apps on special workspaces, each with its
 key, starting from the standard set (calendar, mail, messages, music, files, notes; the
 activity monitor is always there). `+ Add an app` offers the rest (AI, social,
 video, maps, code, work chat, meetings...) or your own, a site or a program. The answers stay in `~/.config/apps/apps.toml`; `install.sh --defaults` skips
-the questions.
+the questions. Last, a cloud drive as a folder, if you want one: signed in to at the desktop's
+first start, when the browser is there.
 
 The installer changes the system: packages (official, flatpak, and a few built from
 their makers' own releases in `home/.local/share/pkgbuilds`, never from the AUR),

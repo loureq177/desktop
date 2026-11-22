@@ -26,6 +26,8 @@ hl.on("hyprland.start", function()
 		-- The GTK settings of ui.toml, which apply-ui keeps.
 		"~/.local/bin/apply-ui --gtk",
 		"~/.local/bin/wallpaper init",
+		-- The cloud drive picked while installing: its sign-in, on a terminal.
+		"sh -c '[ -f ~/.config/cloud-drive/pending ] && exec ~/.local/bin/cloud-drive add --pending'",
 	}
 	-- .files' Firefox defaults; install.sh cannot apply them before Firefox has made a profile.
 	if apps.browser.exec == "firefox" then
