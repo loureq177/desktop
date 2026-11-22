@@ -38,7 +38,7 @@ ToolTip {
 		layer.enabled: true
 		layer.effect: MultiEffect {
 			shadowEnabled: true
-			shadowColor: "black"
+			shadowColor: Theme.shadow
 			shadowOpacity: 0.5
 			shadowBlur: 0.6
 			shadowVerticalOffset: 2

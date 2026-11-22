@@ -1,3 +1,4 @@
+import ".."
 import "LineIcons.js" as LineIcons
 import QtQuick
 import Quickshell
@@ -6,7 +7,7 @@ Image {
 	id: root
 
 	property string name: ""
-	property color color: "white"
+	property color color: Theme.textMain
 	property int size: 16
 	// For a mark that shows the date: changes with it.
 	property int day: 0

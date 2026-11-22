@@ -109,7 +109,7 @@ Variants {
 			id: second
 		}
 
-		// Darkens the top edge so the bar reads on a bright wallpaper; eased, so no line shows
+		// The background over the top edge so the bar reads on any wallpaper; eased, so no line shows
 		// where it ends.
 		Rectangle {
 			anchors {
@@ -120,10 +120,10 @@ Variants {
 			height: 120
 			z: 2
 			gradient: Gradient {
-				GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.34) }
-				GradientStop { position: 0.25; color: Qt.rgba(0, 0, 0, 0.24) }
-				GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.115) }
-				GradientStop { position: 0.75; color: Qt.rgba(0, 0, 0, 0.035) }
+				GradientStop { position: 0.0; color: Theme.alpha(Theme.bgMain, 0.34) }
+				GradientStop { position: 0.25; color: Theme.alpha(Theme.bgMain, 0.24) }
+				GradientStop { position: 0.5; color: Theme.alpha(Theme.bgMain, 0.115) }
+				GradientStop { position: 0.75; color: Theme.alpha(Theme.bgMain, 0.035) }
 				GradientStop { position: 1.0; color: "transparent" }
 			}
 		}

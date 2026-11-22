@@ -2,7 +2,7 @@ import ".."
 import QtQuick
 
 // What every icon and label does under the pointer, on the bar and in the panels: it lights up.
-// A dim one comes up to `towards`, any other a little towards white; the shape stays.
+// A dim one comes up to `towards`, any other a little past the text; the shape stays.
 Item {
 	id: root
 
@@ -39,12 +39,12 @@ Item {
 	layer.samplerName: "source"
 	layer.effect: ShaderEffect {
 		property real lift: Math.max(root.level * (root.dim ? 1 : 0.35), root.flash * 0.6)
-		property color towards: root.dim ? root.towards : "white"
+		property color towards: root.dim ? root.towards : Theme.textStrong
 
 		fragmentShader: Qt.resolvedUrl("../shaders/lit.frag.qsb")
 		layer.enabled: root.halo
 		layer.effect: Halo {
-			shadowColor: Qt.tint("black", Theme.alpha(Theme.accentBlue, root.flash))
+			shadowColor: Qt.tint(Theme.bgMain, Theme.alpha(Theme.accentBlue, root.flash))
 		}
 	}
 }

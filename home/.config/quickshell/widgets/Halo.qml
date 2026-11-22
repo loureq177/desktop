@@ -1,10 +1,11 @@
+import ".."
 import QtQuick
 import QtQuick.Effects
 
-// A soft dark glow for text and icons (layer.effect), readable on any wallpaper.
+// A soft glow of the background for text and icons (layer.effect), readable on any wallpaper.
 MultiEffect {
 	shadowEnabled: true
-	shadowColor: "black"
+	shadowColor: Theme.bgMain
 	shadowOpacity: 1.0
 	shadowBlur: 0.6
 	blurMax: 8

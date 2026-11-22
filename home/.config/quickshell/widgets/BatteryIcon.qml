@@ -108,7 +108,7 @@ Item {
 			text: Battery.percent
 			font.bold: true
 			font.pixelSize: 13
-			color: "white"
+			color: Theme.textStrong
 		}
 	}
 }

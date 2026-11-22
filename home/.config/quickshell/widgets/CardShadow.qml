@@ -17,5 +17,5 @@ RectangularShadow {
 	radius: Theme.roundingShown
 	offset.y: 8
 	blur: 32
-	color: Qt.rgba(0, 0, 0, 0.45)
+	color: Theme.alpha(Theme.shadow, 0.45)
 }

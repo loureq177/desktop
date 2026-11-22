@@ -368,7 +368,7 @@ DeviceList {
 				height: 188
 				radius: Theme.roundingElement
 				// Dark on light: not every camera reads a code the other way round.
-				color: "white"
+				color: Theme.textStrong
 
 				Image {
 					id: qrImage

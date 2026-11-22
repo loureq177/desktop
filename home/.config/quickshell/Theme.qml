@@ -41,7 +41,7 @@ Singleton {
 	readonly property string textMuted: ui.colors.text_muted
 	readonly property string shadow: ui.colors.shadow
 
-	readonly property color backdropColor: Qt.rgba(0, 0, 0, ui.opacity.dim_special)
+	readonly property color backdropColor: alpha(shadow, ui.opacity.dim_special)
 
 	readonly property int wallpaperGrow: 900
 	readonly property int wallpaperFeather: 120
@@ -124,6 +124,8 @@ Singleton {
 	function tintHover(c) {
 		return alpha(c ?? accentBlue, 0.24);
 	}
+	// Past the text, away from the background: what lights up, a QR code's light.
+	readonly property color textStrong: Qt.lighter(textMain, 1.3)
 	// A filled control under the pointer: a primary button, an on badge.
 	function hoverOn(c) {
 		return Qt.lighter(c, 1.15);
