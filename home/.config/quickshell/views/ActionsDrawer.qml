@@ -367,6 +367,11 @@ Drawer {
 				key: "A"
 				command: "awake"
 			}
+
+			Tile {
+				key: "D"
+				command: "darkmode"
+			}
 		}
 	}
 

@@ -11,6 +11,7 @@ from pathlib import Path
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 # What each value set with --set was before the first change: the settings' "Changed" and Undo.
 BEFORE_FILE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "ui" / "before.json"
+THEMES_DIR = CONFIG_DIR / "ui" / "themes"
 
 # ui/templates/<template> -> ~/.config/<target>
 TEMPLATES = {
@@ -66,7 +67,7 @@ def apply_gtk(cfg):
         "font-name": cfg["font"]["ui"],
         "gtk-theme": cfg["theme"]["gtk"],
         "monospace-font-name": f"{cfg['font']['mono']} 12",
-        "color-scheme": "prefer-dark",
+        "color-scheme": "prefer-light" if cfg["theme"]["mode"] == "light" else "prefer-dark",
         "font-antialiasing": "rgba",
         "font-rgba-order": "rgb",
     }
@@ -153,6 +154,54 @@ def reset(names):
             set_value(f"{name}={str(value).lower() if isinstance(value, bool) else value}", remember=False)
 
 
+def installed_themes():
+    roots = [Path.home() / ".local/share/icons", Path.home() / ".icons", Path("/usr/share/icons")]
+    icons, cursors = set(), set()
+    for root in roots:
+        for theme in root.glob("*/index.theme"):
+            dirs = {d.name for d in theme.parent.iterdir() if d.is_dir()}
+            if "cursors" in dirs:
+                cursors.add(theme.parent.name)
+            if dirs - {"cursors", "cursors_scalable", "hyprcursors"}:
+                icons.add(theme.parent.name)
+    gtk = {d.parent.name for root in (Path.home() / ".themes", Path("/usr/share/themes")) for d in root.glob("*/gtk-3.0")}
+    gtk.add("Adwaita")
+    gtk.add("Adwaita-dark")
+    return icons, cursors, gtk
+
+
+def load_theme(name):
+    with open(THEMES_DIR / f"{name}.toml", "rb") as f:
+        return tomllib.load(f)
+
+
+# "Papirus-Dark" in the light mode: "Papirus-Light", or "Papirus"; the name as it is when
+# no variant is installed.
+def variant(name, mode, installed):
+    base = re.sub(r"-(dark|light)$", "", name, flags=re.I)
+    tries = [base + "-Dark", base + "-dark"] if mode == "dark" else [base + "-Light", base + "-light", base]
+    return next((t for t in tries if t in installed), name)
+
+
+# The theme's colours of its mode into [colors], each as the theme has it (no Undo to an
+# older one), and the icon and app themes in that mode.
+def apply_theme(cfg, was):
+    name, mode = cfg["theme"]["name"], cfg["theme"]["mode"]
+    try:
+        palette = load_theme(name)[mode]
+    except (OSError, KeyError):
+        for key in ("name", "mode"):
+            set_value(f"theme.{key}={was[key]}", remember=False)
+        sys.exit(f"apply-ui: no {mode} colours in themes/{name}.toml")
+    for key, value in palette.items():
+        set_value(f"colors.{key}={value}", remember=False)
+    icons, _, gtk = installed_themes()
+    for key, installed in (("icon", icons), ("gtk", gtk)):
+        set_value(f"theme.{key}={variant(cfg['theme'][key], mode, installed)}", remember=False)
+    before = load_before()
+    save_before({k: v for k, v in before.items() if not k.startswith("colors.") and k not in ("theme.icon", "theme.gtk")})
+
+
 # --dump: what the shell's settings list of ui.toml, as JSON: every value
 # with its kind, and what the themes and fonts can be, from what is installed.
 def dump():
@@ -167,18 +216,11 @@ def dump():
                 kind = "color"
             values.append({"section": section, "key": key, "value": value, "kind": kind, "before": before.get(f"{section}.{key}")})
 
-    roots = [Path.home() / ".local/share/icons", Path.home() / ".icons", Path("/usr/share/icons")]
-    icons, cursors = set(), set()
-    for root in roots:
-        for theme in root.glob("*/index.theme"):
-            dirs = {d.name for d in theme.parent.iterdir() if d.is_dir()}
-            if "cursors" in dirs:
-                cursors.add(theme.parent.name)
-            if dirs - {"cursors", "cursors_scalable", "hyprcursors"}:
-                icons.add(theme.parent.name)
-    gtk = {d.parent.name for root in (Path.home() / ".themes", Path("/usr/share/themes")) for d in root.glob("*/gtk-3.0")}
-    gtk.add("Adwaita")
-    gtk.add("Adwaita-dark")
+    icons, cursors, gtk = installed_themes()
+    try:
+        modes = [m for m in ("dark", "light") if m in load_theme(cfg["theme"]["name"])]
+    except OSError:
+        modes = [cfg["theme"]["mode"]]
 
     def families(*pattern):
         out = subprocess.run(["fc-list", *pattern, "family"], capture_output=True, text=True).stdout
@@ -188,6 +230,7 @@ def dump():
         "theme.icon": sorted(icons - {"hicolor", "default"}),
         "theme.cursor": sorted(cursors - {"default"}),
         "theme.gtk": sorted(gtk),
+        "theme.mode": [{"label": m.capitalize(), "value": m} for m in modes],
         "font.family": families(":"),
         "font.mono": families(":spacing=mono"),
     }
@@ -199,6 +242,8 @@ def main():
         dump()
         return
 
+    with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
+        was = tomllib.load(f)["theme"]
     for arg in sys.argv[1:]:
         if arg.startswith("--set="):
             set_value(arg[len("--set="):])
@@ -209,6 +254,10 @@ def main():
 
     with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
         cfg = tomllib.load(f)
+    if (cfg["theme"]["name"], cfg["theme"]["mode"]) != (was["name"], was["mode"]):
+        apply_theme(cfg, was)
+        with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
+            cfg = tomllib.load(f)
 
     if "--gtk" in sys.argv:
         apply_gtk(cfg)
@@ -217,6 +266,13 @@ def main():
     values = {f"{section}_{key}": v for section, table in cfg.items() for key, v in table.items()}
     values |= cfg["colors"]
     # The middle of the accents' gradient, for what takes one colour.
+    # The terminal's greys, ends swapped in the light mode; its selection, the accent over the background.
+    c = cfg["colors"]
+    light = cfg["theme"]["mode"] == "light"
+    values["ansi_black"] = c["text_main"] if light else c["text_muted"]
+    values["ansi_white"] = c["text_muted"] if light else c["text_dim"]
+    values["ansi_bright_white"] = c["text_dim"] if light else c["text_main"]
+    values["selection"] = "#%02x%02x%02x" % tuple(round(x) for x in mix(rgb(c["bg_main"]), rgb(c["accent_blue"]), 0.3))
     values["accent_mid"] = "#%02x%02x%02x" % tuple(round(c) for c in mix(rgb(cfg["colors"]["accent_blue"]), rgb(cfg["colors"]["accent_purple"]), 0.5))
     # "Adwaita Sans 12" as Qt reads a font: "Adwaita Sans,12".
     family, _, size = cfg["font"]["ui"].rpartition(" ")

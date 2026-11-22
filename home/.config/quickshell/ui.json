@@ -27,6 +27,8 @@
         "size_cursor": 24
     },
     "theme": {
+        "name": "github",
+        "mode": "dark",
         "cursor": "Bibata-Modern-Classic",
         "icon": "Papirus-Dark",
         "gtk": "Adwaita-dark"
@@ -44,6 +46,10 @@
         "text_main": "#c9d1d9",
         "text_dim": "#8b949e",
         "text_muted": "#484f58",
-        "shadow": "#010409"
+        "shadow": "#010409",
+        "bg_deep": "#010409",
+        "teal": "#39c5cf",
+        "pink": "#f778ba",
+        "orange": "#db6d28"
     }
 }

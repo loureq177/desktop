@@ -121,6 +121,7 @@ Singleton {
 		"font.family": { section: "appearance", sub: "Text", label: "Shell font", icon: "type", desc: "The bar, the panels and the lock screen" },
 		"font.mono": { section: "appearance", sub: "Text", label: "Monospace font", icon: "type", desc: "Terminals and numbers on the bar" },
 		"font.ui": { section: "appearance", sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
+		"theme.mode": { section: "appearance", sub: "Colors", label: "Mode", icon: "contrast", desc: "The whole desktop dark or light, apps and terminal too" },
 		"theme.cursor": { section: "appearance", sub: "Pointer", label: "Cursor theme", icon: "mouse-pointer-2" },
 		"font.size_cursor": { section: "appearance", sub: "Pointer", label: "Cursor size", icon: "mouse-pointer-2", sizes: [16, 20, 24, 32, 40, 48, 64] },
 		"theme.icon": { section: "appearance", sub: "Apps", label: "Icon theme", icon: "palette" },
@@ -139,7 +140,11 @@ Singleton {
 		"colors.text_main": { sub: "Theme colors", label: "Text" },
 		"colors.text_dim": { sub: "Theme colors", label: "Secondary text" },
 		"colors.text_muted": { sub: "Theme colors", label: "Muted text" },
-		"colors.shadow": { sub: "Theme colors", label: "Shadow" }
+		"colors.shadow": { sub: "Theme colors", label: "Shadow" },
+		"colors.bg_deep": { sub: "Theme colors", label: "Focus background", desc: "The plain wallpaper of Focus" },
+		"colors.teal": { sub: "Theme colors", label: "Teal", desc: "The terminal's cyan" },
+		"colors.pink": { sub: "Theme colors", label: "Pink" },
+		"colors.orange": { sub: "Theme colors", label: "Orange" }
 	})
 
 	// GitHub's palette, for the accents.
@@ -168,7 +173,7 @@ Singleton {
 		var name = v.section + "." + v.key;
 		var meta = uiMeta[name] ?? { sub: humanize(v.section), label: humanize(v.key) };
 		var section = meta.section ?? "advanced";
-		var choices = uiChoices[name] ? uiChoices[name].map(c => ({ label: c, value: c }))
+		var choices = uiChoices[name] ? uiChoices[name].map(c => typeof c === "object" ? c : { label: c, value: c })
 			: meta.sizes ? meta.sizes.concat(meta.sizes.includes(v.value) ? [] : [v.value]).sort((a, b) => a - b).map(n => ({ label: n + " px", value: n }))
 			: meta.presets ? accentPresets.concat(accentPresets.some(p => p[0] === v.value) ? [] : [[v.value, "Custom"]]).map(p => ({ label: p[1], value: p[0], swatch: p[0] }))
 			: null;

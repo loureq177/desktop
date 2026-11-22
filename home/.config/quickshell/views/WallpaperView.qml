@@ -133,7 +133,7 @@ Variants {
 		Rectangle {
 			anchors.fill: parent
 			z: 3
-			color: Theme.shadow
+			color: Theme.bgDeep
 			opacity: Notifications.dnd && Prefs.values.focusWallpaper ? 1 : 0
 
 			Behavior on opacity {

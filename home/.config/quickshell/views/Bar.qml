@@ -341,9 +341,9 @@ PanelWindow {
 	Behavior on bandFade {
 		NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
 	}
-	// Focus paints the wallpaper bgMain, which the windows' GitHub Dark share: a band of the
-	// darker shadow black keeps the bar apart.
-	property color bandColor: focusLook ? Theme.shadow : Theme.bgMain
+	// Focus paints the wallpaper bgMain, which the windows share: a band of the deeper
+	// bgDeep keeps the bar apart.
+	property color bandColor: focusLook ? Theme.bgDeep : Theme.bgMain
 	Behavior on bandColor {
 		ColorAnimation { duration: 600; easing.type: Easing.InOutSine }
 	}
