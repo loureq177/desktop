@@ -30,6 +30,8 @@ Rectangle {
 	// Backspace in an empty field.
 	signal erased()
 	signal resetRequested()
+	// Ctrl+E: the selected row's value, to edit.
+	signal editRequested()
 	// Delete with nothing after the cursor to delete.
 	signal removeRequested()
 
@@ -136,6 +138,8 @@ Rectangle {
 					event.isAutoRepeat || bar.cancelled();
 				else if (ctrl && key === Qt.Key_R)
 					event.isAutoRepeat || bar.resetRequested();
+				else if (ctrl && key === Qt.Key_E)
+					event.isAutoRepeat || bar.editRequested();
 				else if (key === Qt.Key_Delete && input.cursorPosition === input.text.length)
 					event.isAutoRepeat || bar.removeRequested();
 				else

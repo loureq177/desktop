@@ -65,7 +65,7 @@ PopupWindow {
 		Squircle {
 			anchors.fill: parent
 			z: -1
-			color: Theme.glass(Theme.bgCard)
+			color: Theme.surface
 			borderColor: Theme.border
 			borderWidth: Theme.borderSize
 		}

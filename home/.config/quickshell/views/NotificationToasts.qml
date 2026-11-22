@@ -87,28 +87,63 @@ PanelWindow {
 		model: Notifications.toasts
 
 		delegate: NotificationCard {
+			id: card
+			// Pushed past the fourth by a newer one (Notifications.showToast()).
+			required property bool overflow
+			// 0 to 1 as an overflowed card sinks away under the others.
+			property real sink: 0
+
 			width: stack.width
 			isToast: true
 			onHoveredChanged: Notifications.holdToast(nid, hovered)
 			onActivated: Notifications.activate(nid)
 			onDismissed: Notifications.dismiss(nid)
-		}
 
-		add: Transition {
-			NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-			NumberAnimation { property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
+			transform: [glide.shift, sinkScale, sinkDrop]
+			readonly property Scale sinkScale: Scale {
+				origin.x: card.width / 2
+				origin.y: card.height
+				xScale: 1 - 0.12 * card.sink
+				yScale: 1 - 0.12 * card.sink
+			}
+			readonly property Translate sinkDrop: Translate {
+				y: 24 * card.sink
+			}
+
+			Glide {
+				id: glide
+				view: stack
+			}
+
+			// Not view transitions: an `add` one stops the view placing the card, a `remove` one
+			// is skipped for the top card (the view's bounds move first).
+			Component.onCompleted: enter.start()
+			ParallelAnimation {
+				id: enter
+				NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+				NumberAnimation { target: card; property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			}
+
+			// Kept in its place till it has gone: then the others glide into it.
+			ListView.onRemove: {
+				enter.stop();
+				card.ListView.delayRemove = true;
+				(card.overflow ? sinkAway : slideAway).start();
+			}
+			ParallelAnimation {
+				id: slideAway
+				NumberAnimation { target: card; property: "opacity"; to: 0; duration: Theme.animFast; easing.type: Easing.OutQuad }
+				NumberAnimation { target: card; property: "x"; to: 60; duration: Theme.animFast; easing.type: Easing.OutQuad }
+				onFinished: card.ListView.delayRemove = false
+			}
+			ParallelAnimation {
+				id: sinkAway
+				NumberAnimation { target: card; property: "opacity"; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
+				NumberAnimation { target: card; property: "sink"; to: 1; duration: Theme.animNormal; easing.type: Easing.OutCubic }
+				onFinished: card.ListView.delayRemove = false
+			}
 		}
-		remove: Transition {
-			NumberAnimation { property: "opacity"; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-			NumberAnimation { property: "x"; to: 60; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-		}
-		// A card displaced or moved halfway through its add transition stops it
-		// where it is, maybe almost transparent: these finish its fade-in too.
-		displaced: Transition {
-			NumberAnimation { property: "y"; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-			NumberAnimation { property: "opacity"; to: 1; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-			NumberAnimation { property: "x"; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-		}
-		move: stack.displaced
+		// The others glide (Glide), not a displaced transition: that stops following a card's
+		// height, and a picture's comes late, so the cards ended up on top of each other.
 	}
 }

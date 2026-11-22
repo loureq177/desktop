@@ -47,7 +47,11 @@ Singleton {
 	readonly property int wallpaperFeather: 120
 
 	readonly property int borderSize: ui.border.size
+	// The tiles' hairlines go with the windows' border.
+	readonly property int hairline: borderSize > 0 ? 1 : 0
 	readonly property int roundingWindow: ui.rounding.window
+	// The corner a window shows: Hyprland grows the radius by power / 2, the border adds its own.
+	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui.rounding.power ?? 2) / 2 + borderSize : 0
 	// Each level of nesting two thirds of the one around it: a card (the windows'), what is
 	// on it (tiles, rows), what is on those (icon boxes, buttons, the sliders' tracks).
 	readonly property int roundingElement: Math.max(6, Math.round(roundingWindow * 2 / 3))
@@ -86,8 +90,9 @@ Singleton {
 	// The drawers, the toasts and the OSD: below the bar, the drawers and the
 	// toasts at its right end.
 	readonly property int drawerWidth: 500
-	readonly property int panelTop: 50
-	readonly property int panelMargin: ui.spacing.gaps_out
+	// As far below the windows' top edge as in from the screen's right one.
+	readonly property int panelMargin: 20
+	readonly property int panelTop: barMarginY + barHeight + barGapTrim + panelMargin
 	// One tiled window alone fills the screen below the bar (look.lua).
 	readonly property bool fillSingle: ui.spacing.fill_single ?? false
 	// Inside a notification card.
@@ -100,7 +105,7 @@ Singleton {
 	}
 	// The keyboard's place in a list or among tiles: grey, so that it never
 	// reads as a switch that is on or as an accent.
-	readonly property color selectionBg: alpha(textMain, 0.06)
+	readonly property color selectionBg: alpha(textMain, hairline > 0 ? 0.06 : 0.08)
 	readonly property color selectionBorder: alpha(textMain, 0.12)
 	// A button under the pointer: a tint, so the glass stays glass.
 	readonly property color hoverBg: alpha(textMain, 0.06)
@@ -129,11 +134,15 @@ Singleton {
 	readonly property color tileBorder: alpha(textMain, 0.08)
 	readonly property color tileBorderHover: alpha(textMain, 0.18)
 
-	// Panels (bgCard) and the tiles and fields on them (bgMain): frosted glass,
-	// as Ghostty is (arch.conf), over Hyprland's blur.
+	// Frosted glass, as Ghostty is (arch.conf), over Hyprland's blur.
 	function glass(c) {
 		return alpha(c, 0.68);
 	}
+	// Apart by lightness, as an edge or a shadow is lost on a dark desktop: what floats (panels,
+	// toasts, menus) a step lighter than any window, what lies on it a step lighter again.
+	readonly property color surface: glass(Qt.tint(bgCard, alpha(textMain, 0.06)))
+	readonly property color surfaceHover: glass(Qt.tint(bgHover, alpha(textMain, 0.06)))
+	readonly property color raised: alpha(textMain, 0.05)
 
 	// Hover, selection and fades; movement (cards, lists, scrolling).
 	readonly property int animFast: 150

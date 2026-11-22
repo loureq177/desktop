@@ -16,7 +16,7 @@ Rectangle {
 	radius: height / 2
 	color: on ? tone : Theme.track
 	border.color: on ? tone : Theme.tileBorderHover
-	border.width: 1
+	border.width: Theme.hairline
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	Behavior on border.color { ColorAnimation { duration: Theme.animFast } }

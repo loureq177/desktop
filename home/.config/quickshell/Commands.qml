@@ -92,6 +92,7 @@ Singleton {
 		{ id: "actions", group: "system", bind: "System & Tools: Actions", name: "Actions", desc: "Volume, brightness and the switches", icon: "sliders-horizontal", keywords: "quick settings", run: () => open("actions", "") },
 		{ id: "weather", group: "system", bind: "System & Tools: Weather", name: "Weather", desc: "The forecast", icon: "cloud-sun", run: () => open("weather", "") },
 		{ id: "notifications", group: "system", bind: "Notifications: Toggle notification center", name: "Notifications", desc: "The notification center", icon: "bell", run: () => open("notifications", "") },
+		{ id: "cloud-drive", group: "system", name: "Add cloud drive", desc: "Google Drive, OneDrive or Dropbox as a folder", icon: "cloud", keywords: "mount rclone", run: () => terminal("cloud-drive add") },
 		{ id: "sysupdate", group: "system", name: "System update", desc: "Upgrades the packages", icon: "package", keywords: "sysupdate", run: () => terminal("sysupdate") },
 		{ id: "sysclean", group: "system", name: "System cleanup", desc: "Caches, orphaned packages, the trash", icon: "trash", keywords: "sysclean", run: () => terminal("sysclean") },
 

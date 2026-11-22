@@ -128,11 +128,12 @@ Variants {
 			}
 		}
 
-		// Focus: the plain background, nothing to look at.
+		// Focus: the plain background, nothing to look at; darker than the windows, whose
+		// own background it would otherwise be.
 		Rectangle {
 			anchors.fill: parent
 			z: 3
-			color: Theme.bgMain
+			color: Theme.shadow
 			opacity: Notifications.dnd && Prefs.values.focusWallpaper ? 1 : 0
 
 			Behavior on opacity {

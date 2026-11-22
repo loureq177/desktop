@@ -21,7 +21,7 @@ Rectangle {
 	radius: Theme.roundingElement
 	color: Theme.selectionBg
 	border.color: Theme.selectionBorder
-	border.width: 1
+	border.width: Theme.hairline
 
 	Behavior on x { enabled: root.gliding && root.visible; NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 	Behavior on y { enabled: root.gliding && root.visible; NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }

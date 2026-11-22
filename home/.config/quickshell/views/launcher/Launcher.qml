@@ -73,7 +73,12 @@ ModalWindow {
 		easing.type: Easing.OutCubic
 	}
 
+	CardShadow {
+		card: card
+	}
+
 	Rectangle {
+		id: card
 		anchors.horizontalCenter: parent.horizontalCenter
 		// The top stays put as the list grows.
 		y: Math.round((parent.height - Theme.listHeight - search.height - column.spacing - Theme.paddingCard * 2) / 2)
@@ -88,7 +93,7 @@ ModalWindow {
 		Squircle {
 			anchors.fill: parent
 			z: -1
-			color: Theme.glass(Theme.bgCard)
+			color: Theme.surface
 			borderColor: Theme.border
 			borderWidth: Theme.borderSize
 		}
@@ -131,6 +136,7 @@ ModalWindow {
 					search.focusInput();
 				}
 				onResetRequested: root.pane.resetValue()
+				onEditRequested: root.pane.editValue()
 				onRemoveRequested: root.pane.removeValue()
 				onStepped: (delta, repeat) => root.pane.step(delta, repeat)
 				onSteppedColumn: (delta, repeat) => root.pane.stepColumn(delta, repeat)
@@ -238,12 +244,20 @@ ModalWindow {
 
 				SettingsPane {
 					id: settings
-					// On Brightness the dim behind lifts: the level shows as it is.
+					// Brightness changed here lifts the dim behind until the row loses focus.
 					readonly property bool onBrightness: root.shown && visible && current?.id === "display:brightness"
+					property bool briAdjusted: false
+					Connections {
+						target: Brightness
+						function onLevelSet(): void {
+							settings.briAdjusted = settings.onBrightness;
+						}
+					}
 					anchors.fill: parent
 					visible: root.scope === "settings"
 					query: visible ? search.text : ""
-					onOnBrightnessChanged: Brightness.hold("settings", onBrightness)
+					onOnBrightnessChanged: if (!onBrightness) briAdjusted = false
+					onBriAdjustedChanged: Brightness.hold("settings", briAdjusted)
 					Component.onDestruction: Brightness.hold("settings", false)
 				}
 

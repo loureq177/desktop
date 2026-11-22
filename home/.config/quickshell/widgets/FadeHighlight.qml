@@ -9,7 +9,7 @@ Rectangle {
 	radius: parent.radius
 	color: Theme.selectionBg
 	border.color: Theme.selectionBorder
-	border.width: 1
+	border.width: Theme.hairline
 	opacity: selected ? 1.0 : 0.0
 	visible: opacity > 0.0
 

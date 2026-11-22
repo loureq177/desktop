@@ -21,9 +21,10 @@ Rectangle {
 	radius: Theme.roundingSubtle
 	color: primary ? (hovered ? Theme.hoverOn(Theme.accentBlue) : Theme.accentBlue)
 		: danger ? (hovered ? Theme.tintHover(Theme.critical) : Theme.tint(Theme.critical))
+		: Theme.hairline === 0 ? (hovered ? Theme.raisedBg : Theme.hoverBg)
 		: (hovered ? Theme.hoverBg : "transparent")
 	border.color: danger ? Theme.tintBorder(Theme.critical) : (hovered ? Theme.tileBorderHover : Theme.tileBorder)
-	border.width: primary ? 0 : 1
+	border.width: primary ? 0 : Theme.hairline
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
 

@@ -39,17 +39,13 @@ Rectangle {
 	implicitHeight: Math.max(bodyCol.implicitHeight, notifPic.implicitHeight) + Theme.notifPadV * 2
 	// A toast lights up under the pointer; in the center the pointer moves the
 	// selection instead (HoverSelect there).
-	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.glass(Theme.bgHover) : Theme.glass(Theme.bgCard)) : Theme.glass(Theme.bgMain)
-	// A hairline: a heavy edge round a toast looked pasted on.
-	readonly property color edge: critical ? Theme.critical : isToast ? Theme.tileBorderHover : Theme.tileBorder
+	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.surfaceHover : Theme.surface) : Theme.raised
+	// No edge: the face alone sets a card apart; a critical one has a red summary instead.
 	color: isToast ? "transparent" : face
-	border.color: isToast ? "transparent" : edge
-	border.width: isToast ? 0 : 1
 	radius: Theme.roundingElement
 	clip: true
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
-	Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
 	// A toast is a card of its own on the screen, as the panels are: their corners.
 	Squircle {
@@ -57,8 +53,6 @@ Rectangle {
 		anchors.fill: parent
 		z: -1
 		color: root.face
-		borderColor: root.edge
-		borderWidth: 1
 
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	}
@@ -141,6 +135,7 @@ Rectangle {
 				Layout.fillWidth: true
 				text: root.summary
 				font.bold: true
+				color: root.critical ? Theme.critical : Theme.textMain
 				elide: Text.ElideRight
 			}
 
@@ -183,11 +178,11 @@ Rectangle {
 		}
 
 		ClippingRectangle {
-			// At most 220 high and never enlarged; a little cropped rather than a sliver short of the width.
-			readonly property real shownHeight: Math.min(220, notifPic.natural.height, bodyCol.width / notifPic.aspect)
+			// Whole, at the card's width; only a very tall snip is capped, and then shown whole too.
+			readonly property real shownHeight: Math.min(360, bodyCol.width / notifPic.aspect)
 			visible: root.bigPicture
 			Layout.topMargin: 6
-			Layout.preferredWidth: Math.min(bodyCol.width, shownHeight * notifPic.aspect * 1.1)
+			Layout.preferredWidth: Math.min(bodyCol.width, shownHeight * notifPic.aspect)
 			Layout.preferredHeight: shownHeight
 			radius: Theme.roundingElement
 			color: Theme.bgMain
@@ -197,7 +192,7 @@ Rectangle {
 				source: root.bigPicture ? notifPic.source : ""
 				// Decoded at the size it is shown: sharper than a bigger decode scaled on the GPU.
 				sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-				fillMode: Image.PreserveAspectCrop
+				fillMode: Image.PreserveAspectFit
 				asynchronous: true
 				cache: false
 			}
@@ -207,7 +202,8 @@ Rectangle {
 			Layout.fillWidth: true
 			Layout.topMargin: 4
 			spacing: 6
-			visible: root.actions.count > 0
+			// Emptied with its row, which may still be fading out.
+			visible: (root.actions?.count ?? 0) > 0
 
 			Repeater {
 				model: root.actions

@@ -137,7 +137,7 @@ Item {
 			radius: Theme.roundingElement
 			// Chosen as anything on or picked is: a tint and its edge, one width.
 			color: chosen ? Theme.tint() : Theme.bgHover
-			border.width: 1
+			border.width: Theme.hairline
 			border.color: chosen ? Theme.tintBorder() : Theme.border
 			z: dragging ? 2 : chosen ? 1 : 0
 

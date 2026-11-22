@@ -1,6 +1,7 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import Quickshell.Services.Notifications
 import QtQuick
 
@@ -21,6 +22,7 @@ Singleton {
 	property bool sharing: false
 	readonly property bool quiet: dnd || sharing
 	onDndChanged: {
+		focusSave.restart();
 		if (!dnd) {
 			dndUntil = 0;
 			focusLeft = 0;
@@ -34,8 +36,91 @@ Singleton {
 			? "function() _G.focusDimWas = _G.focusDimWas or hl.get_config(\"decoration.dim_strength\") hl.config({ decoration = { dim_strength = 0.4 } }) end"
 			: "function() if _G.focusDimWas then hl.config({ decoration = { dim_strength = _G.focusDimWas } }) _G.focusDimWas = nil end end");
 	}
-	// A shell restarted mid-Focus left them dark.
-	Component.onCompleted: dimOthers(false)
+	// Focus outlives a reload and a restart of the shell: kept in the state dir, read back
+	// as the shell starts, unless its own time has run out.
+	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
+	function saveFocus(): void {
+		Quickshell.execDetached(["mkdir", "-p", root.stateDir]);
+		focusFile.setText(JSON.stringify({ dnd: root.dnd, from: root.dndFrom, until: root.dndUntil }));
+	}
+	onDndUntilChanged: focusSave.restart()
+	Timer {
+		id: focusSave
+		interval: 300
+		onTriggered: root.saveFocus()
+	}
+	FileView {
+		id: focusFile
+		path: root.stateDir + "/focus.json"
+		blockLoading: true
+		printErrors: false
+	}
+
+	// The center outlives a restart too: its rows kept in the state dir. A reload keeps the
+	// live notifications (keepOnReload), which take over their saved rows in place; the rest
+	// come back as text, under ids of their own (negative, the app's are gone), without actions.
+	property bool restored: false
+	// The saved id of a row -> the id it has until its notification comes back.
+	property var restoredIds: ({})
+	function saveHistory(): void {
+		var rows = [];
+		for (var i = 0; i < root.history.count; i++) {
+			var r = root.history.get(i);
+			rows.push({
+				nid: r.nid, appName: r.appName, rawApp: r.rawApp, desktopEntry: r.desktopEntry,
+				summary: r.summary, body: r.body, urgency: r.urgency, appIcon: r.appIcon, time: r.time,
+				// A picture sent with the notification is gone with its app.
+				image: r.image.startsWith("image://") ? "" : r.image
+			});
+		}
+		Quickshell.execDetached(["mkdir", "-p", root.stateDir]);
+		historyFile.setText(JSON.stringify(rows));
+	}
+	function restoreHistory(): void {
+		if (root.restored)
+			return;
+		root.restored = true;
+		var saved = [];
+		try {
+			saved = JSON.parse(historyFile.text());
+		} catch (e) {}
+		for (var i = 0; i < Math.min(saved.length, root.historyLimit); i++) {
+			var r = saved[i];
+			var row = root.row({ id: -(i + 1), appName: r.rawApp, desktopEntry: r.desktopEntry, summary: r.summary, body: r.body,
+				urgency: r.urgency, image: r.image, appIcon: r.appIcon, actions: [], expireTimeout: 0 }, r.time);
+			// Named as the app showed it when it was saved: no lookup of a name that may have changed.
+			row.appName = r.appName;
+			root.history.append(row);
+			if (r.nid > 0)
+				root.restoredIds[r.nid] = -(i + 1);
+		}
+	}
+	Timer {
+		id: historySave
+		interval: 300
+		onTriggered: root.saveHistory()
+	}
+	FileView {
+		id: historyFile
+		path: root.stateDir + "/notifications.json"
+		blockLoading: true
+		printErrors: false
+	}
+	Component.onCompleted: {
+		var saved = null;
+		try {
+			saved = JSON.parse(focusFile.text());
+		} catch (e) {}
+		if (saved && saved.dnd && (saved.until === 0 || saved.until > Date.now())) {
+			dndFrom = saved.from;
+			dndUntil = saved.until;
+			dnd = true;
+			focusTick.tick();
+		} else {
+			dimOthers(false);
+		}
+		root.restoreHistory();
+	}
 
 	// Changed in the settings while Focus is on.
 	Connections {
@@ -106,7 +191,7 @@ Singleton {
 		return entry?.name || raw;
 	}
 
-	function row(n): var {
+	function row(n, when: double): var {
 		var now = Date.now();
 		return {
 			nid: n.id,
@@ -119,12 +204,14 @@ Singleton {
 			image: n.image || "",
 			appIcon: n.appIcon || "",
 			actions: root.buttonActions(n.actions),
-			time: now,
+			time: when || now,
 			// For a toast: when its timeout started (see the expiry timer).
 			shownAt: now,
 			timeout: root.toastTimeoutFor(n),
 			// For a toast: under the pointer, which keeps it (see holdToast()).
-			held: false
+			held: false,
+			// For a toast: pushed out by a newer one, which its way out shows.
+			overflow: false
 		};
 	}
 
@@ -214,8 +301,10 @@ Singleton {
 			root.toasts.move(i, 0, 1);
 		} else {
 			root.toasts.insert(0, root.row(n));
-			if (root.toasts.count > root.maxToasts)
-				root.toasts.remove(root.maxToasts, root.toasts.count - root.maxToasts);
+			for (var j = root.toasts.count - 1; j >= root.maxToasts; j--) {
+				root.toasts.setProperty(j, "overflow", true);
+				root.toasts.remove(j);
+			}
 		}
 		// The sender plays its own (an alarm).
 		if (!n.hints["suppress-sound"])
@@ -246,6 +335,7 @@ Singleton {
 				root.history.insert(0, root.row(n));
 			}
 			root.regroup();
+			historySave.restart();
 			root.showToast(n);
 		}
 	}
@@ -309,6 +399,7 @@ Singleton {
 		root.removeFrom(root.toasts, nid);
 		root.removeFrom(root.history, nid);
 		root.releaseImage(nid);
+		historySave.restart();
 	}
 
 	function invoke(nid, identifier: string): void {
@@ -357,6 +448,7 @@ Singleton {
 		root.history.clear();
 		for (var nid in root.imageLocks)
 			root.releaseImage(nid);
+		historySave.restart();
 	}
 
 	// The newest toast, or once it has gone the newest in the center.
@@ -465,9 +557,17 @@ Singleton {
 			n.tracked = true;
 			var id = n.id;
 			root.keepImage(n);
-			root.removeFrom(root.history, id);
-			root.history.insert(0, root.row(n));
-			root.regroup();
+			root.restoreHistory();
+			var at = n.lastGeneration && root.restoredIds[id] ? root.indexIn(root.history, root.restoredIds[id]) : -1;
+			if (at >= 0) {
+				root.history.set(at, root.row(n, root.history.get(at).time));
+				delete root.restoredIds[id];
+			} else {
+				root.removeFrom(root.history, id);
+				root.history.insert(0, root.row(n));
+				root.regroup();
+			}
+			historySave.restart();
 			while (root.history.count > root.historyLimit) {
 				var old = root.history.get(root.historyLimit).nid;
 				root.live(old)?.dismiss();

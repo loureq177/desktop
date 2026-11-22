@@ -23,9 +23,10 @@ Rectangle {
 	implicitWidth: Theme.controlHeight
 	implicitHeight: Theme.controlHeight
 	radius: Theme.roundingSubtle
-	color: hovered ? Theme.hoverBg : "transparent"
+	// Without the windows' border an outlined one is filled instead.
+	color: outlined && Theme.hairline === 0 ? (hovered ? Theme.raisedBg : Theme.hoverBg) : hovered ? Theme.hoverBg : "transparent"
 	border.color: !outlined ? "transparent" : hovered ? Theme.tileBorderHover : Theme.tileBorder
-	border.width: 1
+	border.width: Theme.hairline
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
 

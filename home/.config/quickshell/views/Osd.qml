@@ -101,14 +101,30 @@ PanelWindow {
 		onTriggered: win.shown = false
 	}
 
+	// Pushed past 0 or 100: the line nudges that way and springs back.
+	function bounce(newKind, newValue, newMuted, direction): void {
+		show(newKind, newValue, newMuted);
+		if (!shown || nudge.running)
+			return;
+		nudgeOut.to = 8 * direction;
+		nudge.start();
+	}
+
+	SequentialAnimation {
+		id: nudge
+		NumberAnimation { id: nudgeOut; target: shift; property: "x"; duration: 70; easing.type: Easing.OutQuad }
+		NumberAnimation { target: shift; property: "x"; to: 0; duration: 320; easing.type: Easing.OutBack; easing.overshoot: 3 }
+	}
+
 	Rectangle {
 		id: face
 		anchors.centerIn: parent
+		transform: Translate { id: shift }
 		width: (line.width + 2 * Theme.paddingCard) * win.revealed
 		height: parent.height
 		opacity: win.revealed
 		clip: win.revealed < 1
-		color: Hypr.fullscreenOn(win.screen) ? Theme.glass(Theme.bgCard) : "transparent"
+		color: Hypr.fullscreenOn(win.screen) ? Theme.surface : "transparent"
 		radius: Theme.roundingElement
 
 		Row {
@@ -221,6 +237,25 @@ PanelWindow {
 			win.show("volume", Audio.volume, Audio.muted);
 	}
 
+	// The keys say only which way (binds.lua); a change shows by itself, the edge here.
+	GlobalShortcut {
+		appid: "shell"
+		name: "volume-up"
+		onPressed: {
+			if (Audio.ready && Audio.volume >= 100)
+				win.bounce("volume", Audio.volume, Audio.muted, 1);
+		}
+	}
+
+	GlobalShortcut {
+		appid: "shell"
+		name: "volume-down"
+		onPressed: {
+			if (Audio.ready && Audio.volume <= 0)
+				win.bounce("volume", Audio.volume, Audio.muted, -1);
+		}
+	}
+
 	Connections {
 		target: Wallpaper
 		function onSwitched() {
@@ -283,6 +318,9 @@ PanelWindow {
 		target: Brightness
 		function onAdjusted() {
 			win.show("brightness", Brightness.percent);
+		}
+		function onAtLimit(direction) {
+			win.bounce("brightness", Brightness.percent, false, direction);
 		}
 	}
 }

@@ -13,6 +13,10 @@ Singleton {
 
 	// The keys changed it: the OSD shows the new level.
 	signal adjusted()
+	// A key pressed past 0 or 100: the OSD bounces that way.
+	signal atLimit(int direction)
+	// Any level set, not one read back: a panel on its brightness control lifts the dim.
+	signal levelSet()
 
 	// A brightness control in use, by name (hold()): the panels lift their dim so the level
 	// shows as it is.
@@ -39,14 +43,18 @@ Singleton {
 		if (percent < 0)
 			return;
 		percent = Math.max(0, Math.min(100, Math.round(value)));
+		levelSet();
 		write();
 	}
 
 	function step(delta: int): void {
 		if (percent < 0)
 			return;
+		var edge = (delta > 0 && percent >= 100) || (delta < 0 && percent <= 0);
 		setPercent(percent + delta);
 		adjusted();
+		if (edge)
+			atLimit(Math.sign(delta));
 	}
 
 	// What the backlight was last told.

@@ -10,7 +10,7 @@ Shape {
 	property color color: "transparent"
 	property color borderColor: "transparent"
 	property real borderWidth: 0
-	property real radius: Theme.roundingWindow
+	property real radius: Theme.roundingShown
 	property real power: Theme.ui.rounding.power ?? 2
 
 	// The stroke is centred on the path: half of it in from the edge.

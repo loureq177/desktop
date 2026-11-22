@@ -197,6 +197,9 @@ do
 	-- No resize drag: resize_on_border already does it from any edge.
 	local bind = section("Mouse")
 	bind("SUPER + mouse:272", "Move window", hl.dsp.window.drag(), { mouse = true })
+	-- The wheel steps along the row, on any mouse; a touchpad has its swipe.
+	bind("SUPER + mouse_up", "Previous workspace", calls(workspaces.step, "left"))
+	bind("SUPER + mouse_down", "Next workspace", calls(workspaces.step, "right"))
 end
 
 do
@@ -207,31 +210,38 @@ do
 	local function audio(command)
 		return command .. " && pw-play /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"
 	end
+	-- At 0 or 100 wpctl changes nothing, so PipeWire says nothing: the shell hears the key too.
+	local function volume(command, way)
+		return function()
+			hl.dispatch(exec(audio(command)))
+			hl.dispatch(panel("volume-" .. way))
+		end
+	end
 	-- keys, description, command or the shell's own, repeats while held
 	for _, m in ipairs({
 		{
 			"XF86AudioRaiseVolume",
 			"Volume up",
-			audio("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 2%+"),
+			volume("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 2%+", "up"),
 			true,
 		},
 		{
 			"XF86AudioLowerVolume",
 			"Volume down",
-			audio("wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-"),
+			volume("wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-", "down"),
 			true,
 		},
 		-- SHIFT: half the step, for fine control.
 		{
 			"SHIFT + XF86AudioRaiseVolume",
 			"Volume up, fine",
-			audio("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 1%+"),
+			volume("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 1%+", "up"),
 			true,
 		},
 		{
 			"SHIFT + XF86AudioLowerVolume",
 			"Volume down, fine",
-			audio("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-"),
+			volume("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-", "down"),
 			true,
 		},
 		{

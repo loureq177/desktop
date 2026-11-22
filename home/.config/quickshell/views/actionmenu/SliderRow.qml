@@ -56,7 +56,7 @@ Rectangle {
 			radius: Theme.roundingSubtle
 			color: row.iconInteractive && iconArea.containsMouse ? Theme.hoverBg : "transparent"
 			border.color: iconArea.containsMouse ? Theme.tileBorderHover : Theme.tileBorder
-			border.width: row.iconInteractive ? 1 : 0
+			border.width: row.iconInteractive ? Theme.hairline : 0
 			opacity: row.ready ? 1.0 : 0.4
 
 			LineIcon {
@@ -93,7 +93,7 @@ Rectangle {
 				radius: height / 2
 				color: Theme.track
 				border.color: slideArea.containsMouse || slideArea.pressed ? Theme.tileBorderHover : Theme.tileBorder
-				border.width: 1
+				border.width: Theme.hairline
 				clip: true
 
 				Behavior on height {

@@ -31,7 +31,7 @@ ToolTip {
 	}
 
 	background: Rectangle {
-		color: Theme.glass(Theme.bgCard)
+		color: Theme.surface
 		border.color: Theme.border
 		border.width: Theme.borderSize > 1 ? 1 : Theme.borderSize
 		radius: Theme.roundingElement

@@ -10,7 +10,12 @@ tmp="$(mktemp "${TMPDIR:-/tmp}/clipboard-insert.XXXXXX.bin")"
 
 chmod 600 "$tmp"
 trap 'rm -f "$tmp"' EXIT INT TERM HUP
-cliphist decode "$id" >"$tmp" || exit 0
+# "-": an edited text on stdin, not an entry.
+if [ "$id" = - ]; then
+    cat >"$tmp"
+else
+    cliphist decode "$id" >"$tmp" || exit 0
+fi
 
 if [ -n "$mime" ]; then
     wl-copy --type "$mime" <"$tmp" || exit 0

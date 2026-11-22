@@ -59,6 +59,10 @@ Item {
 	function resetValue(): void {
 	}
 
+	// Ctrl+E: the selected row's value, to edit.
+	function editValue(): void {
+	}
+
 	// Delete: the selected row goes, on the second press.
 	function removeValue(): void {
 	}

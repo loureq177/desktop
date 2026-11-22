@@ -20,7 +20,7 @@ Rectangle {
 	radius: Theme.roundingSubtle
 	color: Theme.glass(Theme.bgCard)
 	border.color: input.activeFocus ? Theme.accentBlue : Theme.border
-	border.width: 1
+	border.width: input.activeFocus ? 1 : Theme.hairline
 
 	RowLayout {
 		anchors.fill: parent

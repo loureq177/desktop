@@ -108,9 +108,9 @@ FocusScope {
 				readonly property double end: root.endOf(modelData)
 
 				height: Theme.rowHeightDrawer
-				color: Theme.glass(Theme.bgMain)
+				color: Theme.raised
 				border.color: Theme.tileBorder
-				border.width: 1
+				border.width: Theme.hairline
 
 				FadeHighlight {
 					selected: row.selected

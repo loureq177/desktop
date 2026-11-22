@@ -183,8 +183,8 @@ FocusScope {
 		}
 
 		ErrorBanner {
-			visible: root.radioOn && !root.prompting && (root.errorMessage !== "" || forgetConfirm.armed !== "")
-			message: forgetConfirm.armed !== "" ? (forgetConfirm.byPointer ? "Click" : "X") + " again to forget “" + (root.items.find(i => i.key === forgetConfirm.armed)?.name ?? "") + "”" : root.errorMessage
+			visible: root.radioOn && !root.prompting && root.errorMessage !== ""
+			message: root.errorMessage
 		}
 
 		Item {
@@ -231,9 +231,9 @@ FocusScope {
 				readonly property bool busy: root.isPending(modelData)
 
 				height: Theme.rowHeightDrawer
-				color: connected ? Theme.tint() : Theme.glass(Theme.bgMain)
+				color: connected ? Theme.tint() : Theme.raised
 				border.color: connected ? Theme.tintBorder() : Theme.tileBorder
-				border.width: 1
+				border.width: Theme.hairline
 
 				Behavior on color { ColorAnimation { duration: Theme.animFast } }
 
@@ -384,8 +384,17 @@ FocusScope {
 						onClicked: root.shareRequested(row.modelData)
 					}
 
+					// Armed, it asks in its own place: the list stays put under the second click.
+					TextButton {
+						visible: forgetConfirm.armed === row.modelData.key
+						implicitHeight: Theme.controlHeightSmall
+						danger: true
+						text: forgetConfirm.byPointer ? "Click to forget" : "X to forget"
+						onClicked: root.forget(row.modelData, true)
+					}
+
 					IconButton {
-						visible: row.modelData.saved || row.connected
+						visible: (row.modelData.saved || row.connected) && forgetConfirm.armed !== row.modelData.key
 						implicitWidth: Theme.controlHeightSmall
 						implicitHeight: Theme.controlHeightSmall
 						icon: "trash"

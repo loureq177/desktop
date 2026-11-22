@@ -9,7 +9,7 @@ Rectangle {
 	radius: Theme.roundingElement
 	color: Theme.tint(Theme.critical)
 	border.color: Theme.tintBorder(Theme.critical)
-	border.width: 1
+	border.width: Theme.hairline
 	implicitHeight: row.implicitHeight + 16
 
 	RowLayout {

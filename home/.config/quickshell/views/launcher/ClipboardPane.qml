@@ -8,6 +8,7 @@ import QtQuick.Controls
 // The clipboard history (cliphist), newest first: a card an entry, showing what it holds,
 // the first lines of a text or the image itself. Tab opens the picked one whole, in place
 // of the list; Enter pastes it, the card's X or Delete deletes it, Clear all under the list, at the right.
+// Ctrl+E or Edit types into an open text; Paste then pastes it as edited.
 LauncherPane {
 	id: pane
 
@@ -27,8 +28,9 @@ LauncherPane {
 	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
 	tall: true
-	footer: expanded ? "Enter: paste · ↑↓: next or previous · Delete: remove · Esc: back"
-		: count > 0 ? "Tab: preview · Enter: paste · Delete: remove" : ""
+	footer: editing ? "Ctrl+Enter: paste edited · Esc: stop editing"
+		: expanded ? "Enter: paste · Ctrl+E: edit · ↑↓: next or previous · Delete: remove · Esc: back"
+		: count > 0 ? "Tab: preview · Enter: paste · Ctrl+E: edit · Delete: remove" : ""
 
 	readonly property var items: entries.filter(e => e.preview.toLowerCase().includes(query.trim().toLowerCase()))
 	readonly property alias count: list.count
@@ -42,6 +44,10 @@ LauncherPane {
 	// from there, the text read back. Only while expanded.
 	property string decodedId: ""
 	property string decodedText: ""
+	// Typing into the open text; wantEdit waits for its decode.
+	readonly property bool editing: wholeText.activeFocus
+	property bool wantEdit: false
+	readonly property bool edited: whole.decoded && !whole.isImage && wholeText.text !== decodedText
 
 	// cliphist lists an image as "[[ binary data 12 KiB png 640x480 ]]":
 	// [size, unit, format, dimensions], or null for text.
@@ -92,6 +98,7 @@ LauncherPane {
 		wipeConfirm.reset();
 		decoder.running = false;
 		decodedId = "";
+		wantEdit = false;
 		expanded = false;
 		list.currentIndex = 0;
 		var texts = {};
@@ -115,12 +122,44 @@ LauncherPane {
 	function back(): bool {
 		if (!expanded)
 			return false;
+		wantEdit = false;
 		expanded = false;
 		return true;
 	}
 
 	function activate(): void {
-		list.activate();
+		if (expanded && edited)
+			pasteEdited();
+		else
+			list.activate();
+	}
+
+	function editValue(): void {
+		if (!current || imageInfo(current.preview))
+			return;
+		expanded = true;
+		wantEdit = true;
+		startEdit();
+	}
+
+	function startEdit(): void {
+		if (!wantEdit || !whole.decoded)
+			return;
+		wantEdit = false;
+		wholeText.forceActiveFocus();
+		wholeText.cursorPosition = wholeText.length;
+	}
+
+	function stopEdit(): void {
+		if (editing)
+			queryRequested(query);
+	}
+
+	// The text as edited, on clipboard-insert's stdin.
+	function pasteEdited(): void {
+		inserter.text = wholeText.text;
+		Panels.close("launcher");
+		inserter.running = true;
 	}
 
 	function removeValue(): void {
@@ -148,8 +187,29 @@ LauncherPane {
 	}
 
 	onQueryChanged: list.currentIndex = 0
-	onCurrentChanged: Qt.callLater(decoder.decode)
-	onExpandedChanged: Qt.callLater(decoder.decode)
+	onCurrentChanged: {
+		stopEdit();
+		Qt.callLater(decoder.decode);
+	}
+	onExpandedChanged: {
+		if (!expanded)
+			stopEdit();
+		Qt.callLater(decoder.decode);
+	}
+	onDecodedIdChanged: Qt.callLater(startEdit)
+
+	Process {
+		id: inserter
+		property string text: ""
+		command: [Commands.bin + "clipboard-insert", "-"]
+		stdinEnabled: true
+		onStarted: {
+			write(text);
+			text = "";
+			stdinEnabled = false;
+		}
+		onExited: stdinEnabled = true
+	}
 
 	Confirm {
 		id: wipeConfirm
@@ -436,9 +496,9 @@ LauncherPane {
 		readonly property var snip: pane.current ? pane.snippets[pane.current.id] ?? null : null
 
 		anchors.fill: parent
-		color: Theme.glass(Theme.bgMain)
+		color: Theme.raised
 		border.color: Theme.tileBorder
-		border.width: 1
+		border.width: Theme.hairline
 		radius: Theme.roundingElement
 		clip: true
 		opacity: pane.expanded && pane.current ? 1 : 0
@@ -480,9 +540,17 @@ LauncherPane {
 			spacing: 6
 
 			TextButton {
+				visible: !whole.isImage
+				implicitHeight: Theme.controlHeightSmall
+				icon: "pencil"
+				text: "Edit"
+				onClicked: pane.editValue()
+			}
+
+			TextButton {
 				primary: true
 				implicitHeight: Theme.controlHeightSmall
-				text: "Paste"
+				text: pane.edited ? "Paste edited" : "Paste"
 				onClicked: pane.activate()
 			}
 
@@ -543,11 +611,13 @@ LauncherPane {
 			TextEdit {
 				id: wholeText
 				width: wholeFlick.width - (wholeFlick.ScrollBar.vertical.visible ? 10 : 0)
-				readOnly: true
+				readOnly: !whole.decoded || whole.isImage
 				selectByMouse: true
+				// Tabs kept as they are, for a paste of the edited text.
+				tabStopDistance: metrics.advanceWidth("    ")
 				wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
 				textFormat: TextEdit.PlainText
-				text: (!pane.current ? "" : whole.decoded ? pane.decodedText : whole.snip?.text ?? pane.current.preview).replace(/\t/g, "    ")
+				text: !pane.current ? "" : whole.decoded ? pane.decodedText : whole.snip?.text ?? pane.current.preview
 				onTextChanged: wholeFlick.contentY = 0
 				font.family: Theme.fontMono
 				font.pixelSize: Theme.fontSizeSmall
@@ -555,6 +625,21 @@ LauncherPane {
 				selectionColor: Theme.accentBlue
 				selectedTextColor: Theme.bgMain
 				renderType: Text.NativeRendering
+
+				Keys.onPressed: event => {
+					if (event.key === Qt.Key_Escape)
+						pane.stopEdit();
+					else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers & Qt.ControlModifier)
+						pane.activate();
+					else
+						return;
+					event.accepted = true;
+				}
+
+				FontMetrics {
+					id: metrics
+					font: wholeText.font
+				}
 			}
 		}
 	}

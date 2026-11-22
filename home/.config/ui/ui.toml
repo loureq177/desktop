@@ -6,11 +6,12 @@ window = 12
 power = 3.0
 
 [border]
-size = 2
+size = 0
 
 [spacing]
 gaps_in = 10
-gaps_out = 20
+# 0: the windows reach the screen's edges, the bar keeps its own gap above them.
+gaps_out = 0
 # One tiled window alone on a workspace fills the screen below the bar.
 fill_single = true
 

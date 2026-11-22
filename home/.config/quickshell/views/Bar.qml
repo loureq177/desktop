@@ -77,6 +77,10 @@ PanelWindow {
 		Region {
 			item: peekArea
 		}
+
+		Region {
+			item: wheelZone
+		}
 	}
 	exclusionMode: ExclusionMode.Normal
 	exclusiveZone: Theme.barMarginY + Theme.barHeight - Theme.barGapTrim
@@ -276,6 +280,27 @@ PanelWindow {
 		id: peekArea
 		width: parent.width
 		height: bar.peeking ? parent.height : 0
+	}
+
+	// The wheel steps along the workspaces from the whole band, the screen's edge and sides
+	// too: a pointer thrown at the top has nothing to stop on but the edge. A touchpad sends
+	// many small turns, so they add up to a notch.
+	Item {
+		id: wheelZone
+		width: parent.width
+		height: bar.overFullscreen ? 0 : Theme.barMarginY + Theme.barHeight
+
+		WheelHandler {
+			property real acc: 0
+			acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+			onWheel: event => {
+				acc += event.angleDelta.y;
+				if (Math.abs(acc) < 120)
+					return;
+				Hypr.stepWorkspace(acc < 0 ? "right" : "left");
+				acc = 0;
+			}
+		}
 	}
 
 	TrayMenu {

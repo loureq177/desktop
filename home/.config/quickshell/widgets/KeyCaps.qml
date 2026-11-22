@@ -32,7 +32,7 @@ Row {
 				radius: Theme.roundingSubtle
 				color: root.highlighted ? Theme.raisedBg : Theme.hoverBg
 				border.color: Theme.tileBorder
-				border.width: 1
+				border.width: Theme.hairline
 			}
 
 			StyledText {

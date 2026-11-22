@@ -46,7 +46,7 @@ PopupWindow {
 		id: card
 		width: label.implicitWidth + 20
 		height: label.implicitHeight + 16
-		color: Theme.glass(Theme.bgCard)
+		color: Theme.surface
 		border.color: Theme.border
 		border.width: Theme.borderSize > 1 ? 1 : Theme.borderSize
 		radius: Theme.roundingElement

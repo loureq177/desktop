@@ -6,7 +6,13 @@ local ui = require("ui")
 hl.config({
 	general = {
 		gaps_in = ui.spacing.gaps_in,
-		gaps_out = ui.spacing.gaps_out,
+		-- Top: the bar's barMarginY + barGapTrim on top, as much below the bar as above (Bar.qml).
+		gaps_out = {
+			top = ui.spacing.gaps_out + 4,
+			right = ui.spacing.gaps_out,
+			bottom = ui.spacing.gaps_out,
+			left = ui.spacing.gaps_out,
+		},
 		border_size = ui.border.size,
 		col = {
 			active_border = {
@@ -26,7 +32,8 @@ hl.config({
 		active_opacity = ui.opacity.active,
 		inactive_opacity = ui.opacity.inactive,
 		dim_inactive = true,
-		dim_strength = 0.15,
+		-- With no borders the dim alone tells the focused window.
+		dim_strength = 0.2,
 		dim_special = ui.opacity.dim_special,
 		shadow = {
 			range = 16,
@@ -59,7 +66,7 @@ hl.config({
 })
 
 -- One tiled window alone fills the screen below the bar; in Focus the bar draws a band joined
--- to it (Bar.qml). Top gap: the bar's barMarginY + barGapTrim, as much below the bar as above.
+-- to it (Bar.qml). Top gap as general's at gaps_out 0.
 if ui.spacing.fill_single then
 	hl.workspace_rule({
 		workspace = "w[tv1]s[false]",
@@ -78,6 +85,8 @@ hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
 for _, animation in ipairs({
 	{ leaf = "global", speed = 10, bezier = "default" },
 	{ leaf = "border", speed = 3, bezier = "easeOutQuint" },
+	-- Focus moving: the dim changes as the border used to.
+	{ leaf = "fadeDim", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "windows", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "windowsIn", speed = 3, bezier = "easeOutQuint", style = "popin 80%" },
 	{ leaf = "windowsOut", speed = 3, bezier = "easeOutQuint", style = "popin 85%" },

@@ -55,9 +55,17 @@ Drawer {
 	}
 	onSubViewChanged: pages[subView].forceActiveFocus()
 
-	// On the brightness row the dim behind lifts: the level shows as it is.
+	// Brightness changed here lifts the dim behind until the row loses focus.
 	readonly property bool onBrightness: shown && subView === "main" && sliders[navRow] === briRow
-	onOnBrightnessChanged: Brightness.hold("actions", onBrightness)
+	property bool briAdjusted: false
+	Connections {
+		target: Brightness
+		function onLevelSet(): void {
+			win.briAdjusted = win.onBrightness;
+		}
+	}
+	onOnBrightnessChanged: if (!onBrightness) briAdjusted = false
+	onBriAdjustedChanged: Brightness.hold("actions", briAdjusted)
 	Component.onDestruction: Brightness.hold("actions", false)
 
 	// A switch, a page, or both: the badge flips the switch, the rest opens the page;
@@ -94,12 +102,12 @@ Drawer {
 		}
 
 		Layout.fillWidth: true
-		Layout.columnSpan: win.tiles.length % 2 === 1 && win.tiles[win.tiles.length - 1] === tile ? 2 : 1
+		Layout.preferredWidth: 1
 		Layout.preferredHeight: 76
 		radius: Theme.roundingElement
-		color: active ? Theme.tint(tint) : Theme.glass(Theme.bgMain)
+		color: active ? Theme.tint(tint) : Theme.raised
 		border.color: active ? Theme.tintBorder(tint) : Theme.tileBorder
-		border.width: 1
+		border.width: Theme.hairline
 
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
@@ -143,7 +151,7 @@ Drawer {
 				color: tile.active ? (tile.badgeHovered ? Theme.hoverOn(tile.tint) : tile.tint)
 					: tile.badgeHovered ? Theme.track : Theme.raisedBg
 				border.color: tile.active ? "transparent" : Theme.tileBorderHover
-				border.width: 1
+				border.width: Theme.hairline
 
 				Behavior on color { ColorAnimation { duration: Theme.animFast } }
 				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
@@ -304,7 +312,10 @@ Drawer {
 			value: Brightness.percent
 			key: "D"
 			onSelectRequested: win.navRow = 1
-			onScrubbed: v => Brightness.setPercent(v)
+			onScrubbed: v => {
+				win.navRow = 1;
+				Brightness.setPercent(v);
+			}
 			pageName: "Display settings"
 			onPageRequested: Panels.open("launcher", "settings:displays")
 		}
@@ -355,7 +366,6 @@ Drawer {
 			Tile {
 				key: "A"
 				command: "awake"
-				subtitle: active ? "Screen stays on" : ""
 			}
 		}
 	}

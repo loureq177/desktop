@@ -10,7 +10,7 @@ FocusScope {
 	property int cardWidth: Theme.drawerWidth
 	// The body's height; the card stops growing at maxHeight.
 	property int contentHeight: maxHeight
-	readonly property int maxHeight: Math.min(680, height - Theme.panelTop - 20)
+	readonly property int maxHeight: Math.min(680, height - Theme.panelTop - Theme.panelMargin)
 	readonly property bool shown: Panels.active === name
 	// 0 off screen, 1 in place.
 	property real progress: 0
@@ -69,6 +69,10 @@ FocusScope {
 	}
 	Component.onDestruction: GpuBoost.hold("drawer " + root.name, false)
 
+	CardShadow {
+		card: card
+	}
+
 	Rectangle {
 		id: card
 
@@ -84,7 +88,7 @@ FocusScope {
 		Squircle {
 			anchors.fill: parent
 			z: -1
-			color: Theme.glass(Theme.bgCard)
+			color: Theme.surface
 			borderColor: Theme.border
 			borderWidth: Theme.borderSize
 		}

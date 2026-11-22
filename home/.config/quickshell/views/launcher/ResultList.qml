@@ -191,7 +191,7 @@ SelectList {
 							radius: Theme.roundingSubtle
 							color: "transparent"
 							border.color: tile.modelData.subtitle ? Theme.accentBlue : Theme.tileBorderHover
-							border.width: 1
+							border.width: tile.modelData.subtitle ? 1 : Theme.hairline
 						}
 					}
 

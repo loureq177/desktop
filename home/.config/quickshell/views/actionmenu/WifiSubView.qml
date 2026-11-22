@@ -18,6 +18,9 @@ DeviceList {
 	property var certFiles: []
 	property int certPick: 0
 	property string joinSecret: ""
+	// The form's fields while the page is away (to fetch the certificate): it opens with them
+	// again. Cancel or a sign-in drops them, and so do 10 minutes.
+	property var draft: null
 	readonly property string home: Quickshell.env("HOME")
 	// The certificates whose path has every word typed, the shallow ones first.
 	readonly property var certMatches: {
@@ -90,6 +93,13 @@ DeviceList {
 			clearPending();
 		if (connected && promptItem && connected.key === promptItem.key)
 			closePrompt();
+		// After the page's own focus on showing, or that would take the field's.
+		if (draft && !promptItem && items.some(i => i.key === draft.key))
+			Qt.callLater(() => {
+				var item = items.find(i => i.key === draft?.key);
+				if (item && !promptItem && visible)
+					openPrompt(item);
+			});
 	}
 
 	function connect(item): void {
@@ -129,16 +139,22 @@ DeviceList {
 			f.shown = false;
 		}
 		certPick = 0;
-		promptItem = item;
-		if (item.enterprise) {
-			certFind.running = true;
-			userField.input.forceActiveFocus();
-		} else {
-			passField.input.forceActiveFocus();
+		var kept = draft?.key === item.key ? draft : null;
+		draft = null;
+		if (kept) {
+			userField.text = kept.user;
+			passField.text = kept.pass;
+			certField.text = kept.cert;
 		}
+		promptItem = item;
+		if (item.enterprise)
+			certFind.running = true;
+		var fields = item.enterprise ? [userField, passField, certField] : [passField];
+		(fields.find(f => f.text === "") ?? fields[fields.length - 1]).input.forceActiveFocus();
 	}
 
 	function closePrompt(): void {
+		draft = null;
 		promptItem = null;
 		errorMessage = "";
 		clearPending();
@@ -187,6 +203,7 @@ DeviceList {
 			certField.input.forceActiveFocus();
 			return;
 		}
+		errorMessage = "";
 		startPending(promptItem.key, "Signing in…");
 		joinSecret = passField.text;
 		joinRun.command = [home + "/.local/bin/wifi-join", promptItem.name, userField.text.trim(), cert];
@@ -265,10 +282,22 @@ DeviceList {
 		event.accepted = true;
 	}
 	onVisibleChanged: {
-		if (!visible && promptItem !== null)
+		if (!visible && promptItem !== null) {
+			var kept = { key: promptItem.key, user: userField.text, pass: passField.text, cert: certField.text };
 			closePrompt();
+			if (kept.user + kept.pass + kept.cert !== "") {
+				draft = kept;
+				draftTimer.restart();
+			}
+		}
 		if (!visible)
 			closeShare();
+	}
+
+	Timer {
+		id: draftTimer
+		interval: 600000
+		onTriggered: root.draft = null
 	}
 
 	// The certificates in the home, found once the form opens.
@@ -378,6 +407,15 @@ DeviceList {
 		onAccepted: root.submitPassword()
 		onCancelled: root.closePrompt()
 
+		StyledText {
+			visible: root.enterprise
+			Layout.fillWidth: true
+			text: "The method (PEAP or TTLS) is found automatically"
+			font.pixelSize: Theme.fontSizeTiny
+			color: Theme.textDim
+			wrapMode: Text.Wrap
+		}
+
 		FormField {
 			id: userField
 			visible: root.enterprise
@@ -397,7 +435,10 @@ DeviceList {
 			visible: root.enterprise
 			placeholder: "The network's certificate: type to find it…"
 			onAccepted: root.submitPassword()
-			onTextChanged: root.certPick = 0
+			onTextChanged: {
+				root.certPick = 0;
+				root.errorMessage = "";
+			}
 		}
 
 		// The certificates that match, Up / Down picks, Tab or a click takes one.

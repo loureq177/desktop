@@ -66,6 +66,11 @@ Singleton {
 		dispatch("hl.dsp.exec_cmd(" + quote(line) + ")");
 	}
 
+	// One workspace along the row; dir is "left" or "right".
+	function stepWorkspace(dir: string): void {
+		dispatch("function() require(\"hyprland.workspaces\").step(" + quote(dir) + ") end");
+	}
+
 	function toggleSpecial(name: string): void {
 		dispatch("function() require(\"hyprland.specials\").toggle(" + quote(name) + ") end");
 	}

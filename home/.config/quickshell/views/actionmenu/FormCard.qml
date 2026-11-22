@@ -19,10 +19,10 @@ Rectangle {
 
 	Layout.fillWidth: true
 	radius: Theme.roundingElement
-	color: Theme.glass(Theme.bgMain)
+	color: Theme.raised
 	// A plain edge: the field in it takes the accent while it is typed in.
 	border.color: Theme.tileBorderHover
-	border.width: 1
+	border.width: Theme.hairline
 	implicitHeight: column.implicitHeight + 2 * column.anchors.margins
 
 	ColumnLayout {
