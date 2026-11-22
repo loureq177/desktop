@@ -1,7 +1,7 @@
-# Gruvbox, its dark and light, medium contrast.
+# Gruvbox dark, medium contrast.
 name = "Gruvbox"
 
-[dark]
+[colors]
 bg_main = "#282828"
 bg_card = "#3c3836"
 bg_hover = "#504945"
@@ -19,22 +19,3 @@ text_dim = "#a89984"
 text_muted = "#665c54"
 shadow = "#1d2021"
 bg_deep = "#1d2021"
-
-[light]
-bg_main = "#fbf1c7"
-bg_card = "#f2e5bc"
-bg_hover = "#ebdbb2"
-border = "#d5c4a1"
-accent_blue = "#076678"
-accent_purple = "#8f3f71"
-accent_green = "#79740e"
-teal = "#427b58"
-pink = "#8f3f71"
-orange = "#af3a03"
-warning = "#b57614"
-critical = "#9d0006"
-text_main = "#3c3836"
-text_dim = "#7c6f64"
-text_muted = "#a89984"
-shadow = "#3c3836"
-bg_deep = "#ebdbb2"

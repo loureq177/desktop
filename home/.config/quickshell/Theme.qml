@@ -44,7 +44,6 @@ Singleton {
 	readonly property string teal: ui.colors.teal ?? accentBlue
 	readonly property string pink: ui.colors.pink ?? accentPurple
 	readonly property string orange: ui.colors.orange ?? warning
-	readonly property bool light: ui.theme.mode === "light"
 
 	readonly property color backdropColor: alpha(shadow, ui.opacity.dim_special)
 
@@ -130,10 +129,10 @@ Singleton {
 		return alpha(c ?? accentBlue, 0.24);
 	}
 	// Past the text, away from the background: what lights up, a QR code's light.
-	readonly property color textStrong: light ? Qt.darker(textMain, 2) : Qt.lighter(textMain, 1.3)
+	readonly property color textStrong: Qt.lighter(textMain, 1.3)
 	// A filled control under the pointer: a primary button, an on badge.
 	function hoverOn(c) {
-		return light ? Qt.darker(c, 1.12) : Qt.lighter(c, 1.15);
+		return Qt.lighter(c, 1.15);
 	}
 
 	// Hairlines around tiles, rows and buttons: a tint of the text colour, so
@@ -147,9 +146,8 @@ Singleton {
 	}
 	// Apart by lightness, as an edge or a shadow is lost on a dark desktop: what floats (panels,
 	// toasts, menus) a step lighter than any window, what lies on it a step lighter again.
-	// Light: nothing is lighter than the windows' white, so the background's own, and the shadow.
-	readonly property color surface: light ? glass(bgMain) : glass(Qt.tint(bgCard, alpha(textMain, 0.06)))
-	readonly property color surfaceHover: light ? glass(bgCard) : glass(Qt.tint(bgHover, alpha(textMain, 0.06)))
+	readonly property color surface: glass(Qt.tint(bgCard, alpha(textMain, 0.06)))
+	readonly property color surfaceHover: glass(Qt.tint(bgHover, alpha(textMain, 0.06)))
 	readonly property color raised: alpha(textMain, 0.05)
 
 	// Hover, selection and fades; movement (cards, lists, scrolling).

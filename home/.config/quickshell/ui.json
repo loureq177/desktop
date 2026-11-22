@@ -28,7 +28,6 @@
     },
     "theme": {
         "name": "github",
-        "mode": "dark",
         "cursor": "Bibata-Modern-Classic",
         "icon": "Papirus-Dark",
         "gtk": "Adwaita-dark"

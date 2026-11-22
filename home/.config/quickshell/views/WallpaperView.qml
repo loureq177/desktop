@@ -109,7 +109,7 @@ Variants {
 			id: second
 		}
 
-		// Darkens the top edge so the bar reads on a bright wallpaper; the light mode's dark text needs none; eased, so no line shows
+		// Darkens the top edge so the bar reads on a bright wallpaper; eased, so no line shows
 		// where it ends.
 		Rectangle {
 			anchors {
@@ -119,7 +119,6 @@ Variants {
 			}
 			height: 120
 			z: 2
-			visible: !Theme.light
 			gradient: Gradient {
 				GradientStop { position: 0.0; color: Theme.alpha(Theme.bgMain, 0.34) }
 				GradientStop { position: 0.25; color: Theme.alpha(Theme.bgMain, 0.24) }

@@ -32,10 +32,8 @@ ui = "Adwaita Sans 12"
 size_cursor = 24
 
 [theme]
-# A file in themes/ and its mode, "dark" or "light": switching either fills [colors] anew,
-# and picks the icon and app themes' variant of that mode when one is installed.
+# A file in themes/: switching fills [colors] anew.
 name = "github"
-mode = "dark"
 cursor = "Bibata-Modern-Classic"
 icon = "Papirus-Dark"
 gtk = "Adwaita-dark"

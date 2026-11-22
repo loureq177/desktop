@@ -1,7 +1,7 @@
-# Catppuccin: Mocha dark, Latte light.
+# Catppuccin Mocha.
 name = "Catppuccin"
 
-[dark]
+[colors]
 bg_main = "#1e1e2e"
 bg_card = "#313244"
 bg_hover = "#45475a"
@@ -19,22 +19,3 @@ text_dim = "#a6adc8"
 text_muted = "#6c7086"
 shadow = "#11111b"
 bg_deep = "#11111b"
-
-[light]
-bg_main = "#eff1f5"
-bg_card = "#e6e9ef"
-bg_hover = "#dce0e8"
-border = "#ccd0da"
-accent_blue = "#1e66f5"
-accent_purple = "#8839ef"
-accent_green = "#40a02b"
-teal = "#179299"
-pink = "#ea76cb"
-orange = "#fe640b"
-warning = "#df8e1d"
-critical = "#d20f39"
-text_main = "#4c4f69"
-text_dim = "#6c6f85"
-text_muted = "#9ca0b0"
-shadow = "#4c4f69"
-bg_deep = "#dce0e8"

@@ -45,8 +45,6 @@ Item {
 		layer.enabled: root.halo
 		layer.effect: Halo {
 			shadowColor: Qt.tint(Theme.bgMain, Theme.alpha(Theme.accentBlue, root.flash))
-			// Light: the flash's glow only.
-			shadowOpacity: Theme.light ? root.flash : 1
 		}
 	}
 }

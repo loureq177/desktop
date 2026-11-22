@@ -1,7 +1,7 @@
-# Rosé Pine: the main dark, Dawn light.
+# Rosé Pine, the main variant.
 name = "Rosé Pine"
 
-[dark]
+[colors]
 bg_main = "#191724"
 bg_card = "#1f1d2e"
 bg_hover = "#26233a"
@@ -19,22 +19,3 @@ text_dim = "#908caa"
 text_muted = "#6e6a86"
 shadow = "#0e0c15"
 bg_deep = "#0e0c15"
-
-[light]
-bg_main = "#faf4ed"
-bg_card = "#fffaf3"
-bg_hover = "#f2e9e1"
-border = "#dfdad9"
-accent_blue = "#286983"
-accent_purple = "#907aa9"
-accent_green = "#56949f"
-teal = "#56949f"
-pink = "#d7827e"
-orange = "#ea9d34"
-warning = "#ea9d34"
-critical = "#b4637a"
-text_main = "#575279"
-text_dim = "#797593"
-text_muted = "#9893a5"
-shadow = "#575279"
-bg_deep = "#f2e9e1"

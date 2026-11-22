@@ -76,7 +76,6 @@ Singleton {
 		Modes.timerLeft > 0
 			? { id: "timer", group: "modes", name: "Stop timer", desc: Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
 			: { id: "timer", group: "modes", name: "Timer", desc: "Counts down: /timer 25", icon: "timer", keywords: "countdown alarm", query: "/timer ", run: () => script("timer") },
-		{ id: "darkmode", group: "modes", name: "Dark mode", desc: "The whole desktop dark or light", icon: "contrast", active: !Theme.light, keywords: "light theme appearance night", run: () => script("apply-ui --set=theme.mode=" + (Theme.light ? "dark" : "light")) },
 		{ id: "awake", group: "modes", name: "Keep awake", desc: "Keeps the screen on", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") },
 		...(Modes.batteryCareSupported ? [
 			{ id: "batterycare", group: "modes", name: "Battery care", desc: "Stops charging short of full", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "charge limit", run: () => script("battery-care") }
