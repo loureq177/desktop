@@ -211,11 +211,9 @@ do
 		return command .. " && pw-play /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"
 	end
 	-- At 0 or 100 wpctl changes nothing, so PipeWire says nothing: the shell hears the key too.
+	-- One command: a global dispatched in a Lua function bind has Hyprland call it again on release.
 	local function volume(command, way)
-		return function()
-			hl.dispatch(exec(audio(command)))
-			hl.dispatch(panel("volume-" .. way))
-		end
+		return audio(command) .. [[ & hyprctl dispatch 'hl.dsp.global("shell:volume-]] .. way .. [[")']]
 	end
 	-- keys, description, command or the shell's own, repeats while held
 	for _, m in ipairs({
