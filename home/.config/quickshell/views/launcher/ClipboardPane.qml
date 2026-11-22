@@ -8,7 +8,7 @@ import QtQuick.Controls
 // The clipboard history (cliphist), newest first: a card an entry, showing what it holds,
 // the first lines of a text or the image itself. Tab opens the picked one whole, in place
 // of the list; Enter pastes it, the card's X or Delete deletes it, Clear all under the list, at the right.
-// Ctrl+E or Edit types into an open text; Paste then pastes it as edited.
+// Ctrl+E or Edit types into an open text; Esc, Ctrl+S or leaving it saves it in place of the old one.
 LauncherPane {
 	id: pane
 
@@ -28,7 +28,7 @@ LauncherPane {
 	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
 	tall: true
-	footer: editing ? "Ctrl+Enter: paste edited · Esc: stop editing"
+	footer: editing ? "Ctrl+Enter: paste · Ctrl+S or Esc: save"
 		: expanded ? "Enter: paste · Ctrl+E: edit · ↑↓: next or previous · Delete: remove · Esc: back"
 		: count > 0 ? "Tab: preview · Enter: paste · Ctrl+E: edit · Delete: remove" : ""
 
@@ -47,7 +47,10 @@ LauncherPane {
 	// Typing into the open text; wantEdit waits for its decode.
 	readonly property bool editing: wholeText.activeFocus
 	property bool wantEdit: false
-	readonly property bool edited: whole.decoded && !whole.isImage && wholeText.text !== decodedText
+	// After a save, the list reloaded opens the saved entry, the newest.
+	property bool openNewest: false
+	// Typed into, by the user: the open entry's text as shown is not always byte for byte.
+	property bool edited: false
 
 	// cliphist lists an image as "[[ binary data 12 KiB png 640x480 ]]":
 	// [size, unit, format, dimensions], or null for text.
@@ -95,6 +98,7 @@ LauncherPane {
 	// The window shut, or another list took its place: the decoded files go (the texts'
 	// first lines stay), and the next time starts at the newest entry, the list.
 	function closed(): void {
+		saveEdited();
 		wipeConfirm.reset();
 		decoder.running = false;
 		decodedId = "";
@@ -151,13 +155,29 @@ LauncherPane {
 	}
 
 	function stopEdit(): void {
+		saveEdited();
 		if (editing)
 			queryRequested(query);
 	}
 
-	// The text as edited, on clipboard-insert's stdin.
+	// The edited text in the history in place of the old one, as the newest.
+	function saveEdited(): void {
+		if (!edited || saver.running)
+			return;
+		edited = false;
+		saver.text = wholeText.text;
+		saver.command = ["sh", "-c", 'cliphist -max-items 100 store && printf "%s\\n" "$1" | cliphist delete', "sh", current.id];
+		saver.running = true;
+		// Shown as saved until the list comes back with it.
+		decodedText = wholeText.text;
+	}
+
+	// The text as edited, on clipboard-insert's stdin; its copy stores it, the old one goes.
 	function pasteEdited(): void {
+		Quickshell.execDetached(["sh", "-c", 'printf "%s\\n" "$1" | cliphist delete', "sh", current.id]);
+		edited = false;
 		inserter.text = wholeText.text;
+		decodedText = wholeText.text;
 		Panels.close("launcher");
 		inserter.running = true;
 	}
@@ -187,8 +207,11 @@ LauncherPane {
 	}
 
 	onQueryChanged: list.currentIndex = 0
+	// Another entry under the edit (the edited one deleted): the edit goes with it.
 	onCurrentChanged: {
-		stopEdit();
+		edited = false;
+		if (editing)
+			queryRequested(query);
 		Qt.callLater(decoder.decode);
 	}
 	onExpandedChanged: {
@@ -209,6 +232,24 @@ LauncherPane {
 			stdinEnabled = false;
 		}
 		onExited: stdinEnabled = true
+	}
+
+	Process {
+		id: saver
+		property string text: ""
+		stdinEnabled: true
+		onStarted: {
+			write(text);
+			text = "";
+			stdinEnabled = false;
+		}
+		onExited: {
+			stdinEnabled = true;
+			if (!pane.visible)
+				return;
+			pane.openNewest = true;
+			listProc.running = true;
+		}
 	}
 
 	Confirm {
@@ -233,6 +274,14 @@ LauncherPane {
 				snipper.then = () => {
 					pane.entries = all;
 					pane.loaded = true;
+					if (pane.openNewest) {
+						pane.openNewest = false;
+						var i = all.length > 0 ? pane.items.findIndex(e => e.id === all[0].id) : -1;
+						if (i < 0)
+							pane.expanded = false;
+						else
+							list.currentIndex = i;
+					}
 				};
 				all.slice(0, 12).forEach(e => pane.want(e));
 				if (!snipper.running && snipper.wanted.length === 0)
@@ -618,7 +667,12 @@ LauncherPane {
 				wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
 				textFormat: TextEdit.PlainText
 				text: !pane.current ? "" : whole.decoded ? pane.decodedText : whole.snip?.text ?? pane.current.preview
-				onTextChanged: wholeFlick.contentY = 0
+				onTextChanged: {
+					if (activeFocus)
+						pane.edited = true;
+					else
+						wholeFlick.contentY = 0;
+				}
 				font.family: Theme.fontMono
 				font.pixelSize: Theme.fontSizeSmall
 				color: Theme.textMain
@@ -629,6 +683,8 @@ LauncherPane {
 				Keys.onPressed: event => {
 					if (event.key === Qt.Key_Escape)
 						pane.stopEdit();
+					else if (event.key === Qt.Key_S && event.modifiers & Qt.ControlModifier)
+						pane.saveEdited();
 					else if ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && event.modifiers & Qt.ControlModifier)
 						pane.activate();
 					else

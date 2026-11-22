@@ -182,6 +182,8 @@ Rectangle {
 			readonly property real shownHeight: Math.min(360, bodyCol.width / notifPic.aspect)
 			visible: root.bigPicture
 			Layout.topMargin: 6
+			// A narrow one in the middle.
+			Layout.alignment: Qt.AlignHCenter
 			Layout.preferredWidth: Math.min(bodyCol.width, shownHeight * notifPic.aspect)
 			Layout.preferredHeight: shownHeight
 			radius: Theme.roundingElement
