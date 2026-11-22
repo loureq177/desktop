@@ -20,6 +20,8 @@ if ! openssl x509 -in "$ca" -out "$kept" 2>/dev/null && ! openssl x509 -inform d
     echo "wifi-join: $(basename "$ca") is not a certificate" >&2
     exit 2
 fi
+# iwd runs as root without the right to read others' files: readable by all, as a CA is public.
+chmod 644 "$kept"
 
 # Before the encryption only this is sent, not the username: the realm stays, eduroam routes by it.
 anonymous=anonymous

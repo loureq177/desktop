@@ -267,6 +267,21 @@ function M.throw(dir)
 	send(win, workspaces, n)
 end
 
+-- One workspace along the row; past its end a new one, but from an empty one nowhere.
+function M.step(dir)
+	local workspaces, i = here()
+	if i == nil then
+		return
+	end
+	local n = i + (dir == "left" and -1 or 1)
+	local ws = workspaces[n]
+	if ws ~= nil then
+		hl.dispatch(hl.dsp.focus({ workspace = ws.id }))
+	elseif workspaces[i].windows > 0 then
+		hl.dispatch(hl.dsp.focus({ workspace = n < 1 and new_first(workspaces) or new_last(workspaces) }))
+	end
+end
+
 -- The workspace at place n of the row, or a new one past its end.
 function M.focus_nth(n)
 	local workspaces = row()

@@ -4,6 +4,15 @@
 local apps = require("hyprland.apps")
 local specials = apps.specials
 
+-- A window opened over a special workspace goes to the one under it. Its app's own stay,
+-- by its class below or alone there as it starts; so do dialogs, which float.
+hl.window_rule({
+	name = "new-windows-under-specials",
+	match = { workspace = "s[true] w[1-9999]", float = false },
+	workspace = "r+0",
+	tag = "+under-special",
+})
+
 for name, app in pairs(specials) do
 	local ws = "special:" .. name
 	hl.workspace_rule({ workspace = ws, gaps_out = 48 })
@@ -37,6 +46,30 @@ hl.on("workspace.active", function(ws)
 	if showing ~= nil and current ~= nil and current.id == ws.id then
 		toggle(name_of(showing))
 	end
+end)
+
+-- Hyprland opens it there in the background: the special goes and the window takes the
+-- focus, once the opening is done (that hands the focus back first). The rule's tag is
+-- only there this early.
+hl.on("window.open_early", function(w)
+	local m = w.monitor
+	local showing = m and m.active_special_workspace
+	if w.workspace == nil or w.workspace.special or showing == nil then
+		return
+	end
+	local moved = false
+	for _, tag in ipairs(w.tags or {}) do
+		moved = moved or tag:find("^under%-special") ~= nil
+	end
+	if not moved then
+		return
+	end
+	hl.timer(function()
+		if w.mapped then
+			toggle(name_of(showing))
+			hl.dispatch(hl.dsp.focus({ window = w }))
+		end
+	end, { timeout = 1, type = "oneshot" })
 end)
 
 -- A special workspace opened empty starts its app. The event comes once the

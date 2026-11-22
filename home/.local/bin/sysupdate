@@ -136,7 +136,7 @@ pacman_stages() {
     done
 }
 
-# What pacman changed since line $1 of its log: the count, then a package a line.
+# What pacman changed since line $1 of its log: the count and every name, then a package a line.
 pacman_changes() {
     local from=$1 what=$2
     local -a lines
@@ -157,7 +157,9 @@ pacman_changes() {
     for verb in upgraded installed downgraded reinstalled removed; do
         [[ -n "${counts[$verb]:-}" ]] && said+=("${counts[$verb]} $verb")
     done
-    _log_ok "$(listing "${said[@]}" | sed 's/upgraded/updated/')${what:+ · $what}"
+    local -a all
+    mapfile -t all < <(printf '%s\n' "${lines[@]}" | cut -f2 | sort -u)
+    _log_ok "$(listing "${said[@]}" | sed 's/upgraded/updated/')${what:+, $what} · $(_join ", " "${all[@]}")"
     # By name; three or more with the same start and the same change are one line.
     local -A size=() seen=()
     local key
@@ -203,7 +205,7 @@ package_brief() {
     printf '%d %s%s' "${#lines[@]}" "$verb" "${names[*]:+ · $(some "${names[@]}")}"
 }
 
-# --- Built here --------------------------------------------------------------
+# --- Local builds ------------------------------------------------------------
 
 # makepkg's and pacman's stages as the step's line; the rest kept in OUT for when it fails.
 build_stages() {
@@ -280,7 +282,7 @@ build_own() {
     pacman_changes "$builds_log_start" "" >"$TASKS_DIR/builds.changes"
     local brief
     brief=$(package_brief "$builds_log_start")
-    [[ -z "$brief" ]] || changed 2 "Built here" "$brief"
+    [[ -z "$brief" ]] || changed 2 "Local builds" "$brief"
     tail -n +2 "$TASKS_DIR/builds.changes" >>"$_TASK_DETAILS"
     head -n 1 "$TASKS_DIR/builds.changes"
 }
@@ -457,7 +459,7 @@ if [ -f "$PACMAN_LOG" ]; then
 fi
 
 task "System packages" update_system
-queue "Built here" makepkg check_builds
+queue "Local builds" makepkg check_builds
 queue "Flatpak apps" flatpak update_flatpak
 queue "Firmware" fwupdmgr check_firmware
 queue "tldr pages" tldr update_tldr
@@ -479,7 +481,7 @@ fi
 if [[ "$rc" == 0 && -s "$TASKS_DIR/builds" ]]; then
     [[ -t 0 ]] && { sudo -v || exit 1; }
     builds_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
-    task "Packages built here" build_own
+    task "Local builds" build_own
     run_tasks "Build"
 fi
 

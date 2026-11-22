@@ -69,14 +69,14 @@ hl.window_rule({
 
 -- Bitwarden's popout (unlock, passkeys): a small dialog over the browser, not a tile that
 -- halves it. Helium names an extension's window by its id; the title covers other browsers.
--- 630 px tall, as it asks, scrolls under Helium's title strip: room for it all.
+-- 480 wide, as Bitwarden sets it once loaded (narrower cut its page off); 700 tall fits its login.
 local bitwarden = { class = "^(chrome-nngceckbapebfimnlniiiahkandclblb-.*)$", title = "^(Bitwarden)$" }
 for key, pattern in pairs(bitwarden) do
 	hl.window_rule({
 		name = "bitwarden-popout-" .. key,
 		match = { [key] = pattern },
 		float = true,
-		size = "400 700",
+		size = "480 700",
 		center = true,
 	})
 end
