@@ -26,13 +26,13 @@ return {
     },
     theme = {
         cursor = "Bibata-Modern-Classic",
-        icon = "Papirus-Light",
-        gtk = "Adwaita",
+        icon = "Papirus-Dark",
+        gtk = "Adwaita-dark",
     },
     colors = {
-        border = "rgba(d0d7deee)",
-        accent_blue = "rgba(0969daee)",
-        accent_purple = "rgba(8250dfee)",
-        shadow = "rgba(424a53ee)",
+        border = "rgba(30363dee)",
+        accent_blue = "rgba(58a6ffee)",
+        accent_purple = "rgba(bc8cffee)",
+        shadow = "rgba(010409ee)",
     },
 }

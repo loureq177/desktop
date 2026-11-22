@@ -28,28 +28,28 @@
     },
     "theme": {
         "name": "github",
-        "mode": "light",
+        "mode": "dark",
         "cursor": "Bibata-Modern-Classic",
-        "icon": "Papirus-Light",
-        "gtk": "Adwaita"
+        "icon": "Papirus-Dark",
+        "gtk": "Adwaita-dark"
     },
     "colors": {
-        "bg_main": "#ffffff",
-        "bg_card": "#f6f8fa",
-        "bg_hover": "#eaeef2",
-        "border": "#d0d7de",
-        "accent_blue": "#0969da",
-        "accent_purple": "#8250df",
-        "accent_green": "#1a7f37",
-        "warning": "#9a6700",
-        "critical": "#cf222e",
-        "text_main": "#1f2328",
-        "text_dim": "#656d76",
-        "text_muted": "#8c959f",
-        "shadow": "#424a53",
-        "bg_deep": "#eaeef2",
-        "teal": "#1b7c83",
-        "pink": "#bf3989",
-        "orange": "#bc4c00"
+        "bg_main": "#0d1117",
+        "bg_card": "#161b22",
+        "bg_hover": "#21262d",
+        "border": "#30363d",
+        "accent_blue": "#58a6ff",
+        "accent_purple": "#bc8cff",
+        "accent_green": "#3fb950",
+        "warning": "#d29922",
+        "critical": "#f85149",
+        "text_main": "#c9d1d9",
+        "text_dim": "#8b949e",
+        "text_muted": "#484f58",
+        "shadow": "#010409",
+        "bg_deep": "#010409",
+        "teal": "#39c5cf",
+        "pink": "#f778ba",
+        "orange": "#db6d28"
     }
 }
