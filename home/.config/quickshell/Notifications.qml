@@ -289,6 +289,14 @@ Singleton {
 		Quickshell.execDetached(["paplay", "/usr/share/sounds/freedesktop/stereo/message.oga"]);
 	}
 
+	// The toasts from `from` on sink away under the newer ones.
+	function overflowToasts(from: int): void {
+		for (var j = root.toasts.count - 1; j >= from; j--) {
+			root.toasts.setProperty(j, "overflow", true);
+			root.toasts.remove(j);
+		}
+	}
+
 	function showToast(n): void {
 		if (root.quiet && n.urgency !== NotificationUrgency.Critical)
 			return;
@@ -301,10 +309,7 @@ Singleton {
 			root.toasts.move(i, 0, 1);
 		} else {
 			root.toasts.insert(0, root.row(n));
-			for (var j = root.toasts.count - 1; j >= root.maxToasts; j--) {
-				root.toasts.setProperty(j, "overflow", true);
-				root.toasts.remove(j);
-			}
+			root.overflowToasts(root.maxToasts);
 		}
 		// The sender plays its own (an alarm).
 		if (!n.hints["suppress-sound"])

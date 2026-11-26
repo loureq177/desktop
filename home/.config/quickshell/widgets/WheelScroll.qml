@@ -20,7 +20,7 @@ MouseArea {
 	// so it gets the wheel before the rows do. Clicks and hover pass through.
 	Component.onCompleted: {
 		parent = flickable;
-		flickable.boundsBehavior = Flickable.DragAndOvershootBounds;
+		flickable.boundsBehavior = Flickable.StopAtBounds;
 		flickable.flickDeceleration = 1500;
 		flickable.maximumFlickVelocity = 6000;
 	}

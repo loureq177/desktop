@@ -40,12 +40,16 @@ Rectangle {
 	// A toast lights up under the pointer; in the center the pointer moves the
 	// selection instead (HoverSelect there).
 	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.surfaceHover : Theme.surface) : Theme.raised
-	// No edge: the face alone sets a card apart; a critical one has a red summary instead.
+	// A hairline: a heavy edge round a toast looked pasted on.
+	readonly property color edge: critical ? Theme.critical : isToast ? Theme.tileBorderHover : Theme.tileBorder
 	color: isToast ? "transparent" : face
+	border.color: isToast ? "transparent" : edge
+	border.width: isToast ? 0 : Theme.hairline
 	radius: Theme.roundingElement
 	clip: true
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
+	Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
 	// A toast is a card of its own on the screen, as the panels are: their corners.
 	Squircle {
@@ -53,6 +57,8 @@ Rectangle {
 		anchors.fill: parent
 		z: -1
 		color: root.face
+		borderColor: root.edge
+		borderWidth: Theme.hairline
 
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	}
@@ -74,8 +80,8 @@ Rectangle {
 		onClicked: root.activated()
 	}
 
-	// The picture by the first line of text; text shorter than the picture is
-	// centred on it.
+	// The picture by the first line of text, one size whatever the body's length; text
+	// shorter than the picture is centred on it.
 	NotificationPicture {
 		id: notifPic
 		anchors.left: parent.left

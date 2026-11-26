@@ -10,6 +10,8 @@ Drawer {
 	id: win
 
 	name: "notifications"
+	// Down to the screen's bottom, as far above it as the toasts sit below the windows' top.
+	tall: true
 	// The list and Clear all under it; the drawer's most is the rest.
 	contentHeight: list.showing ? list.contentHeight + column.spacing + clearAll.implicitHeight : 140
 
@@ -92,7 +94,7 @@ Drawer {
 				}
 			}
 
-			// The heading is part of the first card's row, not a section: sections jump while the cards glide.
+			// The heading is part of the first card's row, not a section.
 			delegate: Column {
 				id: row
 				required property int index
@@ -114,7 +116,6 @@ Drawer {
 				property bool headShown: true
 
 				width: list.rowWidth
-				transform: glide.shift
 				onHeadsChanged: {
 					if (!heads)
 						headShown = false;
@@ -147,12 +148,6 @@ Drawer {
 					restoreMode: Binding.RestoreNone
 				}
 
-				Glide {
-					id: glide
-					view: list
-					active: win.settled
-				}
-
 				// One that comes while the center is open slides in, as a toast does.
 				ListView.onAdd: enter.start()
 				ParallelAnimation {
@@ -161,7 +156,7 @@ Drawer {
 					NumberAnimation { target: row; property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 				}
 
-				// Kept in its place till it has gone: then the rest glides up into it.
+				// Kept in its place till it has gone: then the rest closes up.
 				ListView.onRemove: {
 					enter.stop();
 					row.ListView.delayRemove = true;

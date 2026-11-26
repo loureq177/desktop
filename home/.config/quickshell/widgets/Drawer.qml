@@ -8,9 +8,10 @@ FocusScope {
 
 	required property string name
 	property int cardWidth: Theme.drawerWidth
-	// The body's height; the card stops growing at maxHeight.
+	// The body's height; the card stops growing at maxHeight, at 680 px unless tall.
 	property int contentHeight: maxHeight
-	readonly property int maxHeight: Math.min(680, height - Theme.panelTop - Theme.panelMargin)
+	property bool tall: false
+	readonly property int maxHeight: Math.min(tall ? height : 680, height - Theme.panelTop - Theme.panelMargin)
 	readonly property bool shown: Panels.active === name
 	// 0 off screen, 1 in place.
 	property real progress: 0

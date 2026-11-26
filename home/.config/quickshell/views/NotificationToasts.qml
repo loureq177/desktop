@@ -12,6 +12,24 @@ PanelWindow {
 	readonly property bool shown: Notifications.toasts.count > 0 && Panels.active === ""
 	readonly property int offscreen: Theme.drawerWidth + Theme.panelMargin
 	property int slide: offscreen
+	// Above the screen's bottom as far as the cards are below the windows' top.
+	readonly property int room: height - Theme.panelTop - Theme.panelMargin
+
+	// The oldest that would cross the bottom go at once; the newest stays.
+	function fit(): void {
+		var bottom = 0;
+		for (var i = 0; i < Notifications.toasts.count; i++) {
+			var card = stack.itemAtIndex(i);
+			if (!card)
+				return;
+			bottom += (i > 0 ? stack.spacing : 0) + card.height;
+			if (i > 0 && bottom > room) {
+				Notifications.overflowToasts(i);
+				return;
+			}
+		}
+	}
+	onRoomChanged: Qt.callLater(fit)
 
 	visible: shown || slideOut.running
 	color: "transparent"
@@ -76,74 +94,80 @@ PanelWindow {
 		easing.type: Easing.InCubic
 	}
 
-	ListView {
-		id: stack
-		x: win.width - width - Theme.panelMargin + win.slide
-		y: Theme.panelTop
-		width: Theme.drawerWidth
-		height: contentHeight
-		interactive: false
-		spacing: 8
-		model: Notifications.toasts
+	// Nothing shows past the bottom, not for the frame before fit() takes it.
+	Item {
+		width: win.width
+		height: Theme.panelTop + win.room
+		clip: true
 
-		delegate: NotificationCard {
-			id: card
-			// Pushed past the fourth by a newer one (Notifications.showToast()).
-			required property bool overflow
-			// 0 to 1 as an overflowed card sinks away under the others.
-			property real sink: 0
+		ListView {
+			id: stack
+			x: win.width - width - Theme.panelMargin + win.slide
+			y: Theme.panelTop
+			width: Theme.drawerWidth
+			height: contentHeight
+			onCountChanged: Qt.callLater(win.fit)
+			interactive: false
+			spacing: 8
+			model: Notifications.toasts
 
-			width: stack.width
-			isToast: true
-			onHoveredChanged: Notifications.holdToast(nid, hovered)
-			onActivated: Notifications.activate(nid)
-			onDismissed: Notifications.dismiss(nid)
+			delegate: NotificationCard {
+				id: card
+				// Pushed past the fourth by a newer one (Notifications.showToast()).
+				required property bool overflow
+				// 0 to 1 as an overflowed card sinks away under the others.
+				property real sink: 0
 
-			transform: [glide.shift, sinkScale, sinkDrop]
-			readonly property Scale sinkScale: Scale {
-				origin.x: card.width / 2
-				origin.y: card.height
-				xScale: 1 - 0.12 * card.sink
-				yScale: 1 - 0.12 * card.sink
-			}
-			readonly property Translate sinkDrop: Translate {
-				y: 24 * card.sink
-			}
+				width: stack.width
+				isToast: true
+				// A picture loads late: the card grows after it came.
+				onHeightChanged: Qt.callLater(win.fit)
+				onHoveredChanged: Notifications.holdToast(nid, hovered)
+				onActivated: Notifications.activate(nid)
+				onDismissed: Notifications.dismiss(nid)
 
-			Glide {
-				id: glide
-				view: stack
-			}
+				transform: [sinkScale, sinkDrop]
+				readonly property Scale sinkScale: Scale {
+					origin.x: card.width / 2
+					origin.y: card.height
+					xScale: 1 - 0.12 * card.sink
+					yScale: 1 - 0.12 * card.sink
+				}
+				readonly property Translate sinkDrop: Translate {
+					y: 24 * card.sink
+				}
 
-			// Not view transitions: an `add` one stops the view placing the card, a `remove` one
-			// is skipped for the top card (the view's bounds move first).
-			Component.onCompleted: enter.start()
-			ParallelAnimation {
-				id: enter
-				NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
-				NumberAnimation { target: card; property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
-			}
+				// Not view transitions: an `add` one stops the view placing the card, a `remove` one
+				// is skipped for the top card (the view's bounds move first).
+				Component.onCompleted: enter.start()
+				ParallelAnimation {
+					id: enter
+					NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+					NumberAnimation { target: card; property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+				}
 
-			// Kept in its place till it has gone: then the others glide into it.
-			ListView.onRemove: {
-				enter.stop();
-				card.ListView.delayRemove = true;
-				(card.overflow ? sinkAway : slideAway).start();
-			}
-			ParallelAnimation {
-				id: slideAway
-				NumberAnimation { target: card; property: "opacity"; to: 0; duration: Theme.animFast; easing.type: Easing.OutQuad }
-				NumberAnimation { target: card; property: "x"; to: 60; duration: Theme.animFast; easing.type: Easing.OutQuad }
-				onFinished: card.ListView.delayRemove = false
-			}
-			ParallelAnimation {
-				id: sinkAway
-				NumberAnimation { target: card; property: "opacity"; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-				NumberAnimation { target: card; property: "sink"; to: 1; duration: Theme.animNormal; easing.type: Easing.OutCubic }
-				onFinished: card.ListView.delayRemove = false
+				// Kept in its place till it has gone: then the others close up.
+				ListView.onRemove: {
+					enter.stop();
+					// Cut by the bottom: gone at once, not a cut card fading out.
+					if (card.y + card.height > win.room)
+						return;
+					card.ListView.delayRemove = true;
+					(card.overflow ? sinkAway : slideAway).start();
+				}
+				ParallelAnimation {
+					id: slideAway
+					NumberAnimation { target: card; property: "opacity"; to: 0; duration: Theme.animFast; easing.type: Easing.OutQuad }
+					NumberAnimation { target: card; property: "x"; to: 60; duration: Theme.animFast; easing.type: Easing.OutQuad }
+					onFinished: card.ListView.delayRemove = false
+				}
+				ParallelAnimation {
+					id: sinkAway
+					NumberAnimation { target: card; property: "opacity"; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
+					NumberAnimation { target: card; property: "sink"; to: 1; duration: Theme.animNormal; easing.type: Easing.OutCubic }
+					onFinished: card.ListView.delayRemove = false
+				}
 			}
 		}
-		// The others glide (Glide), not a displaced transition: that stops following a card's
-		// height, and a picture's comes late, so the cards ended up on top of each other.
 	}
 }
