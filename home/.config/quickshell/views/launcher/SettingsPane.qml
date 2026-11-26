@@ -37,29 +37,18 @@ LauncherPane {
 		: "Search settings…"
 	preferredHeight: mode === "arrange" ? 380 : list.preferredHeight
 	error: Settings.lastError
-	footer: mode === "arrange" ? ""
-		: mode === "type" ? [editing?.desc || "", "Enter: apply" + range(editing) + " · Esc: cancel"].filter(t => t !== "").join("\n")
-		: mode === "choose" ? (editing?.desc || "")
-		: list.currentTip
-	// The lines under the list stay while rows are shown: the list does not jump from row to row.
-	keepFooter: (mode === "browse" && list.count > 0) || mode === "type"
 	canGoBack: mode !== "browse" || section !== ""
 
 	function score(e: var): int {
 		return Search.settingScore(e, q, true);
 	}
 
-	// What it does; in Advanced also its name and default; and how a change goes back.
-	function tooltip(e: var): string {
-		var more = [];
-		if (e.section === "advanced" && e.source === "hyprland")
-			more.push(e.name + range(e) + " · default " + Settings.display(Object.assign({}, e, { value: e.defaultValue })));
-		else if (e.section === "advanced" && e.source === "ui")
-			more.push(e.name + " in ui.toml");
-		if (Settings.changed(e))
-			more.push("Changed here · Ctrl+R: undo");
-		// Never an empty line under the list: without words of its own, where it lives.
-		return [e.desc || e.group || "", more.join(" · ")].filter(t => t !== "").join("\n");
+	// What it does; in Advanced also its name and default.
+	function desc(e: var): string {
+		var more = e.section !== "advanced" ? ""
+			: e.source === "hyprland" ? e.name + range(e) + " · default " + Settings.display(Object.assign({}, e, { value: e.defaultValue }))
+			: e.source === "ui" ? e.name + " in ui.toml" : "";
+		return [e.desc || "", more].filter(t => t !== "").join(" · ");
 	}
 
 	function range(e: var): string {
@@ -250,16 +239,16 @@ LauncherPane {
 
 	// The pages, what was changed here first.
 	function pageRows(): var {
-		var rows = Settings.pages.map(p => Object.assign(page(p.label, p.icon, openPage(p.key)), { pageKey: p.key, chevron: true, tooltip: p.desc ?? "" }));
+		var rows = Settings.pages.map(p => Object.assign(page(p.label, p.icon, openPage(p.key)), { pageKey: p.key, chevron: true, desc: p.desc ?? "" }));
 		if (changedEntries.length > 0)
-			rows.unshift(Object.assign(page("Changed settings", "pencil", openPage("changed")), { pageKey: "changed", subtitle: String(changedEntries.length), chevron: true, tooltip: "Every setting changed here; Ctrl+R undoes one" }));
+			rows.unshift(Object.assign(page("Changed settings", "pencil", openPage("changed")), { pageKey: "changed", subtitle: String(changedEntries.length), chevron: true }));
 		return rows;
 	}
 
 	// Quick jumps to network & Bluetooth pages when searching Settings.
 	readonly property var actionLinks: [
-		{ label: "Wi-Fi", subtitle: "Actions › Wi-Fi", lineIcon: "wifi", chevron: true, keywords: "wifi wireless internet network", tooltip: "Choose or manage Wi-Fi networks", run: () => { Panels.open("actions", "wifi"); return false; } },
-		{ label: "Bluetooth", subtitle: "Actions › Bluetooth", lineIcon: "bluetooth", chevron: true, keywords: "bluetooth headphones devices pair", tooltip: "Pair and connect Bluetooth devices", run: () => { Panels.open("actions", "bluetooth"); return false; } }
+		{ label: "Wi-Fi", subtitle: "Actions › Wi-Fi", lineIcon: "wifi", chevron: true, keywords: "wifi wireless internet network", run: () => { Panels.open("actions", "wifi"); return false; } },
+		{ label: "Bluetooth", subtitle: "Actions › Bluetooth", lineIcon: "bluetooth", chevron: true, keywords: "bluetooth headphones devices pair", run: () => { Panels.open("actions", "bluetooth"); return false; } }
 	]
 
 	// What a page has besides its settings, when nothing is typed.
@@ -268,12 +257,12 @@ LauncherPane {
 			return [Object.assign(page("Undo all", "rotate-cw", () => {
 				Settings.resetAll();
 				return false;
-			}), { confirm: "undo all", tooltip: "Every setting changed here back as it was" })];
+			}), { confirm: "undo all" })];
 		if (section === "keyboard")
 			return [Object.assign(page("Shortcuts", "keyboard", () => {
 				Panels.open("launcher", "keys:settings");
 				return false;
-			}), { chevron: true, tooltip: "See, change, remove or add shortcuts" })];
+			}), { chevron: true })];
 		return [];
 	}
 
@@ -349,7 +338,7 @@ LauncherPane {
 			return links.concat(pages, shown.map(e => ({
 				label: e.label,
 				subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
-				tooltip: pane.mode === "browse" ? () => pane.tooltip(e) : "",
+				desc: pane.mode === "browse" ? () => pane.desc(e) : "",
 				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
 				lineIcon: e.icon,
 				setting: e,

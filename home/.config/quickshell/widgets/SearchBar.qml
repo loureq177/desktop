@@ -11,6 +11,8 @@ Rectangle {
 	// The icon is a button (the way back).
 	property bool iconClickable: false
 	property string placeholder: ""
+	// After what is typed, in the placeholder's colour: what to type next ("25, 1h 30, 90s").
+	property string hint: ""
 	property alias text: input.text
 	property bool editable: true
 	property bool leftRightNavigate: false
@@ -155,6 +157,22 @@ Rectangle {
 				verticalAlignment: Text.AlignVCenter
 				elide: Text.ElideRight
 				visible: input.text === ""
+			}
+
+			Text {
+				x: input.contentWidth + (input.text.endsWith(" ") ? 0 : fontInfo.advanceWidth(" "))
+				width: Math.max(0, input.width - x)
+				anchors.verticalCenter: parent.verticalCenter
+				text: bar.hint
+				font: input.font
+				color: Theme.textDim
+				elide: Text.ElideRight
+				visible: input.text !== "" && bar.hint !== ""
+
+				FontMetrics {
+					id: fontInfo
+					font: input.font
+				}
 			}
 		}
 

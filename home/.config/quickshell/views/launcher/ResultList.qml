@@ -6,10 +6,10 @@ import QtQuick
 import QtQuick.Layouts
 
 // Rows of the launcher's lists: { label, subtitle, icon, lineIcon, run } and maybe chord,
-// changed (the chord in blue), editing (the subtitle in blue), tooltip (said under the list
-// for the picked row), thumb (a picture), swatch (a colour), accent, heading, confirm, setting,
-// armId, usage (Usage's key); run returning false keeps the launcher. A row of `tiles` (items
-// too) shows them side by side: Left and Right pick among them; a tile's thumb fills it.
+// changed (the chord in blue), editing (the subtitle in blue), desc (said beside the name of the
+// picked row only), argument (what to type after it), thumb (a picture), swatch (a colour), accent,
+// heading, confirm, setting, armId, usage (Usage's key); run returning false keeps the launcher.
+// A row of `tiles` (items too) shows them side by side: Left and Right pick among them.
 SelectList {
 	id: list
 
@@ -22,15 +22,18 @@ SelectList {
 	property string armedId: ""
 	property string armedText: ""
 	readonly property int headingHeight: 22
-	property int tileHeight: 84
 	property int tilesPerRow: 6
+	// An app's tile: the icon, its name on one line under it, both in the middle.
+	readonly property int tileIcon: 56
+	readonly property int tileContent: tileIcon + 8 + Math.ceil(tileFont.height)
+	property int tileHeight: tileContent + 32
+	FontMetrics {
+		id: tileFont
+		font.family: Theme.fontFamily
+		font.pixelSize: Theme.fontSizeSmall
+	}
 	// The tile picked in a row of tiles.
 	property int tileIndex: 0
-	// What the picked row says of itself: a function is asked only for that row.
-	readonly property string currentTip: {
-		var it = items[currentIndex];
-		return !it ? "" : typeof it.tooltip === "function" ? it.tooltip() : (it.tooltip ?? "");
-	}
 	readonly property int preferredHeight: items.length === 0 ? 120
 		: items.reduce((h, it) => h + (it.tiles ? tileHeight : Theme.rowHeight), 0) + items.filter((it, i) => headingAt(i) !== "").length * headingHeight
 
@@ -40,10 +43,20 @@ SelectList {
 		return it?.tiles ? it.tiles[Math.min(tileIndex, it.tiles.length - 1)] : it;
 	}
 
+	// Past a row's end on to the next row of tiles, as a grid reads.
 	function stepTile(delta: int): void {
 		var n = items[currentIndex]?.tiles?.length ?? 0;
-		if (n > 0)
-			tileIndex = Math.max(0, Math.min(n - 1, tileIndex + delta));
+		if (n === 0)
+			return;
+		var next = Math.min(tileIndex, n - 1) + delta;
+		var row = currentIndex + (next < 0 ? -1 : 1);
+		var tiles = next >= 0 && next < n ? null : items[row]?.tiles;
+		if (!tiles) {
+			tileIndex = Math.max(0, Math.min(n - 1, next));
+			return;
+		}
+		tileIndex = next < 0 ? tiles.length - 1 : 0;
+		currentIndex = row;
 	}
 
 	function headingAt(i: int): string {
@@ -199,8 +212,8 @@ SelectList {
 						readonly property string name: tile.modelData.icon ?? ""
 						visible: name !== ""
 						anchors.horizontalCenter: parent.horizontalCenter
-						y: 12
-						implicitSize: 36
+						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2)
+						implicitSize: list.tileIcon
 						source: name.startsWith("data:") ? name
 							: name.startsWith("icons/") ? "file://" + Quickshell.shellDir + "/" + name
 							: name ? Quickshell.iconPath(name, true) : ""
@@ -209,7 +222,7 @@ SelectList {
 
 					LineIcon {
 						anchors.horizontalCenter: parent.horizontalCenter
-						y: 18
+						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2 + (list.tileIcon - size) / 2)
 						name: tile.modelData.icon ? "" : (tile.modelData.lineIcon ?? "")
 						size: 24
 						color: Theme.textMain
@@ -217,14 +230,16 @@ SelectList {
 
 					StyledText {
 						anchors.horizontalCenter: parent.horizontalCenter
-						y: tile.modelData.thumb ? parent.height - 32 : 56
+						readonly property bool armed: list.armedId !== "" && tile.modelData.armId === list.armedId
+						y: tile.modelData.thumb ? parent.height - 32 : Math.round((list.tileHeight - 6 - list.tileContent) / 2) + list.tileIcon + 8
 						width: parent.width - 12
 						horizontalAlignment: Text.AlignHCenter
 						font.pixelSize: Theme.fontSizeSmall
-						color: tile.modelData.subtitle ? Theme.accentBlue : Theme.textMain
+						color: armed ? Theme.warning : tile.modelData.subtitle ? Theme.accentBlue : Theme.textMain
 						elide: Text.ElideRight
 						textFormat: Text.PlainText
-						text: tile.modelData.label + (tile.modelData.subtitle ? " · " + tile.modelData.subtitle : "")
+						// The second press's warning in place of the name.
+						text: armed ? list.armedText : tile.modelData.label + (tile.modelData.subtitle ? " · " + tile.modelData.subtitle : "")
 					}
 				}
 			}
@@ -321,7 +336,28 @@ SelectList {
 				text: row.modelData.label
 			}
 
+			// A field to fill, as the search field shows it once picked: something to type after the name.
+			Rectangle {
+				visible: (row.modelData.argument ?? "") !== ""
+				Layout.preferredWidth: argumentLabel.implicitWidth + 16
+				Layout.preferredHeight: 24
+				radius: Theme.roundingSubtle
+				color: Theme.alpha(Theme.accentBlue, row.selected ? 0.14 : 0.08)
+				border.color: Theme.alpha(Theme.accentBlue, 0.45)
+				border.width: 1
+
+				StyledText {
+					id: argumentLabel
+					anchors.centerIn: parent
+					font.pixelSize: Theme.fontSizeSmall
+					color: Theme.accentBlue
+					text: row.modelData.argument ?? ""
+				}
+			}
+
 			StyledText {
+				// What it does, only on the picked row: the rest of the list stays quiet.
+				readonly property string desc: !row.selected ? "" : typeof row.modelData.desc === "function" ? row.modelData.desc() : (row.modelData.desc ?? "")
 				Layout.fillWidth: true
 				font.pixelSize: Theme.fontSizeSmall
 				color: row.armed || row.armedOutside ? Theme.warning : row.modelData.editing ? Theme.accentBlue : Theme.textDim
@@ -329,7 +365,7 @@ SelectList {
 				text: row.armedOutside ? list.armedText
 					: row.armed && confirm.byPointer ? "Click again to " + row.modelData.confirm
 					: row.armed ? (row.modelData.chord ? Keybinds.prose(row.modelData.chord) + " or " : "") + "Enter again to " + row.modelData.confirm
-					: (row.modelData.subtitle ?? "")
+					: [row.modelData.subtitle ?? "", desc].filter(t => t !== "").join(" · ")
 			}
 
 			SettingValue {

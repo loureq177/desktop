@@ -17,8 +17,21 @@ LauncherPane {
 
 	icon: commandsOnly ? "zap" : q.startsWith("=") ? "calculator" : "search"
 	placeholder: "Search…"
-	preferredHeight: list.preferredHeight
-	footer: list.currentTip
+	// Whole rows of tiles, as many as the launcher has room for: none cut at the bottom.
+	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.headings * list.headingHeight + tileRoom.rows * list.tileHeight) : list.preferredHeight
+	// What a command picked still needs typed ("/timer "): its hint after the text.
+	hint: {
+		var typed = pane.q.toLowerCase().replace(/^\//, "");
+		var c = Commands.all.find(c => c.query && c.query.trim().replace(/^\//, "") === typed);
+		return c?.hint ?? "";
+	}
+
+	QtObject {
+		id: tileRoom
+		readonly property int headings: pane.rows.some(r => r.heading === "frequent") ? 2 : 0
+		readonly property int space: Theme.listHeight - headings * list.headingHeight
+		readonly property int rows: Math.max(1, Math.round(space / (list.tileContent + 32)))
+	}
 	// The most used apps' tiles, picked: Left and Right go among them.
 	grid: q === "" && list.items[list.currentIndex]?.tiles !== undefined
 
@@ -102,7 +115,8 @@ LauncherPane {
 		lineIcon: c.icon,
 		group: c.group,
 		usage: "cmd:" + c.id,
-		tooltip: c.desc ?? "",
+		desc: c.desc ?? "",
+		argument: c.argument ?? "",
 		keywords: [c.desc, c.keywords].filter(k => k).join(" "),
 		confirm: c.confirm,
 		chord: c.bind ? Keybinds.chordFor(c.bind) : "",
@@ -135,12 +149,12 @@ LauncherPane {
 	// setting match (like "wallpaper") is not buried behind a keyword-only page match.
 	readonly property var settingPages: q.length < 2 || commandsOnly || !settingsPane ? [] : Settings.pages.map(p => ({
 		label: p.label,
-		subtitle: "Settings",
 		lineIcon: p.icon,
 		page: true,
 		pageKey: p.key,
 		chevron: true,
-		tooltip: p.desc ?? "",
+		heading: "settings",
+		desc: p.desc ?? "",
 		keywords: p.keywords ?? "",
 		run: () => {
 			Panels.open("launcher", "settings");
@@ -159,6 +173,7 @@ LauncherPane {
 			subtitle: e.group,
 			lineIcon: e.icon,
 			heading: "settings",
+			desc: e.desc ?? "",
 			setting: e,
 			run: () => {
 				if (e.kind === "bool") {
@@ -210,7 +225,8 @@ LauncherPane {
 		anchors.fill: parent
 		emptyText: files.searching ? "" : "Nothing matches"
 		armedId: removal.armed
-		armedText: "Delete again to hide it from the launcher"
+		armedText: "Delete again to hide"
+		tileHeight: Math.floor(tileRoom.space / tileRoom.rows)
 	}
 
 	readonly property var rows: {
@@ -228,28 +244,43 @@ LauncherPane {
 			return timer.concat(Search.rank(pane.commands, it => Search.itemScore(it, pane.q.substring(1).trim())));
 		var calc = Search.calculate(pane.q);
 		var byName = (a, b) => a.label.localeCompare(b.label);
+		// With nothing typed, all of them as a grid: a row of the most used, then the rest by name.
 		if (pane.q === "") {
+			var tile = it => Object.assign({}, it, { subtitle: "" });  // a tile has room for the name only
 			var frequent = pane.apps.filter(it => Usage.score(it.usage) > 0)
-				.sort((a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b)).slice(0, list.tilesPerRow)
-				.map(it => Object.assign({}, it, { subtitle: "" }));  // a tile has room for the name only
-			var heading = h => it => frequent.length > 0 ? Object.assign({ heading: h }, it) : it;
-			return (frequent.length > 0 ? [{ label: "", heading: "frequent", tiles: frequent }] : [])
-				.concat(pane.apps.filter(it => !frequent.some(f => f.usage === it.usage)).sort(byName).map(heading("all apps")));
+				.sort((a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b)).slice(0, list.tilesPerRow).map(tile);
+			var rest = pane.apps.filter(it => !frequent.some(f => f.usage === it.usage)).sort(byName).map(tile);
+			var tileRows = (heading, all) => Array.from({ length: Math.ceil(all.length / list.tilesPerRow) },
+				(_, i) => ({ label: "", heading: heading, tiles: all.slice(i * list.tilesPerRow, (i + 1) * list.tilesPerRow) }));
+			return tileRows("frequent", frequent).concat(tileRows(frequent.length > 0 ? "all apps" : "", rest));
 		}
-		// The apps, the specials and the commands, best match first, then the more used.
+		// Apps, commands and settings each under its heading, the group with the best match
+		// first; in each the best match first, then the more used. Files last.
 		// A setting page matched only by a keyword yields when one of its own settings matched directly.
 		var ql = pane.q.toLowerCase();
 		var directSections = new Set(pane.settingRows.filter(r => Search.fieldScore(r.label, ql) !== -1).map(r => r.setting.section));
 		var pages = pane.settingPages.filter(p => Search.fieldScore(p.label, ql) !== -1 || !directSections.has(p.pageKey));
-		var matches = Search.rank(pane.apps.concat(pane.commands, pages),
-			it => it.entry ? Search.appScore(it.entry, pane.q) : it.page ? Search.matchScore([[it.label, 0], [it.keywords, 6]], pane.q) : Search.itemScore(it, pane.q),
-			(a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b));
+		var byUse = (a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b);
+		var appScore = it => it.entry ? Search.appScore(it.entry, pane.q) : Search.itemScore(it, pane.q);
+		var pageScore = it => Search.matchScore([[it.label, 0], [it.keywords, 6]], pane.q);
+		var apps = Search.rank(pane.apps, appScore, byUse);
+		var commands = Search.rank(pane.commands, it => Search.itemScore(it, pane.q), byUse);
+		var settingPages = Search.rank(pages, pageScore);
+		var groups = [
+			{ heading: "apps", rows: apps, score: apps.length ? appScore(apps[0]) : -1 },
+			{ heading: "commands", rows: commands, score: commands.length ? Search.itemScore(commands[0], pane.q) : -1 },
+			{ heading: "settings", rows: settingPages.concat(pane.settingRows), score: Math.min(settingPages.length ? pageScore(settingPages[0]) : 99,
+				pane.settingRows.length ? Search.settingScore(pane.settingRows[0].setting, pane.q, false) : 99) }
+		].map((g, order) => Object.assign(g, { order: order })).filter(g => g.rows.length > 0);
+		groups.sort((a, b) => a.score - b.score || a.order - b.order);
+		var titled = groups.length > 1 || files.items.length > 0;
+		var matches = [].concat(...groups.map(g => g.rows.map(r => Object.assign({}, r, { heading: titled ? g.heading : "" }))));
 		return timer.concat(calc === null ? [] : [{
 			label: "= " + calc,
 			lineIcon: "calculator",
 			accent: true,
 			run: () => Quickshell.execDetached(["wl-copy", calc])
-		}]).concat(matches, pane.settingRows, files.items, files.matches.length > files.items.length ? [{
+		}]).concat(matches, files.items, files.matches.length > files.items.length ? [{
 			label: "Show all " + files.matches.length + " files",
 			lineIcon: "folder",
 			heading: "files",

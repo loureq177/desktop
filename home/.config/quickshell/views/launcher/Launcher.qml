@@ -124,6 +124,7 @@ ModalWindow {
 				iconClickable: root.pane.canGoBack
 				editable: root.pane.editable
 				placeholder: root.pane.placeholder
+				hint: root.pane.hint
 				leftRightNavigate: root.pane.grid
 
 				onAccepted: root.pane.activate()
@@ -198,12 +199,7 @@ ModalWindow {
 				id: content
 				Layout.fillWidth: true
 				Layout.fillHeight: true
-				Layout.preferredHeight: Math.min(root.pane.preferredHeight, root.pane.tall ? Theme.listHeight + footerRoom(36) - footerRoom(footer.visible ? footer.Layout.preferredHeight : -1) : Theme.listHeight)
-
-				// The footer with its line and spacing; -1: none.
-				function footerRoom(h: int): int {
-					return h < 0 ? 0 : column.spacing * 2 + 1 + footer.Layout.topMargin + h;
-				}
+				Layout.preferredHeight: Math.min(root.pane.preferredHeight, Theme.listHeight)
 
 				AppsPane {
 					id: apps
@@ -272,38 +268,6 @@ ModalWindow {
 			ErrorBanner {
 				visible: message !== ""
 				message: root.pane.error
-			}
-
-			Rectangle {
-				Layout.fillWidth: true
-				Layout.leftMargin: -Theme.paddingCard
-				Layout.rightMargin: -Theme.paddingCard
-				Layout.preferredHeight: 1
-				visible: footer.visible
-				color: Theme.border
-			}
-
-			// What the picked row does: up to two lines, the same height for a page's rows.
-			StyledText {
-				id: footer
-				readonly property int line: Math.ceil(fontMetrics.height * 1.15)
-				Layout.fillWidth: true
-				Layout.topMargin: -2
-				Layout.preferredHeight: root.pane.keepFooter ? line * 2 + 8 : Math.max(36, implicitHeight + 8)
-				visible: text !== "" || root.pane.keepFooter
-				verticalAlignment: Text.AlignVCenter
-				wrapMode: Text.Wrap
-				maximumLineCount: 2
-				lineHeight: 1.15
-				font.pixelSize: Theme.fontSizeSmall
-				color: Theme.textDim
-				elide: Text.ElideRight
-				text: root.pane.footer
-
-				FontMetrics {
-					id: fontMetrics
-					font: footer.font
-				}
 			}
 		}
 	}

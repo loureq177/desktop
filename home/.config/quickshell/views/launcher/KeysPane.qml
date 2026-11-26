@@ -26,10 +26,7 @@ LauncherPane {
 	icon: editing ? "pencil" : adding ? "plus" : "keyboard"
 	placeholder: adding ? "An app, or a command to run…" : "Search shortcuts…"
 	preferredHeight: list.preferredHeight
-	tall: true
 	error: Keybinds.lastError
-	footer: list.currentTip
-	keepFooter: !adding
 	canGoBack: adding || editing !== null || returnTo !== ""
 
 	function step(delta: int, repeat: bool): void {
@@ -94,16 +91,13 @@ LauncherPane {
 		returnTo = "";
 	}
 
-	// Where the row comes from, then what can be done with it: each in that form.
-	function tooltip(e: var): string {
+	// Only what the row does not show: a key that can't change, what an added one runs.
+	function desc(e: var): string {
 		if (e.removed)
-			return "Removed here\nEnter or Ctrl+R: bring it back";
+			return "";
 		if (!e.editable)
-			return "The shell's own\nIt can't be changed here";
-		var added = Keybinds.custom(e);
-		var keys = e.modsOnly ? "Enter: new modifiers, " + e.label + " stay" : "Enter: new keys";
-		return (added ? "Added here: " + Keybinds.saved[e.id].run : Keybinds.changed(e) ? "Changed here" : "From the config") + "\n"
-			+ [keys, Keybinds.changed(e) && !added ? "Ctrl+R: back to the config's" : "", "Delete twice: remove"].filter(t => t !== "").join(" · ");
+			return "The shell's own, can't be changed";
+		return Keybinds.custom(e) ? "Runs " + Keybinds.saved[e.id].run : "";
 	}
 
 	// What a key does, as an icon: the command's or the special's own, else by its words.
@@ -300,7 +294,6 @@ LauncherPane {
 			}
 			var rows = pane.q !== "" ? [] : [{
 				label: "Add a shortcut",
-				tooltip: "Your own\nEnter: pick an app or type a command, then press its keys",
 				lineIcon: "plus",
 				run: () => {
 					pane.startAdding();
@@ -320,7 +313,7 @@ LauncherPane {
 					lineIcon: now ? "pencil" : pane.keyIcon(e),
 					chord: e.chord,
 					changed: changed || now,
-					tooltip: now ? "" : () => pane.tooltip(e),
+					desc: now ? "" : () => pane.desc(e),
 					line: e.editable || e.removed ? e : undefined,
 					armId: e.editable ? e.id : "",
 					run: () => {

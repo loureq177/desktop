@@ -7,7 +7,7 @@ import QtQuick
 import QtQuick.Controls
 
 // The emoji, a grid of them, the most used first; Enter types the one picked into the
-// focused window and copies it. The footer names it.
+// focused window and copies it. The search field names it.
 LauncherPane {
 	id: pane
 
@@ -28,10 +28,11 @@ LauncherPane {
 	}
 
 	icon: "smile"
-	placeholder: "Search emoji…"
+	// The one picked, by name: in place of the placeholder, or after what is typed.
+	placeholder: current ? current.e + "  " + caption(current.k) : "Search emoji…"
+	hint: current ? placeholder : ""
 	grid: true
-	preferredHeight: count === 0 ? 72 : Math.ceil(count / columns) * cell
-	footer: current ? current.e + "  " + caption(current.k) : ""
+	preferredHeight: count === 0 ? 72 : Math.ceil(count / columns) * cellHeight
 
 	readonly property var items: {
 		var needle = query.trim().toLowerCase();
@@ -41,8 +42,9 @@ LauncherPane {
 		return used.length === 0 ? found : used.concat(found.filter(it => Usage.score("emoji:" + it.e) === 0));
 	}
 	readonly property int count: items.length
-	// Divides Theme.listHeight (560) evenly into 7 whole rows: no half-clipped bottom row.
+	// Seven whole rows in the launcher's height: none half-clipped at the bottom.
 	readonly property int cell: 80
+	readonly property int cellHeight: Math.floor(Theme.listHeight / 7)
 	// Room on the right for the scroll bar.
 	readonly property int columns: Math.max(1, Math.floor((width - 12) / cell))
 	readonly property var current: items[cells.currentIndex] ?? null
@@ -88,7 +90,7 @@ LauncherPane {
 		width: pane.columns * pane.cell
 		clip: true
 		cellWidth: pane.cell
-		cellHeight: pane.cell
+		cellHeight: pane.cellHeight
 		model: pane.items
 		highlightFollowsCurrentItem: false
 		onCurrentIndexChanged: scrolling.reveal(currentIndex)
@@ -120,7 +122,7 @@ LauncherPane {
 		delegate: ListRow {
 			required property var modelData
 			width: pane.cell
-			height: pane.cell
+			height: pane.cellHeight
 			inset: 3
 
 			Text {

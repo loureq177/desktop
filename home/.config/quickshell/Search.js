@@ -4,7 +4,7 @@
 // apps, the actions and the keys) and plain arithmetic.
 
 // How well ql (lowercase) matches text: 0 when the text starts with it, 1 when
-// one of its words does, 2 when it is anywhere in it, -1 when it is not.
+// one of its words does, 2 when it is anywhere in it (not for one letter), -1 when it is not.
 function fieldScore(text, ql) {
 	var h = (text || "").toLowerCase();
 	if (h === "" || ql === "")
@@ -13,16 +13,18 @@ function fieldScore(text, ql) {
 	var at = h.indexOf(ql);
 	if (at <= 0)
 		return at;
-	return h.split(/[^a-z0-9ąćęłńóśźż]+/).some(w => w.startsWith(ql)) ? 1 : 2;
+	return h.split(/[^a-z0-9ąćęłńóśźż]+/).some(w => w.startsWith(ql)) ? 1 : ql.length > 1 ? 2 : -1;
 }
 
 // How well q matches fields [[text, weight], ...]: the first match's weight plus
-// its fieldScore; lower is better, -1 none, 0 when nothing is typed.
+// its fieldScore; lower is better, -1 none, 0 when nothing is typed. One letter: names only.
 function matchScore(fields, q) {
 	var ql = (q || "").toLowerCase().trim();
 	if (ql === "")
 		return 0;
 	for (var i = 0; i < fields.length; i++) {
+		if (ql.length === 1 && fields[i][1] > 0)
+			continue;
 		var s = fieldScore(fields[i][0], ql);
 		if (s !== -1)
 			return fields[i][1] + s;

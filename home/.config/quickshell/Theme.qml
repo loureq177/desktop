@@ -68,7 +68,7 @@ Singleton {
 	readonly property int rowHeightDrawer: 48
 	// The launcher; its lists stop growing at whole rows, never a few pixels short of one.
 	readonly property int windowWidth: 960
-	readonly property int listHeight: 10 * rowHeight
+	readonly property int listHeight: 11 * rowHeight
 	// A row of their lists, and the icon at its start.
 	readonly property int rowHeight: 56
 	readonly property int rowIcon: 32

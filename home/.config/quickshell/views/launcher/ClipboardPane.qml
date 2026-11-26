@@ -23,14 +23,13 @@ LauncherPane {
 	property bool expanded: false
 
 	icon: "clipboard"
-	placeholder: expanded ? "Preview" : "Search the clipboard…"
+	// The field is not typed into in the preview: its keys in their place.
+	placeholder: editing ? "Ctrl+Enter: paste · Esc: save"
+		: expanded ? "Enter: paste · Ctrl+E: edit · Esc: back"
+		: "Search the clipboard…"
 	canGoBack: expanded
 	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
-	tall: true
-	footer: editing ? "Ctrl+Enter: paste · Ctrl+S or Esc: save"
-		: expanded ? "Enter: paste · Ctrl+E: edit · ↑↓: next or previous · Delete: remove · Esc: back"
-		: count > 0 ? "Tab: preview · Enter: paste · Ctrl+E: edit · Delete: remove" : ""
 
 	readonly property var items: entries.filter(e => e.preview.toLowerCase().includes(query.trim().toLowerCase()))
 	readonly property alias count: list.count

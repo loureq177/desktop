@@ -29,7 +29,6 @@ LauncherPane {
 	grid: true
 	preferredHeight: count === 0 ? 72 : Math.ceil(count / columns) * cellHeight
 	readonly property var current: items[cells.currentIndex] ?? null
-	footer: current ? (current.special ? current.place : "Workspace " + current.workspace) + " · Enter: switch · Delete: close" : ""
 
 	readonly property var items: {
 		var needle = query.trim().toLowerCase();

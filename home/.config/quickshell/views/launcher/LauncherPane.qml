@@ -8,12 +8,8 @@ Item {
 	property string placeholder: ""
 	// As tall as the list would like to be, up to the launcher's height.
 	property int preferredHeight: 0
-	// Up to the emoji grid's height with its footer, whatever this one's footer takes.
-	property bool tall: false
-	// What the picked row does, under the list (two lines at most), or nothing.
-	property string footer: ""
-	// Room for the footer even while it is empty: a list of rows that mostly have one.
-	property bool keepFooter: false
+	// Shown after what is typed, in the field's placeholder colour: what to type next.
+	property string hint: ""
 	// Somewhere to step back to: the field's icon is an arrow then, as Esc or Backspace.
 	property bool canGoBack: false
 	// Whether the search bar accepts typing (off for screen arrangement and clipboard preview).
