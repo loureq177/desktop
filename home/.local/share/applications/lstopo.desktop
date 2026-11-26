@@ -1,0 +1,5 @@
+[Desktop Entry]
+# hwloc's topology viewer, a dependency of openmpi: out of the launcher.
+Type=Application
+Name=Hardware Locality lstopo
+NoDisplay=true
