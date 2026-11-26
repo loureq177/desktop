@@ -228,12 +228,13 @@ clean_flatpak() {
     done
     local runtimes="No unused runtimes"
     ((removed == 0)) || runtimes="$removed unused runtimes removed"
+    ((${#leftovers[@]} == 0)) || task_detail "${leftovers[@]/#/    }"
     if ((${#leftovers[@]} == 0)); then
         _log_ok "$runtimes"
     elif [ "$AUTO" = 1 ]; then
-        _log_warn "$runtimes; data of uninstalled apps left (sysclean removes it): $(_join ", " "${leftovers[@]}")"
+        _log_warn "$runtimes; data of ${#leftovers[@]} uninstalled apps left (sysclean removes it)"
     else
-        _log_ok "$runtimes; data of uninstalled apps removed: $(_join ", " "${leftovers[@]}")"
+        _log_ok "$runtimes; data of ${#leftovers[@]} uninstalled apps removed"
     fi
 }
 

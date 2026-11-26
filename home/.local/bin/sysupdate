@@ -42,18 +42,9 @@ listing() {
     printf '%s' "$out"
 }
 
-# changed ORDER LABEL TEXT: what step LABEL changed, a row of the summary at the end.
+# changed N: a step updated N things, summed up in the last line.
 changed() {
-    printf '%s\t%s\n' "$2" "$3" >"$TASKS_DIR/changed.$1"
-}
-
-# "a, b, c +4 more": the first six of the names.
-some() {
-    if (($# > 6)); then
-        printf '%s +%d more' "$(_join ", " "${@:1:6}")" $(($# - 6))
-    else
-        _join ", " "$@"
-    fi
+    printf '%s\n' "$1" >>"$TASKS_DIR/changed"
 }
 
 # Lines "name<TAB>what" under the section, as the package list shows them: names
@@ -136,7 +127,7 @@ pacman_stages() {
     done
 }
 
-# What pacman changed since line $1 of its log: the count and every name, then a package a line.
+# What pacman changed since line $1 of its log: the count, then a package a line.
 pacman_changes() {
     local from=$1 what=$2
     local -a lines
@@ -157,9 +148,8 @@ pacman_changes() {
     for verb in upgraded installed downgraded reinstalled removed; do
         [[ -n "${counts[$verb]:-}" ]] && said+=("${counts[$verb]} $verb")
     done
-    local -a all
-    mapfile -t all < <(printf '%s\n' "${lines[@]}" | cut -f2 | sort -u)
-    _log_ok "$(listing "${said[@]}" | sed 's/upgraded/updated/')${what:+, $what} · $(_join ", " "${all[@]}")"
+    changed "${#lines[@]}"
+    _log_ok "$(listing "${said[@]}" | sed 's/upgraded/updated/')${what:+, $what}"
     # By name; three or more with the same start and the same change are one line.
     local -A size=() seen=()
     local key
@@ -187,22 +177,6 @@ pacman_changes() {
     for i in "${!names[@]}"; do
         printf '    %-*s  %s%s%s\n' "$width" "${names[$i]}" "$_C_DIM" "${vers[$i]}" "$_C_NC"
     done
-}
-
-# "87 updated · firefox, gst-* (4), linux": what pacman changed since line $1 of its log,
-# with the packages installed on purpose (pacman -Qe) by name; the rest are their libraries.
-package_brief() {
-    local -a lines names
-    mapfile -t lines < <(tail -n "+$(($1 + 1))" "$PACMAN_LOG" 2>/dev/null |
-        sed -nE 's/.*\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) ([^ ]+) .*/\1 \2/p')
-    ((${#lines[@]})) || return 0
-    # Three or more with the same start are one name.
-    mapfile -t names < <(printf '%s\n' "${lines[@]#* }" | sort -u | comm -12 - <(pacman -Qeq 2>/dev/null | sort) |
-        awk -F- '{ n[$1]++; all[NR] = $0; first[NR] = $1 }
-            END { for (i = 1; i <= NR; i++) if (n[first[i]] < 3) print all[i]; else if (!done[first[i]]++) print first[i] "-* (" n[first[i]] ")" }')
-    local verb=changed
-    printf '%s\n' "${lines[@]%% *}" | grep -qvx upgraded || verb=updated
-    printf '%d %s%s' "${#lines[@]}" "$verb" "${names[*]:+ · $(some "${names[@]}")}"
 }
 
 # --- Local builds ------------------------------------------------------------
@@ -256,9 +230,10 @@ check_builds() {
         fi
     done < <(pkgbuild_names)
     if ((${#unknown[@]})); then
-        _log_warn "No newest version found · $(_join ", " "${unknown[@]}")"
+        printf '%s\tno newest version found\n' "${unknown[@]}" | detail_rows
+        _log_warn "No newest version found for ${#unknown[@]}"
     elif ((${#due[@]})); then
-        _log_ok "${#due[@]} to build · $(_join ", " "${due[@]}")"
+        _log_ok "${#due[@]} to build"
     else
         _log_ok "Up to date"
     fi
@@ -280,9 +255,6 @@ build_own() {
         return "$rc"
     fi
     pacman_changes "$builds_log_start" "" >"$TASKS_DIR/builds.changes"
-    local brief
-    brief=$(package_brief "$builds_log_start")
-    [[ -z "$brief" ]] || changed 2 "Local builds" "$brief"
     tail -n +2 "$TASKS_DIR/builds.changes" >>"$_TASK_DETAILS"
     head -n 1 "$TASKS_DIR/builds.changes"
 }
@@ -304,9 +276,6 @@ update_system() {
         return "$rc"
     fi
     pacman_changes "$pacman_log_start" "${PACMAN_SIZE:-}" >"$TASKS_DIR/pacman.changes"
-    local brief
-    brief=$(package_brief "$pacman_log_start")
-    [[ -z "$brief" ]] || changed 1 "System packages" "$brief"
     tail -n +2 "$TASKS_DIR/pacman.changes" >>"$_TASK_DETAILS"
     head -n 1 "$TASKS_DIR/pacman.changes"
 }
@@ -332,9 +301,7 @@ update_zsh_plugins() {
     done
     if ((${#updated[@]})); then
         printf '%s\n' "${updated[@]}" | sort | detail_rows
-        local -a names
-        mapfile -t names < <(printf '%s\n' "${updated[@]%%$'\t'*}" | sort)
-        changed 5 "Zsh plugins" "${#updated[@]} updated · $(some "${names[@]}")"
+        changed "${#updated[@]}"
         _log_ok "${#updated[@]} updated"
     else
         _log_ok "Up to date"
@@ -349,18 +316,18 @@ lock_commits() {
 # Lazy's sync log runs to hundreds of lines; the lockfile diff says what moved.
 update_nvim_plugins() {
     local lock="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lazy-lock.json" old_lock="" new_lock=""
-    local -a changed
+    local -a moved
     [ -f "$lock" ] && old_lock=$(<"$lock")
     run_captured nvim --headless "+Lazy! sync" +qa || return 1
     [ -f "$lock" ] || return 0
     new_lock=$(<"$lock")
-    mapfile -t changed < <(awk -F'\t' 'NR == FNR { old[$1] = $2; next }
+    mapfile -t moved < <(awk -F'\t' 'NR == FNR { old[$1] = $2; next }
         old[$1] != $2 { print $1 "\t" ($1 in old ? old[$1] " → " $2 : "new") }' \
         <(lock_commits <<<"$old_lock") <(lock_commits <<<"$new_lock") | sort)
-    if ((${#changed[@]})); then
-        printf '%s\n' "${changed[@]}" | detail_rows
-        changed 8 "Neovim plugins" "${#changed[@]} updated · $(some "${changed[@]%%$'\t'*}")"
-        _log_ok "${#changed[@]} updated"
+    if ((${#moved[@]})); then
+        printf '%s\n' "${moved[@]}" | detail_rows
+        changed "${#moved[@]}"
+        _log_ok "${#moved[@]} updated"
     else
         _log_ok "Up to date"
     fi
@@ -389,7 +356,7 @@ update_flatpak() {
     printf '%s\n' "$OUT"
     if ((${#apps[@]})); then
         printf '%s\n' "${apps[@]}" | detail_rows
-        changed 3 "Flatpak apps" "${#apps[@]} updated · $(some "${apps[@]}")"
+        changed "${#apps[@]}"
         _log_ok "${#apps[@]} updated"
     else
         _log_ok "Up to date"
@@ -403,7 +370,7 @@ update_claude() {
     local moved
     moved=$(sed -nE 's/.*Successfully updated from ([^ ]+) to version ([^ ]+).*/\1 → \2/p' <<<"$OUT")
     if [[ -n "$moved" ]]; then
-        changed 6 "Claude Code" "$moved"
+        changed 1
         _log_ok "Updated · $moved"
     else
         _log_ok "Up to date"
@@ -424,7 +391,7 @@ update_uv_tools() {
     mapfile -t moved < <(sed -nE 's/^Updated ([^ ]+) v?([^ ]+) -> v?([^ ]+).*/\1\t\2 → \3/p' <<<"$OUT")
     if ((${#moved[@]})); then
         printf '%s\n' "${moved[@]}" | detail_rows
-        changed 7 "uv tools" "${#moved[@]} updated · $(some "${moved[@]%%$'\t'*}")"
+        changed "${#moved[@]}"
         _log_ok "${#moved[@]} updated"
     else
         _log_ok "Up to date"
@@ -542,16 +509,16 @@ if ((${#attention[@]})); then
     done
 fi
 
-# What changed, a row a step, above the last line; the full lists are under the sections.
-for f in "$TASKS_DIR"/changed.*; do
-    [[ -s "$f" ]] && cat -- "$f"
-done | tasks_brief "Changed"
-
+# What the steps changed, the lists being under their sections.
+total=0
+[[ ! -f "$TASKS_DIR/changed" ]] || total=$(awk '{ n += $1 } END { print n }' "$TASKS_DIR/changed")
+done_line="Up to date"
+((total == 0)) || done_line="$total updated"
 printf '\n'
 if ((TASKS_FAILED)); then
     printf '%s✗ Updated in %s, %d step(s) failed%s\n' "$_C_RED$_C_BOLD" "$(_task_time $((${EPOCHREALTIME/./} - RUN_START)))" "$TASKS_FAILED" "$_C_NC"
 else
-    printf '%s%s\n' "$_C_BOLD" "$(_gradient "✓ Up to date · $(_task_time $((${EPOCHREALTIME/./} - RUN_START)))")"
+    printf '%s%s\n' "$_C_BOLD" "$(_gradient "✓ $done_line · $(_task_time $((${EPOCHREALTIME/./} - RUN_START)))")"
 fi
 # A failed step has said where already.
 ((TASKS_FAILED)) || printf '%sAll it printed: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"

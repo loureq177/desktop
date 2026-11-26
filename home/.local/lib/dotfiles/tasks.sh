@@ -134,13 +134,11 @@ _task_paint() {
     fi
 }
 
-# Step i's line: mark, label, time, summary; cut at the edge while running, wrapped once
-# done, the rows under it pushed down. _T_LINES counts the lines drawn.
-_T_LINES=0
+# Step i's line: mark, label, time, summary; always one line, cut at the edge, so the
+# rows never move while the others spin. Lists go under the section (task_detail).
 _task_row() {
     local i=$1 frame=$2 width=$3 cols=$4 mark text="" time
     local label=${_TASK_LABELS[i]}
-    ((${#label} > width)) && label="${label:0:width-1}…"
     time=$(_task_time "$(_task_elapsed "$i")")
     if [[ -z "${_TASK_KIND[i]:-}" ]]; then
         mark=$(_task_spinner "$frame" $((i * 3)))
@@ -154,33 +152,11 @@ _task_row() {
         esac
     fi
     # "  ✓ label  12.3s  text": the text starts after 2 + 2 + width + 2 + 6 + 2.
-    local indent=$((width + 14)) room
-    room=$((cols - indent))
-    ((room < 10)) && room=10
-    local color=""
-    [[ "${_TASK_KIND[i]:-}" == fail ]] && color=$_C_RED
-    if ((${#text} <= room)); then
-        _T_LINES=$((_T_LINES + 1))
-        printf '%s  %s %-*s  %s%6s%s  %s\n' "$_T_CL" "$mark" "$width" "$label" "$_C_DIM" "$time" "$_C_NC" "$(_task_paint "$text" "$color")"
-    elif [[ -z "${_TASK_KIND[i]:-}" ]]; then
-        _T_LINES=$((_T_LINES + 1))
-        printf '%s  %s %-*s  %s%6s%s  %s…\n' "$_T_CL" "$mark" "$width" "$label" "$_C_DIM" "$time" "$_C_NC" "$(_task_paint "${text:0:room-1}" "$color")"
-    else
-        # Past the " · ", a wrapped line is all details.
-        local first=1 part dim=0
-        while IFS= read -r part; do
-            _T_LINES=$((_T_LINES + 1))
-            if ((first)); then
-                printf '%s  %s %-*s  %s%6s%s  %s\n' "$_T_CL" "$mark" "$width" "$label" "$_C_DIM" "$time" "$_C_NC" "$(_task_paint "$part" "$color")"
-                first=0
-            elif ((dim)); then
-                printf '%s%*s%s%s%s\n' "$_T_CL" "$indent" "" "$_C_DIM" "$part" "$_C_NC"
-            else
-                printf '%s%*s%s\n' "$_T_CL" "$indent" "" "$(_task_paint "$part" "$color")"
-            fi
-            [[ "$part" == *" · "* ]] && dim=1
-        done < <(fold -s -w "$room" <<<"$text" | sed 's/ *$//')
-    fi
+    local room=$((cols - width - 14)) color=""
+    ((room >= 10)) || room=10
+    ((${#text} <= room)) || text="${text:0:room-1}…"
+    [[ "${_TASK_KIND[i]:-}" != fail ]] || color=$_C_RED
+    printf '%s  %s %-*s  %s%6s%s  %s\n' "$_T_CL" "$mark" "$width" "$label" "$_C_DIM" "$time" "$_C_NC" "$(_task_paint "$text" "$color")"
 }
 
 # The section's heading: its bullet runs through the sweep while the steps
@@ -198,7 +174,7 @@ _tasks_heading() {
 }
 
 _tasks_draw() {
-    local title=$1 started=$2 width=$3 n=${#_TASK_LABELS[@]} frame=0 finished i cols drawn=0
+    local title=$1 started=$2 width=$3 n=${#_TASK_LABELS[@]} frame=0 finished i cols
     cols=$(tput cols 2>/dev/null || echo 80)
     printf '\e[?25l'
     trap 'printf "\e[?25h"; kill "${_TASK_PIDS[@]}" 2>/dev/null; exit 130' INT TERM
@@ -210,13 +186,11 @@ _tasks_draw() {
             fi
             [[ -n "${_TASK_KIND[i]:-}" ]] && finished=$((finished + 1))
         done
-        ((frame == 0)) || printf '\e[%dA' $((drawn + 1))
+        ((frame == 0)) || printf '\e[%dA' $((n + 1))
         _tasks_heading "$title" "$frame" "$finished" $(($(_task_now) - started))
-        _T_LINES=0
         for ((i = 0; i < n; i++)); do
             _task_row "$i" "$frame" "$width" "$cols"
         done
-        drawn=$_T_LINES
         ((finished == n)) && break
         frame=$((frame + 1))
         sleep 0.08
