@@ -196,7 +196,12 @@ end
 do
 	-- No resize drag: resize_on_border already does it from any edge.
 	local bind = section("Mouse")
-	bind("SUPER + mouse:272", "Move window", hl.dsp.window.drag(), { mouse = true })
+	-- Called on press and release; resting at a monitor's outer side edge carries the
+	-- window to the workspace beside on that monitor (workspaces.lua).
+	bind("SUPER + mouse:272", "Move window", function()
+		hl.dispatch(hl.dsp.window.drag())
+		workspaces.drag_toggled()
+	end, { mouse = true })
 	-- The wheel steps along the row, on any mouse; a touchpad has its swipe.
 	bind("SUPER + mouse_up", "Previous workspace", calls(workspaces.step, "left"))
 	bind("SUPER + mouse_down", "Next workspace", calls(workspaces.step, "right"))

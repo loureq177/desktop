@@ -7,10 +7,10 @@ return {
         power = 3.0,
     },
     border = {
-        size = 0,
+        size = 2,
     },
     spacing = {
-        gaps_in = 10,
+        gaps_in = 6,
         gaps_out = 0,
         fill_single = true,
     },

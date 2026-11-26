@@ -296,4 +296,87 @@ function M.send_nth(n)
 	end
 end
 
+-- Takes `win` to the workspace beside its own on the same monitor, past the monitor's
+-- end to a new one; alone there, a new one would be the same place: it stays.
+local function carry(win, dir)
+	local current = win.workspace
+	if current == nil or current.special or current.monitor == nil then
+		return
+	end
+	local workspaces, own, i = row(), {}, nil
+	for _, ws in ipairs(workspaces) do
+		if ws.monitor ~= nil and ws.monitor.name == current.monitor.name then
+			table.insert(own, ws)
+			if ws.id == current.id then
+				i = #own
+			end
+		end
+	end
+	if i == nil then
+		return
+	end
+	local beside = own[i + (dir == "left" and -1 or 1)]
+	local id = beside and beside.id
+	if id == nil and current.windows > 1 then
+		local top = 0
+		for _, ws in ipairs(workspaces) do
+			top = math.max(top, ws.id)
+		end
+		id = dir == "left" and new_first(workspaces, own[1].id) or top + 1
+	end
+	if id ~= nil then
+		-- Moved onto a hidden workspace, a dragged window stays unseen once it shows.
+		hl.dispatch(hl.dsp.focus({ workspace = id }))
+		hl.dispatch(hl.dsp.window.move({ workspace = id, window = win, silent = true }))
+	end
+end
+
+-- While a window is dragged, the pointer resting at a monitor's left or right edge
+-- (not one into another monitor) carries it along that monitor's workspaces.
+local drag = { on = false, rested = 0, ticks = 0 }
+
+-- hl.get_monitor_at gives the nearest one for a point off every monitor.
+local function monitor_at(x, y)
+	for _, m in ipairs(hl.get_monitors()) do
+		if x >= m.x and x < m.x + m.width / m.scale and y >= m.y and y < m.y + m.height / m.scale then
+			return m
+		end
+	end
+end
+
+local edge_watch
+edge_watch = hl.timer(function()
+	drag.ticks = drag.ticks + 1
+	-- A release missed (a reload mid-drag) would leave it on, and backwards.
+	if drag.ticks > 600 then
+		drag.on = false
+		edge_watch:set_enabled(false)
+		return
+	end
+	local c, m, win = hl.get_cursor_pos(), hl.get_monitor_at_cursor(), hl.get_active_window()
+	local dir
+	if c and m and win then
+		local right = m.x + m.width / m.scale
+		if c.x < m.x + 2 and monitor_at(m.x - 2, c.y) == nil then
+			dir = "left"
+		elseif c.x > right - 3 and monitor_at(right + 1, c.y) == nil then
+			dir = "right"
+		end
+	end
+	drag.rested = dir and drag.rested + 1 or 0
+	if drag.rested == 4 then
+		carry(win, dir)
+		-- Held on, one more each second.
+		drag.rested = -6
+	end
+end, { timeout = 100, type = "repeat" })
+edge_watch:set_enabled(false)
+
+-- The drag bind calls it on press and again on release.
+function M.drag_toggled()
+	drag.on = not drag.on
+	drag.rested, drag.ticks = 0, 0
+	edge_watch:set_enabled(drag.on)
+end
+
 return M

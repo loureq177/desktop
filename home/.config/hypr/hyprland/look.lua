@@ -32,8 +32,7 @@ hl.config({
 		active_opacity = ui.opacity.active,
 		inactive_opacity = ui.opacity.inactive,
 		dim_inactive = true,
-		-- With no borders the dim alone tells the focused window.
-		dim_strength = 0.2,
+		dim_strength = 0.15,
 		dim_special = ui.opacity.dim_special,
 		shadow = {
 			range = 16,
@@ -85,7 +84,7 @@ hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
 for _, animation in ipairs({
 	{ leaf = "global", speed = 10, bezier = "default" },
 	{ leaf = "border", speed = 3, bezier = "easeOutQuint" },
-	-- Focus moving: the dim changes as the border used to.
+	-- Focus moving: the dim changes with the border.
 	{ leaf = "fadeDim", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "windows", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "windowsIn", speed = 3, bezier = "easeOutQuint", style = "popin 80%" },
