@@ -352,3 +352,16 @@ listed_packages() {
         git -C "$REPO" check-ignore -q "$real" || fail "$real would be committed (not in .gitignore), but $example suggests it is machine-local"
     done < <(repo_files '*.example')
 }
+
+@test "the README's line counts are within 10% of the code" {
+    # Code: tracked files but tests, dotfiles, data and docs; the shell: its qml, js and shaders.
+    local all shell claim
+    all="$(cd "$REPO" && repo_files | grep -vE '^(tests/|\.)|\.(json|webp|png|svg|qsb|md|txt|pgp|list|example)$|^LICENSE$' | xargs -d '\n' cat | wc -l)"
+    shell="$(cd "$REPO" && repo_files 'home/.config/quickshell/*.qml' 'home/.config/quickshell/*.js' 'home/.config/quickshell/*.frag' | xargs -d '\n' cat | wc -l)"
+    claim="$(grep -oE '~[0-9]+k LOC, ~[0-9]+k of them the shell' "$REPO/README.md")" || fail "README has no '~Nk LOC, ~Mk of them the shell'"
+    [[ "$claim" =~ ~([0-9]+)k\ LOC,\ ~([0-9]+)k ]]
+    (( ${BASH_REMATCH[1]} * 1000 * 10 >= all * 9 && ${BASH_REMATCH[1]} * 1000 * 10 <= all * 11 )) ||
+        fail "README says ~${BASH_REMATCH[1]}k LOC, the code has $all lines"
+    (( ${BASH_REMATCH[2]} * 1000 * 10 >= shell * 9 && ${BASH_REMATCH[2]} * 1000 * 10 <= shell * 11 )) ||
+        fail "README says ~${BASH_REMATCH[2]}k of them the shell, it has $shell lines"
+}

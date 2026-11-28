@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Runs the test suite on what is being committed: the index, not the working
+# tree, so unstaged work and other sessions' files neither hide nor add failures.
+# On with: git config core.hooksPath .githooks
+set -euo pipefail
+
+GIT_DIR="$(git rev-parse --absolute-git-dir)"
+GIT_INDEX_FILE="$(realpath "${GIT_INDEX_FILE:-$GIT_DIR/index}")"
+GIT_WORK_TREE="$(mktemp -d)"
+export GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
+trap 'rm -rf "$GIT_WORK_TREE"' EXIT
+
+git checkout-index --all --prefix="$GIT_WORK_TREE/"
+"$GIT_WORK_TREE/tests/run" >"$GIT_WORK_TREE.log" 2>&1 || {
+    awk '/^not ok/ { p = 1 } /^ok / { p = 0 } p' "$GIT_WORK_TREE.log" >&2
+    echo "pre-commit: tests failed on the staged files (full log: $GIT_WORK_TREE.log)" >&2
+    exit 1
+}
+rm -f "$GIT_WORK_TREE.log"

@@ -4,19 +4,30 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   tests:
     runs-on: ubuntu-latest
     container: archlinux:latest
+    timeout-minutes: 20
     steps:
       - name: Install tools
         run: |
           pacman -Syu --noconfirm --needed \
             git diffutils bats parallel shellcheck nodejs lua stow zsh python ruff \
-            pacman-contrib qt6-declarative qt6-shadertools
+            pacman-contrib qt6-declarative qt6-shadertools hyprland ghostty
           useradd -m tester
 
       - uses: actions/checkout@v4
+        with:
+          # The hooks test reads every commit since the hooks came in.
+          fetch-depth: 0
 
       - name: Run tests
         run: |

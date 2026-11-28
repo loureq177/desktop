@@ -107,6 +107,10 @@ hyprland_verify() {
     mkdir -p "$HOME/.config" "$HOME/.local" "$XDG_RUNTIME_DIR"
     cp -r "$REPO/home/.config/hypr" "$HOME/.config/hypr"
     cp -r "$REPO/home/.local/bin" "$HOME/.local/bin"
+    # Hyprland 0.57.2's --verify-config segfaults on any hl.timer; the compositor runs them fine.
+    echo 'hl.timer(function() end, { timeout = 100, type = "repeat" })' >"$BATS_TEST_TMPDIR/timer.lua"
+    timeout 30 Hyprland --verify-config --config "$BATS_TEST_TMPDIR/timer.lua" >/dev/null 2>&1 ||
+        skip "this Hyprland's --verify-config crashes on hl.timer"
     rm -f "$HOME/.config/hypr/local.lua"
     [[ -z "${1:-}" ]] || cp "$1" "$HOME/.config/hypr/local.lua"
     run timeout 30 Hyprland --verify-config --config "$HOME/.config/hypr/hyprland.lua"

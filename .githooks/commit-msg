@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# The message follows the repo's convention: "area: what it does now", one short
+# subject line, and no AI attribution.
+set -uo pipefail
+
+msg="$(git stripspace --strip-comments <"$1")"
+subject="${msg%%$'\n'*}"
+max=72
+
+case "$subject" in
+'Merge '* | 'Revert "'* | 'fixup! '* | 'squash! '* | 'amend! '*) exit 0 ;;
+esac
+
+problems=()
+[[ "$subject" =~ ^[a-z0-9][a-z0-9\ ,./_+-]*:\ [^\ ] ]] ||
+    problems+=("the subject is not \"area: what it does now\" (area in lowercase)")
+((${#subject} <= max)) ||
+    problems+=("the subject has ${#subject} characters, at most $max")
+[[ "$subject" != *. ]] || problems+=("the subject ends with a full stop")
+[[ "$msg" != *$'\n'* || "$msg" == "$subject"$'\n\n'* ]] ||
+    problems+=("no blank line between the subject and the body")
+grep -qiE '^(co-authored-by:.*(claude|anthropic)|claude-session:)|generated with .{0,3}claude|claude\.ai/code' <<<"$msg" &&
+    problems+=("AI attribution (Co-Authored-By, Claude-Session, Generated with)")
+
+((${#problems[@]})) || exit 0
+printf 'commit-msg: %s\n' "${problems[@]}" >&2
+printf '  %s\n' "$subject" >&2
+exit 1
