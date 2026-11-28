@@ -108,7 +108,6 @@ LauncherPane {
 		"Windows: Move window to workspace": "move", "Windows: Close window": "x", "Windows: Kill window": "circle-x",
 		"Windows: Toggle fullscreen": "maximize", "Windows: Toggle window split": "columns-2", "Windows: Toggle floating": "copy",
 		"Terminal: Scroll": "terminal", "Capture: Screenshot of the screen": "monitor",
-		"Capture: Dictation (Right Ctrl)": "audio-lines",
 		"Notifications: Open latest notification": "message-square", "Notifications: Close latest notification": "x"
 	})
 

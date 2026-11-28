@@ -8,6 +8,8 @@ LOCK_FILE="$RUN_DIR/dictation.lock"
 AUDIO_RAW="$RUN_DIR/dictation_raw.wav"
 AUDIO_CLEAN="$RUN_DIR/dictation_clean.wav"
 UNMUTED="$RUN_DIR/dictation_unmuted"
+# Quiet this long ends a recording: typed after speech, dropped if nothing was said.
+SILENCE="${DICTATION_SILENCE:-10}"
 MODEL="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/parakeet-tdt-0.6b-v3-onnx"
 # The model stays loaded in it between recordings; next to the script, through stow's links.
 SERVER="$(cd "$(dirname "$0")" && pwd)/../lib/dotfiles/dictation-model.py"
@@ -18,6 +20,44 @@ asr_python() {
 }
 
 CANCELLED="$RUN_DIR/dictation_cancelled"
+
+# Reads the recording as it grows, in half seconds (16 kHz s16 mono). Voice: well over the
+# quietest so far, offsets and the start's thump aside. Only while this recording runs.
+SILENCE_WATCH='
+import array, math, os, sys, time
+wav, pidfile, pid, quiet, me = sys.argv[1], sys.argv[2], sys.argv[3], float(sys.argv[4]), sys.argv[5]
+def ours():
+    try:
+        return open(pidfile).read().strip() == pid
+    except OSError:
+        return False
+pos, chunk, levels, spoke, still = 44, 16000, [], False, 0.0
+while ours():
+    try:
+        with open(wav, "rb") as f:
+            f.seek(pos)
+            data = f.read(chunk)
+    except OSError:
+        data = b""
+    if len(data) < chunk:
+        time.sleep(0.1)
+        continue
+    pos += chunk
+    a = array.array("h", data)
+    m = sum(a) / len(a)
+    level = math.sqrt(sum((x - m) ** 2 for x in a) / len(a))
+    levels.append(level)
+    if len(levels) <= 2:
+        continue
+    floor = sorted(levels[2:])[len(levels[2:]) // 5]
+    if level > max(4 * floor, 1000):
+        spoke, still = True, 0.0
+    else:
+        still += 0.5
+    if still >= quiet:
+        os.execv(me, [me, "stop" if spoke else "cancel"])
+'
+
 
 # Esc cancels while dictation runs: binds.lua's bind, on only then.
 esc_cancels() {
@@ -104,8 +144,11 @@ start() {
     rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN" "$CANCELLED"
     echo recording >"$STATE_FILE"
     pw-record --rate 16000 --channels 1 "$AUDIO_RAW" 200>&- >/dev/null 2>&1 &
-    echo $! >"$PID_FILE"
+    local pid=$!
+    echo "$pid" >"$PID_FILE"
     esc_cancels true
+    setsid -f /usr/bin/python3 -I -c "$SILENCE_WATCH" "$AUDIO_RAW" "$PID_FILE" "$pid" "$SILENCE" "$(realpath "$0")" \
+        200>&- </dev/null >/dev/null 2>&1 || true
     # The model loads while you speak; one loaded already stays.
     setsid -f "$(asr_python)" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true
 }

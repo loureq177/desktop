@@ -31,8 +31,6 @@ Singleton {
 		"return": "ENTER",
 		"escape": "ESC",
 		"print": "PRINT",
-		// kanata's Right Control tapped alone.
-		"f19": "RIGHT CTRL",
 		"left": "←",
 		"down": "↓",
 		"up": "↑",
