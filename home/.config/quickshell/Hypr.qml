@@ -75,6 +75,10 @@ Singleton {
 		dispatch("function() require(\"hyprland.specials\").toggle(" + quote(name) + ") end");
 	}
 
+	function showSpecial(name: string): void {
+		dispatch("function() require(\"hyprland.specials\").show(" + quote(name) + ") end");
+	}
+
 	function focusWorkspace(id: int): void {
 		dispatch("hl.dsp.focus({ workspace = " + id + " })");
 	}

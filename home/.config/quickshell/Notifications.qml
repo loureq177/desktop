@@ -122,7 +122,7 @@ Singleton {
 		root.restoreHistory();
 	}
 
-	// Changed in the settings while Focus is on.
+	// Changed on the Focus page while Focus is on.
 	Connections {
 		target: Prefs.values
 		function onFocusDimChanged() {
@@ -428,22 +428,29 @@ Singleton {
 		// open one leads to the same window, which a class can't find for the web apps.
 		var key = entry ? (entry.desktopEntry || entry.rawApp || entry.appName) : "";
 		var n = root.live(nid) ?? (entry ? server.trackedNotifications.values.filter(t =>
-			(t.desktopEntry || t.appName) === key && t.actions.some(isDefault)).pop() : null);
+			root.displayAppName(t) === entry.appName && t.actions.some(isDefault)).pop() : null);
 		var action = n?.actions.find(isDefault);
-		if (action) {
+		if (action)
 			action.invoke();
-		} else if (entry) {
-			var sp = Specials.list.find(s => s.app === entry.appName);
-			if (sp)
-				Hypr.toggleSpecial(sp.name);
-			else if (key !== "")
-				Hypr.focusApp(key);
-		}
+		// After the browser's own activation: arriving together, they left the special closed.
+		var sp = entry ? Specials.list.find(s => s.app === entry.appName) : null;
+		if (sp) {
+			specialAfterAction.name = sp.name;
+			specialAfterAction.restart();
+		} else if (!action && key !== "")
+			Hypr.focusApp(key);
 		// A critical one (the timer's alarm) is seen once clicked: it closes.
 		if (root.live(nid)?.urgency === NotificationUrgency.Critical)
 			root.dismiss(nid);
 		else
 			root.removeFrom(root.toasts, nid);
+	}
+
+	Timer {
+		id: specialAfterAction
+		property string name
+		interval: 300
+		onTriggered: Hypr.showSpecial(name)
 	}
 
 	function clear(): void {

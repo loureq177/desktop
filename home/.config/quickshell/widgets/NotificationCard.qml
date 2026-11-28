@@ -1,6 +1,5 @@
 import ".."
 import "."
-import Quickshell.Services.Notifications
 import Quickshell.Widgets
 import QtQuick
 import QtQuick.Layouts
@@ -14,7 +13,6 @@ Rectangle {
 	required property string appName
 	required property string summary
 	required property string body
-	required property int urgency
 	required property string image
 	required property string appIcon
 	required property string desktopEntry
@@ -26,7 +24,6 @@ Rectangle {
 	property bool expanded: false
 	readonly property bool expandable: !isToast && (bodyText.truncated || expanded)
 
-	readonly property bool critical: urgency === NotificationUrgency.Critical
 
 	readonly property bool hovered: hover.hovered
 	// A screenshot, wide or a tall snip, whole under the text; an avatar or a small icon
@@ -41,7 +38,7 @@ Rectangle {
 	// selection instead (HoverSelect there).
 	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.surfaceHover : Theme.surface) : Theme.raised
 	// A hairline: a heavy edge round a toast looked pasted on.
-	readonly property color edge: critical ? Theme.critical : isToast ? Theme.tileBorderHover : Theme.tileBorder
+	readonly property color edge: isToast ? Theme.tileBorderHover : Theme.tileBorder
 	color: isToast ? "transparent" : face
 	border.color: isToast ? "transparent" : edge
 	border.width: isToast ? 0 : Theme.hairline
@@ -141,7 +138,7 @@ Rectangle {
 				Layout.fillWidth: true
 				text: root.summary
 				font.bold: true
-				color: root.critical ? Theme.critical : Theme.textMain
+				color: Theme.textMain
 				elide: Text.ElideRight
 			}
 

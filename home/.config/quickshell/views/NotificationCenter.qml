@@ -16,19 +16,8 @@ Drawer {
 	contentHeight: list.showing ? list.contentHeight + column.spacing + clearAll.implicitHeight : 140
 
 	onOpened: {
-		clearConfirm.reset();
 		list.currentIndex = 0;
 		list.forceActiveFocus();
-	}
-
-	function clearAll(pointer: bool): void {
-		if (!clearConfirm.ask("clear", pointer))
-			return;
-		Notifications.clear();
-	}
-
-	Confirm {
-		id: clearConfirm
 	}
 
 	// What the notification leads to takes the place of the center.
@@ -82,7 +71,7 @@ Drawer {
 				if (event.isAutoRepeat || count === 0)
 					return;
 				if (event.key === Qt.Key_X && (event.modifiers & Qt.ShiftModifier)) {
-					win.clearAll(false);
+					Notifications.clear();
 					event.accepted = true;
 				} else if (event.key === Qt.Key_X || event.key === Qt.Key_Delete) {
 					Notifications.dismiss(Notifications.history.get(currentIndex).nid);
@@ -247,7 +236,6 @@ Drawer {
 					appName: row.appName
 					summary: row.summary
 					body: row.body
-					urgency: row.urgency
 					image: row.image
 					appIcon: row.appIcon
 					desktopEntry: row.desktopEntry
@@ -269,16 +257,14 @@ Drawer {
 
 		}
 
-		// Under the list, at the right, as the clipboard's (asks twice).
+		// Under the list, at the right; one click, no asking.
 		TextButton {
 			id: clearAll
-			readonly property bool armed: clearConfirm.armed !== ""
 			visible: list.showing
 			Layout.alignment: Qt.AlignRight
-			icon: armed ? "triangle-alert" : "list-x"
-			text: armed ? (clearConfirm.byPointer ? "Click again to clear all" : "Shift+X again to clear all") : "Clear all"
-			danger: armed
-			onClicked: win.clearAll(true)
+			icon: "list-x"
+			text: "Clear all"
+			onClicked: Notifications.clear()
 		}
 
 		Item {
