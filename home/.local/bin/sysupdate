@@ -466,14 +466,6 @@ if command -v desktop-check >/dev/null 2>&1 && ! check_out=$(desktop-check 2>&1)
     notify dialog-warning critical "Something stopped working" "$(printf '%s\n' "${broken[@]}")"
 fi
 
-# Packages with a workaround for their bug here (README, Workarounds): an update may have fixed it.
-if [ -f "$PACMAN_LOG" ] && [ "$pacman_log_start" -gt 0 ]; then
-    while IFS= read -r pkg; do
-        attention+=("$pkg updated: retest its workarounds (README, Workarounds)")
-    done < <(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
-        sed -nE 's/.*\[ALPM\] upgraded (hyprland|wireplumber|nvidia-utils) \(.*/\1/p' | sort -u)
-fi
-
 reboot_reasons=()
 if [ ! -d "/usr/lib/modules/$(uname -r)" ]; then
     reboot_reasons+=("the running kernel $(uname -r) is gone")
