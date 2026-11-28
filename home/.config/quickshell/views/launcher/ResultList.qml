@@ -23,9 +23,12 @@ SelectList {
 	property string armedText: ""
 	readonly property int headingHeight: 22
 	property int tilesPerRow: 6
-	// An app's tile: the icon, its name on one line under it, both in the middle.
+	// An app's tile: the icon, its name on up to tileLines lines under it, both in the middle.
+	property int tileLines: 1
 	readonly property int tileIcon: 56
-	readonly property int tileContent: tileIcon + 8 + Math.ceil(tileFont.height)
+	readonly property int tileGap: tileLines > 1 ? 6 : 8
+	readonly property real tileLineHeight: tileLines > 1 ? 0.9 : 1
+	readonly property int tileContent: tileIcon + tileGap + tileLines * Math.ceil(tileFont.height * tileLineHeight)
 	property int tileHeight: tileContent + 32
 	FontMetrics {
 		id: tileFont
@@ -231,11 +234,14 @@ SelectList {
 					StyledText {
 						anchors.horizontalCenter: parent.horizontalCenter
 						readonly property bool armed: list.armedId !== "" && tile.modelData.armId === list.armedId
-						y: tile.modelData.thumb ? parent.height - 32 : Math.round((list.tileHeight - 6 - list.tileContent) / 2) + list.tileIcon + 8
+						y: tile.modelData.thumb ? parent.height - 32 : Math.round((list.tileHeight - 6 - list.tileContent) / 2) + list.tileIcon + list.tileGap
 						width: parent.width - 12
 						horizontalAlignment: Text.AlignHCenter
 						font.pixelSize: Theme.fontSizeSmall
 						color: armed ? Theme.warning : tile.modelData.subtitle ? Theme.accentBlue : Theme.textMain
+						wrapMode: list.tileLines > 1 ? Text.Wrap : Text.NoWrap
+						maximumLineCount: list.tileLines
+						lineHeight: list.tileLineHeight
 						elide: Text.ElideRight
 						textFormat: Text.PlainText
 						// The second press's warning in place of the name.

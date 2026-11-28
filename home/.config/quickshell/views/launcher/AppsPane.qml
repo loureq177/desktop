@@ -30,7 +30,8 @@ LauncherPane {
 		id: tileRoom
 		readonly property int headings: pane.rows.some(r => r.heading === "frequent") ? 2 : 0
 		readonly property int space: Theme.listHeight - headings * list.headingHeight
-		readonly property int rows: Math.max(1, Math.round(space / (list.tileContent + 32)))
+		// A name's second line takes the tile's padding, not a row.
+		readonly property int rows: Math.max(1, Math.round(space / (list.tileContent + 20)))
 	}
 	// The most used apps' tiles, picked: Left and Right go among them.
 	grid: q === "" && list.items[list.currentIndex]?.tiles !== undefined
@@ -227,6 +228,7 @@ LauncherPane {
 		armedId: removal.armed
 		armedText: "Delete again to hide"
 		tileHeight: Math.floor(tileRoom.space / tileRoom.rows)
+		tileLines: 2
 	}
 
 	readonly property var rows: {
