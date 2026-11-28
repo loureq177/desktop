@@ -4,7 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
 
-// What the settings list can change: the screens (displays.lua), audio, the look (apply-ui),
+// What the settings list can change: the screens (displays.lua), the look (apply-ui),
 // the shell's own (Prefs), hypridle's times (idle.conf) and Hyprland's options (settings.lua);
 // kind is bool, int, float, enum, text or color.
 Singleton {
@@ -42,9 +42,8 @@ Singleton {
 	// (curated, uiMeta) is in Advanced, by Hyprland's section.
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
-		{ key: "sound", label: "Sound", icon: "volume-2", desc: "Output and input devices, volume and mute" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar clock", desc: "Top bar, clock, weather, night light, Focus and hidden apps", subs: ["Top bar", "Clock", "Weather", "Night light", "Focus", "Launcher"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar clock", desc: "Top bar, clock, weather, night light and hidden apps", subs: ["Top bar", "Clock", "Weather", "Night light", "Launcher"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
@@ -394,28 +393,6 @@ Singleton {
 		}, arrangementEntry).concat(root.monitors.some(m => builtIn(m)) ? [] : brightness({ name: "eDP" }));
 	}
 
-	readonly property var audioEntries: {
-		var common = { source: "audio", group: "Sound", section: "sound", desc: "", keywords: "audio" };
-		var device = (name, sinks, node, icon) => Object.assign({}, common, {
-			id: "audio:" + name, name: name, label: name, sub: "Devices", kind: "enum", stepless: true, icon: icon,
-			value: node?.id ?? -1, choices: Audio.devices(sinks), apply: v => Audio.choose(v)
-		});
-		var level = (name, value, icon, apply) => Object.assign({}, common, {
-			id: "audio:" + name, name: name, label: name, sub: "Levels", kind: "int", unit: "%", min: 0, max: 100, step: 2, icon: icon, value: value, apply: apply
-		});
-		var mute = (name, value, apply, icon) => Object.assign({}, common, {
-			id: "audio:" + name, name: name, label: name, sub: "Levels", kind: "bool", icon: icon, value: value, apply: apply
-		});
-		return [
-			Object.assign(device("Output", true, Audio.sink, "speaker"), { desc: "Where the sound plays" }),
-			Object.assign(device("Input", false, Audio.source, "mic"), { desc: "The microphone in use" }),
-			level("Output volume", Audio.volume, "volume-2", v => Audio.setVolume(v)),
-			mute("Output muted", Audio.muted, () => Audio.toggleMute(), "volume-x"),
-			level("Input volume", Audio.inputVolume, "mic", v => Audio.setInputVolume(v)),
-			mute("Input muted", Audio.inputMuted, () => Audio.toggleInputMute(), "mic-off")
-		];
-	}
-
 	readonly property var prefEntries: {
 		var entry = (key, sub, label, desc, icon, extra) => Object.assign({
 			id: "pref:" + key, source: "pref", key: key, name: label, section: "desktop", sub: sub, group: "Desktop › " + sub,
@@ -427,9 +404,7 @@ Singleton {
 			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
 			entry("clockWeekday", "Clock", "Day of the week", "Before the date: Wed 4 Nov", "calendar", { keywords: "date" }),
 			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
-				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" }),
-			entry("focusWallpaper", "Focus", "Hide the wallpaper", "While Focus is on: less to look at", "image", { keywords: "dnd do not disturb" }),
-			entry("focusDim", "Focus", "Dim other windows", "While Focus is on: the one in use stands out", "contrast", { keywords: "dnd do not disturb" })
+				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" })
 		];
 	}
 
@@ -548,7 +523,7 @@ Singleton {
 		apply: () => Commands.script("battery-care")
 	}] : [])
 
-	readonly property var entries: displayEntries.concat(audioEntries, wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
+	readonly property var entries: displayEntries.concat(wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
 	// The value as the list shows it.
 	function display(e: var): string {

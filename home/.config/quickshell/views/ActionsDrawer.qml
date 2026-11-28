@@ -5,14 +5,14 @@ import QtQuick
 import QtQuick.Layouts
 
 // Volume, brightness and the switches of the desktop, with a page of their
-// own for Wi-Fi, Bluetooth, the night light and Focus.
+// own for the sound, Wi-Fi, Bluetooth, the night light and Focus.
 Drawer {
 	id: win
 
 	name: "actions"
-	// "main", or the page of one tile ("wifi", "bluetooth", "nightlight", "focus").
+	// "main", or the page of the volume or of one tile ("sound", "wifi", "bluetooth", "nightlight", "focus").
 	property string subView: "main"
-	readonly property var pages: ({ main: mainPage, wifi: wifiPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage })
+	readonly property var pages: ({ main: mainPage, sound: soundPage, wifi: wifiPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage })
 	contentHeight: pages[subView].implicitHeight
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
@@ -67,6 +67,49 @@ Drawer {
 	onOnBrightnessChanged: if (!onBrightness) briAdjusted = false
 	onBriAdjustedChanged: Brightness.hold("actions", briAdjusted)
 	Component.onDestruction: Brightness.hold("actions", false)
+
+	// A reading at the top; with `run`, a switch lit while `active`.
+	component Status: Rectangle {
+		id: status
+		default property alias content: statusRow.data
+		property var run: null
+		property bool active: false
+		property string key: ""
+
+		implicitWidth: statusRow.implicitWidth + 20 + (key !== "" ? 12 : 0)
+		implicitHeight: 30
+		radius: Theme.roundingElement
+		color: active ? Theme.tint(Theme.accentBlue) : statusArea.containsMouse ? Theme.track : Theme.raised
+		border.color: active ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
+		border.width: Theme.hairline
+
+		Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+		MouseArea {
+			id: statusArea
+			anchors.fill: parent
+			enabled: status.run !== null
+			hoverEnabled: true
+			cursorShape: Qt.PointingHandCursor
+			onClicked: status.run()
+		}
+
+		HotkeyHint {
+			anchors.right: parent.right
+			anchors.bottom: parent.bottom
+			anchors.rightMargin: 6
+			anchors.bottomMargin: 2
+			key: status.key
+			lit: statusArea.containsMouse
+		}
+
+		Row {
+			id: statusRow
+			x: 10
+			anchors.verticalCenter: parent.verticalCenter
+			spacing: 7
+		}
+	}
 
 	// A switch, a page, or both: the badge flips the switch, the rest opens the page;
 	// `command` fills it in from Commands.
@@ -224,7 +267,7 @@ Drawer {
 		focus: true
 		visible: win.subView === "main"
 
-		// Enter clicks the tile, Space its badge, O opens its page; the volume as a tile: Enter is Settings › Sound,
+		// Enter clicks the tile, Space its badge, O opens its page; the volume as a tile: Enter is its page,
 		// Space mutes. A letter = Enter, Shift + letter = Space; only moves repeat.
 		Keys.onPressed: event => {
 			var moves = [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L, Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right];
@@ -274,6 +317,10 @@ Drawer {
 					briRow.pageRequested();
 					break;
 				}
+				if (event.key === Qt.Key_A) {
+					awakeChip.run();
+					break;
+				}
 				tile = win.tiles.find(t => t.key !== "" && event.key === t.key.charCodeAt(0));
 				if (!tile)
 					return;
@@ -281,6 +328,68 @@ Drawer {
 				(event.modifiers & Qt.ShiftModifier) ? tile.flip() : tile.open();
 			}
 			event.accepted = true;
+		}
+
+		// The battery and how long it lasts, the memory in use, and Keep awake.
+		RowLayout {
+			Layout.fillWidth: true
+			spacing: 8
+
+			Status {
+				visible: Battery.present
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					text: [Battery.percent + "%", Battery.onBattery ? Battery.duration(Battery.device?.timeToEmpty ?? 0)
+						: Battery.charging ? Battery.duration(Battery.device?.timeToFull ?? 0) : ""].filter(t => t !== "").join(" · ")
+					mono: true
+					font.pixelSize: Theme.fontSizeSmall
+					font.bold: true
+				}
+			}
+
+			Status {
+				visible: Memory.percent >= 0
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					name: "memory-stick"
+					color: Memory.percent >= 90 ? Theme.critical : Memory.percent >= 75 ? Theme.warning : Theme.textDim
+				}
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					text: Memory.percent + "%"
+					mono: true
+					font.pixelSize: Theme.fontSizeSmall
+					font.bold: true
+				}
+			}
+
+			Item {
+				Layout.fillWidth: true
+			}
+
+			Status {
+				id: awakeChip
+				readonly property var cmd: Commands.get("awake")
+				active: cmd?.active ?? false
+				run: () => cmd?.run()
+				key: "A"
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					name: "coffee"
+					color: awakeChip.active ? Theme.accentBlue : Theme.textDim
+				}
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					text: "Keep awake"
+					font.pixelSize: Theme.fontSizeSmall
+					font.bold: true
+				}
+			}
 		}
 
 		SliderRow {
@@ -297,9 +406,9 @@ Drawer {
 			onSelectRequested: win.navRow = 0
 			onIconClicked: Audio.toggleMute()
 			onScrubbed: v => Audio.setVolume(v)
-			// Devices and the microphone live in Settings.
-			pageName: "Sound settings"
-			onPageRequested: Panels.open("launcher", "settings:sound")
+			// Devices and the microphone.
+			pageName: "Sound"
+			onPageRequested: win.subView = "sound"
 		}
 
 		SliderRow {
@@ -317,7 +426,7 @@ Drawer {
 				Brightness.setPercent(v);
 			}
 			pageName: "Display settings"
-			onPageRequested: Panels.open("launcher", "settings:displays")
+			onPageRequested: Panels.open("launcher", "settings:displays:actions")
 		}
 
 		GridLayout {
@@ -362,12 +471,14 @@ Drawer {
 					: !active && Notifications.sharing ? "Screen shared" : ""
 				page: "focus"
 			}
-
-			Tile {
-				key: "A"
-				command: "awake"
-			}
 		}
+	}
+
+	SoundSubView {
+		id: soundPage
+		anchors.fill: parent
+		visible: win.subView === "sound"
+		onBackRequested: win.subView = "main"
 	}
 
 	NightLightSubView {

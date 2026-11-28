@@ -810,13 +810,37 @@ PanelWindow {
 				onActivated: Commands.run("record")
 			}
 
+			// A call: the microphone, red while it is on, a click mutes it for every app; the camera and the screen while shared.
 			Pill {
-				shown: Modes.screencasts > 0 && !Modes.listingWindows
-				interactive: false
-				icon: "screen-share"
-				textColor: Theme.accentPurple
-				tone: Theme.accentPurple
-				isActive: true
+				id: callPill
+				readonly property bool live: Audio.micInUse && !Audio.inputMuted
+				shown: Modes.inCall
+				custom: true
+				isActive: live || Modes.camera || Notifications.sharing
+				tone: live ? Theme.critical : Theme.accentPurple
+				interactive: Audio.micInUse
+				onActivated: Audio.toggleCallMute()
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					visible: Audio.micInUse
+					name: Audio.inputMuted ? "mic-off" : "mic"
+					color: callPill.live ? Theme.critical : Theme.textDim
+				}
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					visible: Modes.camera
+					name: "webcam"
+					color: Theme.accentPurple
+				}
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					visible: Notifications.sharing
+					name: "screen-share"
+					color: Theme.accentPurple
+				}
 			}
 
 			Pill {

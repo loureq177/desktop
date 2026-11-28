@@ -31,7 +31,7 @@ FocusScope {
 		} else if (key === Qt.Key_Space || key === Qt.Key_N) {
 			event.isAutoRepeat || Modes.toggleNightLight();
 		} else if (key === Qt.Key_O) {
-			event.isAutoRepeat || Panels.open("launcher", "settings:desktop");
+			event.isAutoRepeat || Panels.open("launcher", "settings:desktop:actions/nightlight");
 		} else if (ListNav.back(event)) {
 			root.backRequested();
 		} else {
@@ -75,7 +75,7 @@ FocusScope {
 			onIconClicked: Modes.toggleNightLight()
 			onScrubbed: v => root.setStrength(v)
 			pageName: "Night light schedule"
-			onPageRequested: Panels.open("launcher", "settings:desktop")
+			onPageRequested: Panels.open("launcher", "settings:desktop:actions/nightlight")
 		}
 	}
 }

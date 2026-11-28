@@ -33,7 +33,7 @@ ModalWindow {
 		function onOpened(name, mode) {
 			if (name !== "launcher")
 				return;
-			// "settings:sound": a list, and a page of it.
+			// "settings:displays": a list, and a page of it; "settings:displays:actions" goes back to Actions.
 			var parts = (mode || "").split(":");
 			var next = root.panes[parts[0]] ? parts[0] : "apps";
 			// Another list in the open window: its contents fade in.
@@ -48,6 +48,10 @@ ModalWindow {
 			root.pane.opened();
 			if (parts[1] && root.pane.openSection)
 				root.pane.openSection(parts[1]);
+			if (root.pane === settings) {
+				settings.origin = parts[2] ?? "";
+				settings.originSection = parts[1] ?? "";
+			}
 		}
 	}
 

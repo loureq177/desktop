@@ -110,13 +110,22 @@ LauncherPane {
 		leave();
 	}
 
+	// The panel a page was opened from ("actions/nightlight"), where Esc on that page goes.
+	property string origin: ""
+	property string originSection: ""
+
 	function back(): bool {
-		if (mode !== "browse")
+		if (mode !== "browse") {
 			leave();
-		else if (section !== "")
+		} else if (origin !== "" && section === originSection) {
+			var to = origin.split("/");
+			origin = "";
+			Panels.open(to[0], to[1]);
+		} else if (section !== "") {
 			openSection("");
-		else
+		} else {
 			return false;
+		}
 		return true;
 	}
 
@@ -247,6 +256,8 @@ LauncherPane {
 
 	// Quick jumps to network & Bluetooth pages when searching Settings.
 	readonly property var actionLinks: [
+		{ label: "Sound", subtitle: "Actions › Sound", lineIcon: "volume-2", chevron: true, keywords: "audio output input speakers headphones microphone mic", run: () => { Panels.open("actions", "sound"); return false; } },
+		{ label: "Focus", subtitle: "Actions › Focus", lineIcon: "bell-off", chevron: true, keywords: "dnd do not disturb wallpaper black dim", run: () => { Panels.open("actions", "focus"); return false; } },
 		{ label: "Wi-Fi", subtitle: "Actions › Wi-Fi", lineIcon: "wifi", chevron: true, keywords: "wifi wireless internet network", run: () => { Panels.open("actions", "wifi"); return false; } },
 		{ label: "Bluetooth", subtitle: "Actions › Bluetooth", lineIcon: "bluetooth", chevron: true, keywords: "bluetooth headphones devices pair", run: () => { Panels.open("actions", "bluetooth"); return false; } }
 	]

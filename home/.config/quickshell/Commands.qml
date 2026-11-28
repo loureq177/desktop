@@ -82,6 +82,8 @@ Singleton {
 			{ id: "batterycare", group: "modes", name: "Battery care", desc: "Stops charging short of full", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "charge limit", run: () => script("battery-care") }
 		] : []),
 
+		{ id: "sound", group: "connections", name: "Sound", desc: "Output, microphone", icon: "volume-2", keywords: "audio speakers headphones input", run: () => open("actions", "sound") },
+		{ id: "mic", group: "connections", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
 		{ id: "wifi", group: "connections", name: "Wi-Fi", icon: "wifi", keywords: "wifi internet", run: () => open("actions", "wifi") },
 		{ id: "bluetooth", group: "connections", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
 

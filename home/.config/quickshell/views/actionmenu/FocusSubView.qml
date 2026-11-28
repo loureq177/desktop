@@ -5,7 +5,7 @@ import "."
 import QtQuick
 import QtQuick.Layouts
 
-// How long Focus stays on: a pick turns it on and goes back.
+// How long Focus stays on: a pick turns it on and goes back. Under it, what Focus changes besides.
 FocusScope {
 	id: root
 
@@ -39,7 +39,56 @@ FocusScope {
 		root.backRequested();
 	}
 
+	function flip(key: string): void {
+		Prefs.set(key, !Prefs.values[key]);
+	}
+
 	implicitHeight: column.implicitHeight
+
+	component Option: Rectangle {
+		id: option
+
+		property string key: ""
+		property string text: ""
+		property string hotkey: ""
+
+		Layout.fillWidth: true
+		Layout.preferredHeight: Theme.rowHeightDrawer
+		radius: Theme.roundingElement
+		color: area.containsMouse ? Theme.hoverBg : "transparent"
+
+		MouseArea {
+			id: area
+			anchors.fill: parent
+			hoverEnabled: true
+			cursorShape: Qt.PointingHandCursor
+			onClicked: root.flip(option.key)
+		}
+
+		RowLayout {
+			anchors.fill: parent
+			anchors.leftMargin: 12
+			anchors.rightMargin: 4
+			spacing: 10
+
+			StyledText {
+				Layout.fillWidth: true
+				text: option.text
+				elide: Text.ElideRight
+			}
+
+			HotkeyHint {
+				key: option.hotkey
+			}
+
+			Toggle {
+				on: Prefs.values[option.key]
+				tone: Theme.warning
+				interactive: true
+				onToggled: root.flip(option.key)
+			}
+		}
+	}
 	onVisibleChanged: {
 		if (visible) {
 			now = Date.now();
@@ -57,6 +106,8 @@ FocusScope {
 	Keys.onPressed: event => {
 		if (event.key === Qt.Key_Space || event.key === Qt.Key_F) {
 			event.isAutoRepeat || (Notifications.dnd = !Notifications.dnd);
+		} else if (event.key === Qt.Key_W || event.key === Qt.Key_D) {
+			event.isAutoRepeat || root.flip(event.key === Qt.Key_W ? "focusWallpaper" : "focusDim");
 		} else if (ListNav.back(event)) {
 			root.backRequested();
 		} else {
@@ -137,6 +188,24 @@ FocusScope {
 					}
 				}
 			}
+		}
+
+		Rectangle {
+			Layout.fillWidth: true
+			Layout.preferredHeight: 1
+			color: Theme.border
+		}
+
+		Option {
+			key: "focusWallpaper"
+			text: "Black wallpaper"
+			hotkey: "W"
+		}
+
+		Option {
+			key: "focusDim"
+			text: "Dim other windows"
+			hotkey: "D"
 		}
 	}
 }

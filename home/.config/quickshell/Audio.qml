@@ -16,6 +16,10 @@ Singleton {
 	readonly property int volume: Math.round(Math.min(1, sink?.audio?.volume ?? 0) * 100)
 	readonly property bool inputMuted: source?.audio?.muted ?? false
 	readonly property int inputVolume: Math.round(Math.min(1, source?.audio?.volume ?? 0) * 100)
+	// Apps listening to the microphone: a call. Dictation (pw-record) and the recording's loopback aside.
+	readonly property bool micInUse: micLinks.linkGroups.some(g => g.target?.isStream && !/^pw-record$|loopback/.test(g.target.name))
+	// Muted from the call's pill: on again once the call ends, so dictation hears it.
+	property bool mutedForCall: false
 	readonly property string icon: muted ? "volume-x" : volume <= 1 ? "volume" : volume <= 50 ? "volume-1" : "volume-2"
 	// How loud the microphone is while dictating, 0..1: from a quiet room (-30 dB) to -6 dB.
 	// Quickshell's peak is the sample's cube root, 0.32 and 0.8 here.
@@ -43,6 +47,34 @@ Singleton {
 	function toggleInputMute(): void {
 		if (source?.audio)
 			source.audio.muted = !source.audio.muted;
+	}
+
+	function toggleCallMute(): void {
+		mutedForCall = !inputMuted;
+		toggleInputMute();
+	}
+
+	onMicInUseChanged: {
+		if (micInUse)
+			callEnd.stop();
+		else if (mutedForCall)
+			callEnd.restart();
+	}
+
+	// An app may close its stream and open another: the call ends after a pause.
+	Timer {
+		id: callEnd
+		interval: 3000
+		onTriggered: {
+			if (root.mutedForCall && root.inputMuted)
+				root.toggleInputMute();
+			root.mutedForCall = false;
+		}
+	}
+
+	PwNodeLinkTracker {
+		id: micLinks
+		node: root.source
 	}
 
 	// The output or the input, by the node's id.

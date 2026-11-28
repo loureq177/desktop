@@ -21,6 +21,10 @@ Singleton {
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
 	property int screencasts: 0
+	// An app holding the camera open, two looks in a row (a browser opens it a moment to list it).
+	// Nothing tells when, so it is looked for only during a call.
+	property bool camera: false
+	readonly property bool inCall: Audio.micInUse || Notifications.sharing
 	// The launcher's list of windows captures them, which is no sharing. Hyprland calls a
 	// capture over half a second after its last frame, so that long past the list too.
 	readonly property bool listingWindows: windowsOpen || windowsLeft.running
@@ -124,6 +128,30 @@ Singleton {
 	Timer {
 		id: timerTick
 		onTriggered: root.tickTimer()
+	}
+
+	Timer {
+		running: root.inCall
+		interval: 2000
+		repeat: true
+		triggeredOnStart: true
+		onTriggered: cameraLook.running = true
+		onRunningChanged: {
+			if (!running) {
+				cameraLook.seen = 0;
+				root.camera = false;
+			}
+		}
+	}
+
+	Process {
+		id: cameraLook
+		property int seen: 0
+		command: ["sh", "-c", "fuser -s /dev/video*"]
+		onExited: code => {
+			seen = code === 0 ? seen + 1 : 0;
+			root.camera = root.inCall && seen >= 2;
+		}
 	}
 
 	Timer {

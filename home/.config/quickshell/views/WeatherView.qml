@@ -133,7 +133,7 @@ Drawer {
 						anchors.margins: -4
 						hoverEnabled: true
 						cursorShape: Qt.PointingHandCursor
-						onClicked: Panels.open("launcher", "settings:desktop")
+						onClicked: Panels.open("launcher", "settings:desktop:weather")
 					}
 				}
 
