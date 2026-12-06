@@ -368,10 +368,10 @@ SelectList {
 						Image {
 							anchors.fill: parent
 							source: tile.modelData.thumb ?? ""
-							sourceSize.width: width * 2
-							sourceSize.height: height * 2
+							sourceSize: Qt.size(640, 360)
 							fillMode: Image.PreserveAspectCrop
 							asynchronous: true
+							mipmap: true
 						}
 
 						Rectangle {
@@ -458,18 +458,24 @@ SelectList {
 			spacing: 12
 
 			Item {
-				Layout.preferredWidth: row.modelData.thumb ? Theme.rowIcon * 16 / 9 : Theme.rowIcon
+				Layout.preferredWidth: row.modelData.thumb ? Math.round(Theme.rowIcon * 16 / 9) : Theme.rowIcon
 				Layout.preferredHeight: Theme.rowIcon
 
-				// A picture to pick (a wallpaper), small and decoded small.
-				Image {
+				// A picture to pick (a wallpaper), cached at 640x360 and mipmapped for sharp downscaling.
+				ClippingRectangle {
 					visible: !!row.modelData.thumb
 					anchors.fill: parent
-					source: row.modelData.thumb ?? ""
-					sourceSize.width: width * 2
-					sourceSize.height: height * 2
-					fillMode: Image.PreserveAspectCrop
-					asynchronous: true
+					radius: Theme.roundingSubtle
+					color: Theme.glass(Theme.bgCard)
+
+					Image {
+						anchors.fill: parent
+						source: row.modelData.thumb ?? ""
+						sourceSize: Qt.size(640, 360)
+						fillMode: Image.PreserveAspectCrop
+						asynchronous: true
+						mipmap: true
+					}
 				}
 
 				Rectangle {

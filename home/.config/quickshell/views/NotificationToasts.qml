@@ -130,8 +130,32 @@ PanelWindow {
 				}
 
 				// Not view transitions: an `add` one stops the view placing the card, a `remove` one
-				// is skipped for the top card (the view's bounds move first).
-				Component.onCompleted: enter.start()
+				// is skipped for the top card (the view's bounds move first). Hold the slide briefly
+				// while a screenshot decodes so the card arrives already at full size.
+				property bool entered: false
+				function startEnter(): void {
+					if (entered)
+						return;
+					entered = true;
+					enterWait.stop();
+					enter.start();
+				}
+				opacity: 0
+				Component.onCompleted: {
+					if (card.pictureLoading)
+						enterWait.start();
+					else
+						startEnter();
+				}
+				onPictureLoadingChanged: {
+					if (!pictureLoading)
+						startEnter();
+				}
+				Timer {
+					id: enterWait
+					interval: 200
+					onTriggered: card.startEnter()
+				}
 				ParallelAnimation {
 					id: enter
 					NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
@@ -140,6 +164,7 @@ PanelWindow {
 
 				// Kept in its place till it has gone: then the others close up.
 				ListView.onRemove: {
+					enterWait.stop();
 					enter.stop();
 					// Cut by the bottom: gone at once, not a cut card fading out.
 					if (card.y + card.height > win.room)

@@ -167,7 +167,7 @@ Singleton {
 		if (!stem)
 			return "";
 		var found = Theme.wallpapers.find(p => p.replace(/^.*\//, "").replace(/\.[^.]*$/, "") === stem);
-		return found ? "file://" + found.split("/").map(encodeURIComponent).join("/") : "";
+		return found ? Theme.wallpaperThumbUrl(found) : "";
 	}
 
 	readonly property var uiEntries: uiValues.map(v => {
@@ -439,7 +439,7 @@ Singleton {
 		id: "wallpaper", source: "wallpaper", name: "Wallpaper", section: "appearance", sub: "Wallpaper", group: "Appearance › Wallpaper",
 		label: "Wallpaper", icon: "image", kind: "enum", value: Theme.wallpaperPath, keywords: "background picture",
 		desc: "Your own go in ~/Pictures/Wallpapers",
-		choices: Theme.wallpapers.map(p => ({ label: p.split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_]/g, " "), value: p, thumb: "file://" + p })),
+		choices: Theme.wallpapers.map(p => ({ label: p.split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_]/g, " "), value: p, thumb: Theme.wallpaperThumbUrl(p) })),
 		apply: v => Theme.setWallpaper(v)
 	}]
 

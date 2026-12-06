@@ -241,16 +241,17 @@ LauncherPane {
 		property Timer searchSoon: Timer {
 			interval: 60
 			onTriggered: {
-				if (fd.running) {
+				if (fdProc.running) {
 					files.killed = true;
-					fd.running = false;
+					fdProc.running = false;
 				} else {
-					fd.search();
+					fdProc.search();
 				}
 			}
 		}
 
 		property Process fd: Process {
+			id: fdProc
 			property string word: ""
 
 			function search(): void {
@@ -277,7 +278,7 @@ LauncherPane {
 
 			stdout: StdioCollector {
 				onStreamFinished: {
-					if (fd.word !== files.wanted)
+					if (fdProc.word !== files.wanted)
 						return;
 					var prefix = files.home + "/";
 					files.paths = this.text.split("\n").filter(l => l !== "").map(p => {
@@ -288,7 +289,7 @@ LauncherPane {
 						var hidden = parts.slice(0, -1).some(x => x.startsWith("."));
 						return { full: full, rel: rel, low: rel.toLowerCase(), name: parts[parts.length - 1], depth: parts.length, folder: folder, hidden: hidden };
 					});
-					files.found = fd.word;
+					files.found = fdProc.word;
 				}
 			}
 		}

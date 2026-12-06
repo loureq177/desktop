@@ -147,10 +147,19 @@ Singleton {
 
 	// --- Wallpaper state (~/.cache/wallpaper/current & `wallpaper` CLI) ------
 	property string wallpaperPath: ""
-	readonly property string wallpaperUrl: wallpaperPath === "" ? "" : "file://" + wallpaperPath.split("/").map(encodeURIComponent).join("/")
+	readonly property string wallpaperUrl: fileUrl(wallpaperPath)
 	readonly property string wallpaperName: wallpaperPath.replace(/^.*\//, "").replace(/\.[^.]*$/, "")
 	property var wallpapers: []
+	property var wallpaperThumbs: ({})
 	signal wallpaperSwitched()
+
+	function fileUrl(path: string): string {
+		return path === "" ? "" : "file://" + path.split("/").map(encodeURIComponent).join("/");
+	}
+
+	function wallpaperThumbUrl(path: string): string {
+		return fileUrl(wallpaperThumbs[path] || path);
+	}
 
 	function refreshWallpapers(): void {
 		if (!wallpaperListProc.running)
@@ -169,9 +178,22 @@ Singleton {
 
 	Process {
 		id: wallpaperListProc
-		command: [Commands.bin + "wallpaper", "list"]
+		command: [Commands.bin + "wallpaper", "thumbs"]
 		stdout: StdioCollector {
-			onStreamFinished: theme.wallpapers = this.text.split("\n").filter(l => l !== "")
+			onStreamFinished: {
+				var list = [];
+				var thumbs = {};
+				for (var line of this.text.split("\n")) {
+					if (line === "")
+						continue;
+					var tab = line.indexOf("\t");
+					var orig = tab >= 0 ? line.slice(0, tab) : line;
+					list.push(orig);
+					thumbs[orig] = tab >= 0 ? line.slice(tab + 1) : orig;
+				}
+				theme.wallpaperThumbs = thumbs;
+				theme.wallpapers = list;
+			}
 		}
 	}
 

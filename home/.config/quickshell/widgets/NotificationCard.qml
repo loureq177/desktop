@@ -40,10 +40,13 @@ Rectangle {
 
 	readonly property string picSource: pictureUrl(image) || pictureUrl(appIcon)
 	readonly property bool hasPicture: picSource !== "" && picImg.status !== Image.Error
-	readonly property real picAspect: picImg.status === Image.Ready && picImg.implicitHeight > 0 ? picImg.implicitWidth / picImg.implicitHeight : 1
+	readonly property bool pictureLoading: picSource !== "" && picImg.status === Image.Loading
+	// Synced imperatively from picImg.sourceSize so switching fillMode never loops bigPicture.
+	property size picNatural: Qt.size(0, 0)
+	readonly property real picAspect: picNatural.height > 0 ? picNatural.width / picNatural.height : 1
 	// A screenshot, wide or tall, shows whole below the text; avatars stay a 64px square beside it.
-	readonly property bool bigPicture: hasPicture && picImg.status === Image.Ready && (picAspect >= 1.2 || Math.max(picImg.implicitWidth, picImg.implicitHeight) > 256)
-	readonly property int sidePicSize: hasPicture && !bigPicture ? 64 : 0
+	readonly property bool bigPicture: hasPicture && picNatural.width > 0 && (picAspect >= 1.2 || Math.max(picNatural.width, picNatural.height) > 256)
+	readonly property int sidePicSize: hasPicture && picNatural.width > 0 && !bigPicture ? 64 : 0
 
 	signal activated()
 	signal dismissed()
@@ -206,7 +209,7 @@ Rectangle {
 
 	// Single decoded Image: sits beside the text as a 64px avatar, or fills bigSlot for screenshots.
 	ClippingRectangle {
-		visible: root.hasPicture
+		visible: root.hasPicture && root.picNatural.width > 0
 		x: root.bigPicture ? bodyCol.x + bigSlot.x : Theme.notifPadH
 		y: root.bigPicture ? bodyCol.y + bigSlot.y : Theme.notifPadV
 		width: root.bigPicture ? bigSlot.width : 64
@@ -218,10 +221,18 @@ Rectangle {
 			id: picImg
 			anchors.fill: parent
 			source: root.picSource
-			fillMode: root.bigPicture ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+			// bigSlot matches picAspect exactly, so Crop fits screenshots whole too without switching fillMode.
+			fillMode: Image.PreserveAspectCrop
 			asynchronous: true
-			cache: false
+			// Share decoded file-backed previews between toast and center; keep transient qsimage uncached.
+			cache: !root.picSource.startsWith("image://")
 			mipmap: true
+			function syncNatural(): void {
+				root.picNatural = status === Image.Ready ? sourceSize : Qt.size(0, 0);
+			}
+			onStatusChanged: syncNatural()
+			onSourceChanged: syncNatural()
+			Component.onCompleted: syncNatural()
 		}
 	}
 

@@ -5,6 +5,7 @@ WALL_DIR="${WALL_DIR:-$HOME/Pictures/Wallpapers}"
 # The ones the desktop comes with.
 SYSTEM_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/wallpapers"
 STATE_FILE="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper/current"
+THUMB_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/wallpaper/thumbs"
 DEFAULT_WALLPAPER="$WALL_DIR/hyprland.webp"
 [[ -f "$DEFAULT_WALLPAPER" ]] || DEFAULT_WALLPAPER="$SYSTEM_DIR/hyprland.webp"
 
@@ -66,9 +67,92 @@ set_path() {
     apply "$1"
 }
 
+# Print "path<TAB>thumb" for each wallpaper, caching 640x360 Lanczos JPEGs
+# under THUMB_DIR (keyed by device, inode, mtime and size) and pruning stale ones.
+cleanup_tmp() {
+    rm -f "$THUMB_DIR/.tmp.$$."* 2>/dev/null || true
+}
+
+thumbs() {
+    local -a files=()
+    mapfile -t files < <(list_files)
+    ((${#files[@]} > 0)) || return 0
+
+    if ! command -v ffmpeg >/dev/null 2>&1; then
+        local f
+        for f in "${files[@]}"; do
+            printf '%s\t%s\n' "$f" "$f"
+        done
+        return 0
+    fi
+
+    mkdir -p "$THUMB_DIR"
+    trap cleanup_tmp EXIT
+
+    local -a keys=()
+    mapfile -t keys < <(stat -L -c '%d-%i-%Y-%s' "${files[@]}" 2>/dev/null || true)
+    if ((${#keys[@]} != ${#files[@]})); then
+        local f
+        for f in "${files[@]}"; do
+            printf '%s\t%s\n' "$f" "$f"
+        done
+        return 0
+    fi
+
+    local -A wanted=()
+    local -a missing_idx=()
+    local i key dst
+    for i in "${!files[@]}"; do
+        key="${keys[$i]}"
+        wanted["$key.jpg"]=1
+        dst="$THUMB_DIR/$key.jpg"
+        [[ -s "$dst" ]] || missing_idx+=("$i")
+    done
+
+    if ((${#missing_idx[@]} > 0)); then
+        local running=0 tmp
+        for i in "${missing_idx[@]}"; do
+            dst="$THUMB_DIR/${keys[$i]}.jpg"
+            tmp="$THUMB_DIR/.tmp.$$.$i.jpg"
+            (
+                if ffmpeg -nostdin -v error -y -i "${files[$i]}" \
+                    -vf "scale=640:360:force_original_aspect_ratio=increase:flags=lanczos,crop=640:360" \
+                    -frames:v 1 -q:v 2 "$tmp" 2>/dev/null; then
+                    mv -f "$tmp" "$dst"
+                else
+                    rm -f "$tmp"
+                fi
+            ) &
+            running=$((running + 1))
+            if ((running >= 4)); then
+                wait -n || true
+                running=$((running - 1))
+            fi
+        done
+        wait || true
+    fi
+
+    local existing base
+    for existing in "$THUMB_DIR"/*.jpg; do
+        [[ -e "$existing" ]] || break
+        base="${existing##*/}"
+        [[ -n "${wanted[$base]:-}" ]] || rm -f "$existing"
+    done
+
+    for i in "${!files[@]}"; do
+        dst="$THUMB_DIR/${keys[$i]}.jpg"
+        if [[ -s "$dst" ]]; then
+            printf '%s\t%s\n' "${files[$i]}" "$dst"
+        else
+            printf '%s\t%s\n' "${files[$i]}" "${files[$i]}"
+        fi
+    done
+}
+
 case "${1:-}" in
 init) init ;;
 list) list_files ;;
+thumbs) thumbs ;;
 set) set_path "${2:-}" ;;
-*) die "usage: wallpaper init|list|set PATH" ;;
+*) die "usage: wallpaper init|list|thumbs|set PATH" ;;
 esac

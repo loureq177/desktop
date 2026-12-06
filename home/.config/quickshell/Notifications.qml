@@ -65,7 +65,7 @@ Singleton {
 				nid: r.nid, appName: r.appName, rawApp: r.rawApp, desktopEntry: r.desktopEntry,
 				summary: r.summary, body: r.body, urgency: r.urgency, appIcon: r.appIcon, time: r.time,
 				// A picture sent with the notification is gone with its app.
-				image: r.image.startsWith("image://") ? "" : r.image
+				image: r.image.startsWith("image://qsimage/") ? "" : r.image
 			});
 		}
 		historyFile.setText(JSON.stringify(rows));
