@@ -98,14 +98,23 @@ local function panel_position()
 	return "auto"
 end
 
+local function dpms(action, name)
+	hl.dispatch(hl.dsp.dpms({ action = action, monitor = name }))
+end
+
 -- Applied again only when it changes: a rule for the panel is itself a monitor change.
 local applied = nil
-local function place()
+local function place(closed_override)
 	if laptop == nil then
 		return
 	end
 	local p, others = panel(), externals()
-	local closed = lid_closed()
+	local closed
+	if type(closed_override) == "boolean" then
+		closed = closed_override
+	else
+		closed = lid_closed()
+	end
 	local parked = closed and others[1] ~= nil
 	local position = parked and PARKED or panel_position()
 	if position ~= applied then
@@ -126,13 +135,7 @@ local function place()
 			hl.dispatch(hl.dsp.focus({ monitor = others[1].name }))
 		end
 	end
-	if closed then
-		hl.dispatch(hl.dsp.dpms({ action = "off", monitor = p.name }))
-	end
-end
-
-local function dpms(action, name)
-	hl.dispatch(hl.dsp.dpms({ action = action, monitor = name }))
+	dpms(closed and "off" or "on", p.name)
 end
 
 -- A dock's outputs share one link: turned on together, the second one keeps no picture while
@@ -165,12 +168,10 @@ local function external_names()
 end
 
 -- What brings the screens back (hypridle.conf), all but a panel under a closed lid.
+-- Reconciles parked/open state first so waking from sleep with an open lid unparks eDP too.
 -- With `cycle` (after sleep), external screens cycle off->on one by one instead of racing on/off.
-function M.wake(cycle)
-	local p = panel()
-	if p ~= nil then
-		dpms(lid_closed() and "off" or "on", p.name)
-	end
+function M.wake(cycle, closed_override)
+	place(closed_override)
 	if cycle then
 		reconnect(external_names())
 	else
@@ -271,20 +272,25 @@ end)
 
 -- At the event the monitor is still listed.
 hl.on("monitor.removed", function()
-	hl.timer(place, { timeout = 100, type = "oneshot" })
+	hl.timer(function()
+		place()
+	end, { timeout = 100, type = "oneshot" })
 end)
 
 place()
 -- At login the outputs are still coming up when the session starts.
 hl.on("hyprland.start", function()
-	hl.timer(place, { timeout = 1500, type = "oneshot" })
+	hl.timer(function()
+		place()
+	end, { timeout = 1500, type = "oneshot" })
 end)
 
-hl.bind("switch:on:Lid Switch", place, { locked = true })
+hl.bind("switch:on:Lid Switch", function()
+	place(true)
+end, { locked = true })
 
 hl.bind("switch:off:Lid Switch", function()
-	place()
-	M.wake()
+	M.wake(false, false)
 end, { locked = true })
 
 return M

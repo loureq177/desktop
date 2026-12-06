@@ -197,6 +197,51 @@ do
 	_G.hl.get_windows, _G.hl.get_window, _G.hl.get_config, _G.hl.dispatch = prev_get_windows, prev_get_window, prev_get_config, prev_dispatch
 end
 
+-- Check monitors.lua parks/turns off eDP-1 when lid closes with an external screen,
+-- and unparks + turns DPMS back on when lid opens (never leaving a black screen).
+do
+	local prev_laptop = util.machine.laptop
+	local prev_monitors = mock_monitors
+	local prev_workspaces = mock_workspaces
+	local prev_dispatch = _G.hl.dispatch
+	local prev_mod = package.loaded["hyprland.monitors"]
+	local dpms_calls, moved_ws = {}, {}
+
+	local edp = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = true, disabled = false }
+	local ext = { id = 1, name = "DP-3", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, focused = false, disabled = false }
+	mock_monitors = { edp, ext }
+	mock_workspaces = { { id = 1, name = "1", monitor = edp, windows = 1, special = false } }
+	util.machine.laptop = { output = "eDP-1" }
+	_G.hl.dispatch = function(cmd)
+		if type(cmd) == "table" and type(cmd.args[1]) == "table" then
+			local a = cmd.args[1]
+			if cmd.kind == "dpms" then
+				dpms_calls[a.monitor] = a.action
+			elseif cmd.kind == "workspace.move" then
+				moved_ws[a.workspace] = a.monitor
+			end
+		end
+	end
+
+	package.loaded["hyprland.monitors"] = nil
+	local mon_mod = require("hyprland.monitors")
+	mon_mod.wake(false, true)
+	if mon_mod.parked ~= "eDP-1" or dpms_calls["eDP-1"] ~= "off" or moved_ws[1] ~= "DP-3" then
+		die("monitors.wake(false, true) did not park eDP-1, move workspace, and turn DPMS off")
+	end
+	dpms_calls = {}
+	mon_mod.wake(false, false)
+	if mon_mod.parked ~= nil or dpms_calls["eDP-1"] ~= "on" then
+		die("monitors.wake(false, false) did not unpark eDP-1 and turn DPMS back on")
+	end
+
+	util.machine.laptop = prev_laptop
+	mock_monitors = prev_monitors
+	mock_workspaces = prev_workspaces
+	_G.hl.dispatch = prev_dispatch
+	package.loaded["hyprland.monitors"] = prev_mod
+end
+
 -- Invariant 1: No duplicate keybinds (same submap + mods + key + flags).
 local findings, seen_binds = {}, {}
 local function norm_mods(m)
