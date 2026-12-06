@@ -25,18 +25,17 @@ PanelWindow {
 
 	// Quickshell's own id of the focused one is right, and at once.
 	readonly property int activeWorkspaceId: Hyprland.monitorFor(modelData)?.activeWorkspace?.id ?? -1
-	// Over a fullscreen window only while Bars.peekScreen brings it; it slides down from the edge.
+	// Over a fullscreen window only while Panels.peekScreen brings it; it slides down from the edge.
 	readonly property bool overFullscreen: Hypr.fullscreenOn(modelData)
-	readonly property bool peeking: overFullscreen && Bars.peekScreen === screenName
+	readonly property bool peeking: overFullscreen && Panels.peekScreen === screenName
 	// The bar slides up off the screen and back, as Hyprland moves the window (windows, easeOutQuint).
 	property real shown: !overFullscreen || peeking ? 1 : 0
 	Behavior on shown {
-		NumberAnimation { duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: [0.23, 1, 0.32, 1, 1, 1] }
+		NumberAnimation { duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 	}
 	// A window alone fills the screen below the bar (look.lua). The bar stays on the wallpaper;
 	// in Focus it sits on a band joined to the window.
-	readonly property bool focusLook: Notifications.dnd && Prefs.values.focusWallpaper
-	readonly property bool lone: Theme.fillSingle && Hypr.loneOn(modelData) && focusLook
+	readonly property bool lone: Theme.fillSingle && Hypr.loneOn(modelData) && Notifications.focusWallpaper
 	// The band stays solid while the bar slides: over the lone window, and back over a fullscreen one.
 	property bool peekBand: false
 	onPeekingChanged: {
@@ -56,8 +55,8 @@ PanelWindow {
 			peekBand = false;
 	}
 	onOverFullscreenChanged: {
-		if (!overFullscreen && Bars.peekScreen === screenName)
-			Bars.peekScreen = "";
+		if (!overFullscreen && Panels.peekScreen === screenName)
+			Panels.peekScreen = "";
 		if (!overFullscreen)
 			peekBand = false;
 	}
@@ -85,26 +84,12 @@ PanelWindow {
 	exclusionMode: ExclusionMode.Normal
 	exclusiveZone: Theme.barMarginY + Theme.barHeight - Theme.barGapTrim
 
-	// Hyprland only reports the visible special through events; the monitor
-	// snapshot covers the time before the first one arrives.
-	property var specialEvent: null
-	readonly property string visibleSpecial: String(specialEvent ?? Hyprland.monitorFor(modelData)?.lastIpcObject?.specialWorkspace?.name ?? "").replace(/^special:/, "")
+	readonly property string visibleSpecial: Hypr.visibleSpecialOn(modelData)
 	// Joined first so the list only changes when the set of specials does.
 	readonly property string specialsKey: Hypr.specials
-		.filter(n => Specials.find(n)?.inBar !== false)
+		.filter(n => Prefs.findSpecial(n)?.inBar !== false)
 		.sort()
 		.join("\n")
-
-	Connections {
-		target: Hyprland
-		function onRawEvent(ev) {
-			if (ev.name !== "activespecial")
-				return;
-			var parts = String(ev.data ?? "").split(",");
-			if (parts.pop() === bar.screenName)
-				bar.specialEvent = parts.join(",");
-		}
-	}
 
 	// A click on a module puts the open panel away, unless it is the module's own
 	// (`except`).
@@ -142,40 +127,165 @@ PanelWindow {
 	// The bar has no background of its own, so hover is a tint rather than a solid fill.
 	readonly property color hoverColor: Theme.raisedBg
 
+	component Leaving: Item {
+		id: leavingRoot
+		property var values: []
+		property var shown: []
+		visible: false
+		onValuesChanged: {
+			var gone = shown.filter(v => !values.includes(v));
+			shown = gone.concat(values).sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+			prune.restart();
+		}
+		Timer {
+			id: prune
+			interval: Theme.animFast + 50
+			onTriggered: leavingRoot.shown = leavingRoot.values
+		}
+	}
+
+	component Lit: Item {
+		id: litRoot
+		property bool lit: false
+		property color rest: Theme.textMain
+		property color towards: Theme.textMain
+		property bool halo: false
+		property real level: lit ? 1 : 0
+		default property alias content: holder.data
+		readonly property bool dim: Qt.colorEqual(rest, Theme.textDim)
+		width: holder.childrenRect.width + 4
+		height: holder.childrenRect.height + 4
+		Behavior on level { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+		Item {
+			id: holder
+			x: 2
+			y: 2
+			width: childrenRect.width
+			height: childrenRect.height
+		}
+		layer.enabled: true
+		layer.samplerName: "source"
+		layer.effect: ShaderEffect {
+			property real lift: litRoot.level * (litRoot.dim ? 1 : 0.35)
+			property color towards: litRoot.dim ? litRoot.towards : Theme.textStrong
+			fragmentShader: Qt.resolvedUrl("../shaders/lit.frag.qsb")
+			layer.enabled: litRoot.halo
+			layer.effect: Halo {}
+		}
+	}
+
+	component BatteryIcon: Item {
+		id: batRoot
+		property color color: Battery.color
+		Behavior on color { ColorAnimation { duration: Theme.animFast } }
+		visible: Battery.present
+		width: 28
+		height: 12
+		Rectangle { x: 2; y: 2; width: 21; height: 8; radius: 1; visible: Battery.critical; color: Theme.alpha(Theme.critical, 0.35) }
+		Rectangle { width: 25; height: 12; radius: 3; color: "transparent"; border.width: 1.4; border.color: batRoot.color }
+		Rectangle { x: 26; y: 4; width: 2; height: 4; radius: 1; color: batRoot.color }
+		Rectangle {
+			x: 3; y: 3; width: 19 * Battery.percent / 100; height: 6; radius: 1; color: batRoot.color
+			Behavior on width { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic } }
+		}
+	}
+
+	component BarTip: PopupWindow {
+		id: tipWin
+		required property Item target
+		property bool shown: false
+		property string text: ""
+		property bool up: false
+		property real targetWidth: 0
+		Binding on targetWidth { value: tipWin.target.width; when: tipWin.shown; restoreMode: Binding.RestoreNone }
+		anchor.item: target
+		anchor.rect.x: 0
+		anchor.rect.y: target.height + 6
+		anchor.rect.width: targetWidth
+		anchor.rect.height: 1
+		anchor.edges: Edges.Top
+		anchor.gravity: Edges.Bottom
+		color: "transparent"
+		implicitWidth: tipCard.width
+		implicitHeight: tipCard.height
+		mask: Region {}
+		visible: up || tipCard.opacity > 0
+		onShownChanged: {
+			if (shown)
+				tipDelay.restart();
+			else {
+				tipDelay.stop();
+				up = false;
+			}
+		}
+		Timer { id: tipDelay; interval: 500; onTriggered: tipWin.up = true }
+		Rectangle {
+			id: tipCard
+			width: tipLabel.implicitWidth + 20
+			height: tipLabel.implicitHeight + 16
+			color: Theme.surface
+			border.color: Theme.border
+			border.width: Theme.borderSize > 1 ? 1 : Theme.borderSize
+			radius: Theme.roundingElement
+			opacity: tipWin.up ? 1 : 0
+			Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+			StyledText { id: tipLabel; anchors.centerIn: parent; text: tipWin.text; font.pixelSize: Theme.fontSizeSmall }
+		}
+	}
+
+	component MonoIcon: IconImage {
+		property bool colored: false
+		property color tint: Theme.textMain
+		anchors.verticalCenter: parent.verticalCenter
+		implicitSize: 16
+		layer.enabled: !colored
+		layer.effect: MultiEffect {
+			saturation: -1.0
+			colorization: 1.0
+			colorizationColor: tint
+		}
+	}
+
 	component Pill: Rectangle {
 		id: pill
 
-		property string text: ""
 		property string icon: ""
 		property string value: ""
 		property color textColor: Theme.textMain
 		property bool isActive: false
-		// The colour of the tint while active: red for a recording.
 		property color tone: Theme.accentBlue
-		// The panel this module opens, if any.
 		property string panel: ""
 		property bool custom: false
-		// A readout only: no hover, no clicks.
 		property bool interactive: true
-		// Hover says more, but a click does nothing.
-		property bool clickable: true
-		// On the bar; it opens up and closes in place.
 		property bool shown: true
-		// Lit for a moment: something happened.
-		property real flash: 0
-		// For a mark that shows the date.
 		property int iconDay: 0
-		// Room on each side of the content.
 		property int inset: 7
+		// Optional hover hint shown beside the special icons.
+		property string hoverHint: ""
 		readonly property bool hovered: pillArea.containsMouse
-		readonly property real mouseX: pillArea.mouseX
-		readonly property bool wanted: shown && (text !== "" || icon !== "" || value !== "" || custom)
+		readonly property bool wanted: shown && (icon !== "" || value !== "" || custom)
 		property real revealed: 0
 		default property alias content: pillRow.data
 		signal activated()
 		signal rightClicked()
-		// On the button's release: while it is held, Hyprland keeps the focus on the bar.
 		signal released()
+
+		onHoveredChanged: {
+			if (hoverHint === "")
+				return;
+			if (hovered)
+				bar.specialHint = hoverHint;
+			else if (bar.specialHint === hoverHint)
+				bar.specialHint = "";
+		}
+		onHoverHintChanged: {
+			if (hovered && hoverHint !== "")
+				bar.specialHint = hoverHint;
+		}
+		Component.onDestruction: {
+			if (hoverHint !== "" && bar.specialHint === hoverHint)
+				bar.specialHint = "";
+		}
 
 		Layout.alignment: Qt.AlignVCenter
 		implicitHeight: Theme.barHeight
@@ -183,17 +293,13 @@ PanelWindow {
 		visible: revealed > 0
 		opacity: revealed
 		clip: revealed < 1
-		color: isActive ? Theme.tint(tone) : (hovered && clickable ? bar.hoverColor : "transparent")
+		color: isActive ? Theme.tint(tone) : (hovered ? bar.hoverColor : "transparent")
 		radius: Theme.roundingElement
 
 		Component.onCompleted: revealed = Qt.binding(() => wanted ? 1 : 0)
 
-		Behavior on revealed {
-			NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
-		}
-		Behavior on color {
-			ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
-		}
+		Behavior on revealed { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+		Behavior on color { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 
 		Press {
 			id: pillPress
@@ -206,38 +312,28 @@ PanelWindow {
 			halo: true
 			lit: pill.hovered
 			rest: pill.textColor
-			flash: pill.flash
 
-		Row {
-			id: pillRow
-			spacing: pill.custom ? 10 : 6
+			Row {
+				id: pillRow
+				spacing: pill.custom ? 10 : 6
 
-			LineIcon {
-				anchors.verticalCenter: parent.verticalCenter
-				name: pill.icon
-				day: pill.iconDay
-				color: pill.textColor
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					name: pill.icon
+					day: pill.iconDay
+					color: pill.textColor
+				}
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					visible: pill.value !== ""
+					text: pill.value
+					mono: true
+					font.pixelSize: Theme.fontSizeBar
+					font.bold: true
+					color: pill.textColor
+				}
 			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: pill.text !== ""
-				text: pill.text
-				font.pixelSize: Theme.fontSizeLarge
-				font.bold: true
-				color: pill.textColor
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: pill.value !== ""
-				text: pill.value
-				mono: true
-				font.pixelSize: Theme.fontSizeBar
-				font.bold: true
-				color: pill.textColor
-			}
-		}
 		}
 
 		MouseArea {
@@ -245,11 +341,10 @@ PanelWindow {
 			anchors.fill: parent
 			enabled: pill.interactive
 			hoverEnabled: true
-			cursorShape: pill.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+			cursorShape: Qt.PointingHandCursor
 			acceptedButtons: Qt.LeftButton | Qt.RightButton
 			onPressed: mouse => {
-				if (pill.clickable)
-					pillPress.restart();
+				pillPress.restart();
 				if (pill.panel === "" || mouse.button !== Qt.LeftButton)
 					bar.leavePanels(pill.panel);
 				if (mouse.button === Qt.RightButton)
@@ -272,7 +367,7 @@ PanelWindow {
 	Timer {
 		interval: 200
 		running: bar.peeking && !peekHover.hovered && Panels.active === "" && Panels.windowsShown === 0
-		onTriggered: Bars.peekScreen = ""
+		onTriggered: Panels.peekScreen = ""
 	}
 
 	// The whole height takes the pointer while it is back: the edge above the strip too.
@@ -290,16 +385,8 @@ PanelWindow {
 		width: parent.width
 		height: bar.overFullscreen ? 0 : Theme.barMarginY + Theme.barHeight
 
-		WheelHandler {
-			property real acc: 0
-			acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-			onWheel: event => {
-				acc += event.angleDelta.y;
-				if (Math.abs(acc) < 120)
-					return;
-				Hypr.stepWorkspace(acc < 0 ? "right" : "left");
-				acc = 0;
-			}
+		WheelSteps {
+			onStepped: delta => Hypr.stepWorkspace(delta > 0 ? "right" : "left")
 		}
 	}
 
@@ -307,32 +394,34 @@ PanelWindow {
 		id: trayMenu
 	}
 
-	// The level and the time it gives, and why the battery is blue.
-	BarTip {
-		target: system
-		shown: system.hovered && !system.overBt && Battery.present && Panels.active !== "actions"
-		text: [Battery.summary, Modes.awake ? "Keep awake: the screen stays on" : "", Modes.batteryCare ? "Battery care: stops short of full" : ""].filter(t => t !== "").join("\n")
-	}
-
-	// A tray app's name under it, as the specials say theirs.
+	// One shared tooltip popup for system, Bluetooth, and tray pills (instead of 3 PopupWindows per monitor).
 	property Item trayHovered: null
-	property Item trayTipTarget: system
-	onTrayHoveredChanged: {
-		if (trayHovered)
-			trayTipTarget = trayHovered;
+	property Item lastTipTarget: system
+	property string lastTipText: ""
+	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
+		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
+		: system.hovered && Battery.present && Panels.active !== "actions" ? system
+		: null
+	readonly property string activeTipText: activeTipTarget === btPill
+		? System.btConnected.map(d => System.btName(d) + (d.batteryAvailable ? "  " + Math.round(d.battery * 100) + "%" : "")).join("\n")
+		: activeTipTarget === system
+			? [Battery.summary, Modes.awake ? "Keep awake: the screen stays on" : "", Modes.batteryCare ? "Battery care: stops short of full" : ""].filter(t => t !== "").join("\n")
+		: activeTipTarget === trayHovered && trayHovered
+			? (trayHovered.modelData.tooltipTitle || trayHovered.modelData.title || trayHovered.modelData.id)
+		: ""
+	onActiveTipTargetChanged: {
+		if (activeTipTarget)
+			lastTipTarget = activeTipTarget;
+	}
+	onActiveTipTextChanged: {
+		if (activeTipText !== "")
+			lastTipText = activeTipText;
 	}
 
 	BarTip {
-		target: bar.trayTipTarget
-		shown: bar.trayHovered !== null && !trayMenu.visible
-		text: bar.trayHovered ? (bar.trayHovered.modelData.tooltipTitle || bar.trayHovered.modelData.title || bar.trayHovered.modelData.id) : ""
-	}
-
-	BarTip {
-		target: btIcon
-		gap: (Theme.barHeight - btIcon.height) / 2 + 6
-		shown: system.overBt && Panels.active !== "actions"
-		text: Bt.connected.map(d => Bt.name(d) + (d.batteryAvailable ? "  " + Math.round(d.battery * 100) + "%" : "")).join("\n")
+		target: bar.lastTipTarget
+		shown: bar.activeTipTarget !== null
+		text: bar.lastTipText
 	}
 
 	// The bar on a solid band, as much above it as below: joined to a lone window in Focus, and
@@ -343,7 +432,7 @@ PanelWindow {
 	}
 	// Focus paints the wallpaper bgMain, which the windows share: a band of the deeper
 	// bgDeep keeps the bar apart.
-	property color bandColor: focusLook ? Theme.bgDeep : Theme.bgMain
+	property color bandColor: Notifications.focusWallpaper ? Theme.bgDeep : Theme.bgMain
 	Behavior on bandColor {
 		ColorAnimation { duration: 600; easing.type: Easing.InOutSine }
 	}
@@ -431,7 +520,7 @@ PanelWindow {
 
 			Row {
 				Layout.alignment: Qt.AlignVCenter
-				height: Theme.barHeight
+				Layout.preferredHeight: Theme.barHeight
 				layer.enabled: true
 				layer.effect: Halo {}
 
@@ -499,30 +588,19 @@ PanelWindow {
 				Layout.alignment: Qt.AlignVCenter
 
 				Pill {
-					readonly property bool high: Memory.percent > 70
+					readonly property bool high: System.memoryPercent > 70
 
 					shown: high || Hypr.specials.includes("activity")
-					interactive: Specials.find("activity") !== null
+					interactive: Prefs.findSpecial("activity") !== null
 					icon: "memory-stick"
-					value: high ? Memory.percent + "%" : ""
+					value: high ? System.memoryPercent + "%" : ""
 					isActive: bar.visibleSpecial === "activity"
-					textColor: Memory.percent >= 90 ? Theme.critical
-						: Memory.percent >= 75 ? Theme.warning
+					textColor: System.memoryPercent >= 90 ? Theme.critical
+						: System.memoryPercent >= 75 ? Theme.warning
 						: isActive ? Theme.accentBlue : Theme.textDim
 					onReleased: Hypr.toggleSpecial("activity")
 					onRightClicked: Hypr.closeSpecial("activity")
-					// Its name on hover, as the other specials have.
-					readonly property string hint: Specials.find("activity")?.title ?? "Activity Monitor"
-					onHoveredChanged: {
-						if (hovered)
-							bar.specialHint = hint;
-						else if (bar.specialHint === hint)
-							bar.specialHint = "";
-					}
-					Component.onDestruction: {
-						if (bar.specialHint === hint)
-							bar.specialHint = "";
-					}
+					hoverHint: Prefs.findSpecial("activity")?.title ?? "Activity Monitor"
 				}
 
 				// The app's mark (LineIcons.brands), as the tray shows its apps:
@@ -535,50 +613,27 @@ PanelWindow {
 					delegate: Pill {
 						id: specialPill
 						required property string modelData
-						readonly property var special: Specials.find(modelData)
+						readonly property var special: Prefs.findSpecial(modelData)
 						readonly property var player: special?.player ? bar.playerFor(special.player) : null
 
 						// An app of your own has no mark: its theme icon, in the bar's colour.
 						readonly property string themeIcon: icon === "" && special?.appIcon !== "web-browser" ? Quickshell.iconPath(special?.appIcon ?? "", true) : ""
 
 						icon: special?.icon ?? ""
-						iconDay: clock.now.getDate()
+						iconDay: Panels.now.getDate()
 						custom: themeIcon !== ""
 						shown: specialIcons.values.includes(modelData)
 						value: icon === "" && themeIcon === "" ? modelData.charAt(0).toUpperCase() : ""
 						isActive: modelData === bar.visibleSpecial
 						textColor: isActive ? Theme.accentBlue : (player?.isPlaying ? Theme.accentGreen : Theme.textDim)
-						// What it plays, or what it is.
-						readonly property string hint: player?.trackTitle ? [player.trackArtist, player.trackTitle].filter(t => t).join(" – ") : special?.title ?? modelData
-						// Leaving one comes after entering the next: only its own name goes.
-						onHoveredChanged: {
-							if (hovered)
-								bar.specialHint = hint;
-							else if (bar.specialHint === hint)
-								bar.specialHint = "";
-						}
-						onHintChanged: {
-							if (hovered)
-								bar.specialHint = hint;
-						}
-						Component.onDestruction: {
-							if (bar.specialHint === hint)
-								bar.specialHint = "";
-						}
+						hoverHint: player?.trackTitle ? [player.trackArtist, player.trackTitle].filter(t => t).join(" – ") : special?.title ?? modelData
 						onReleased: Hypr.toggleSpecial(modelData)
 						onRightClicked: Hypr.closeSpecial(modelData)
 
-						IconImage {
-							anchors.verticalCenter: parent.verticalCenter
+						MonoIcon {
 							visible: specialPill.themeIcon !== ""
-							implicitSize: 16
 							source: specialPill.themeIcon
-							layer.enabled: true
-							layer.effect: MultiEffect {
-								saturation: -1.0
-								colorization: 1.0
-								colorizationColor: specialPill.textColor
-							}
+							tint: specialPill.textColor
 						}
 					}
 				}
@@ -615,7 +670,7 @@ PanelWindow {
 		// The timer's time left, as the OSD draws a level; the OSD takes its place for the moment.
 		// Click twice (or right-click) to stop the timer.
 		BarCountdown {
-			wanted: Modes.timerLeft > 0 && Bars.osdScreen !== bar.screenName
+			wanted: Modes.timerLeft > 0 && Panels.osdScreen !== bar.screenName
 			secondsLeft: Modes.timerLeft
 			total: Modes.timerEnd - Modes.timerStart
 			icon: "timer"
@@ -632,7 +687,7 @@ PanelWindow {
 		// Focus that ends on its own counts down there too, while the timer is off.
 		// Click opens Focus controls; right-click turns Focus off.
 		BarCountdown {
-			wanted: Notifications.focusLeft > 0 && Modes.timerLeft === 0 && Bars.osdScreen !== bar.screenName
+			wanted: Notifications.focusLeft > 0 && Modes.timerLeft === 0 && Panels.osdScreen !== bar.screenName
 			secondsLeft: Notifications.focusLeft
 			total: (Notifications.dndUntil - Notifications.dndFrom) / 1000
 			icon: "bell-off"
@@ -669,8 +724,8 @@ PanelWindow {
 					Component.onDestruction: {
 						if (bar.trayHovered === trayPill)
 							bar.trayHovered = null;
-						if (bar.trayTipTarget === trayPill)
-							bar.trayTipTarget = system;
+						if (bar.lastTipTarget === trayPill)
+							bar.lastTipTarget = system;
 					}
 					onActivated: modelData.onlyMenu ? showMenu() : modelData.activate()
 					onRightClicked: modelData.hasMenu ? showMenu() : modelData.secondaryActivate()
@@ -679,18 +734,9 @@ PanelWindow {
 						trayMenu.open(trayPill, modelData.menu);
 					}
 
-					IconImage {
-						readonly property bool colored: trayPill.hovered || trayPill.modelData.status === Status.NeedsAttention
-
-						anchors.verticalCenter: parent.verticalCenter
-						implicitSize: 16
+					MonoIcon {
 						source: trayPill.modelData.icon
-						layer.enabled: !colored
-						layer.effect: MultiEffect {
-							saturation: -1.0
-							colorization: 1.0
-							colorizationColor: Theme.textMain
-						}
+						colored: trayPill.hovered || trayPill.modelData.status === Status.NeedsAttention
 					}
 				}
 			}
@@ -755,7 +801,7 @@ PanelWindow {
 
 						anchors.fill: parent
 						implicitWidth: 18
-						visible: !dictationPill.listening
+						visible: !dictationPill.listening && Modes.dictation !== ""
 
 						NumberAnimation on into {
 							running: writing.visible
@@ -802,12 +848,28 @@ PanelWindow {
 
 			Pill {
 				shown: Modes.recording
-				text: "●"
-				value: "REC"
+				custom: true
 				textColor: Theme.critical
 				tone: Theme.critical
 				isActive: true
 				onActivated: Commands.run("record")
+
+				Rectangle {
+					anchors.verticalCenter: parent.verticalCenter
+					width: 7
+					height: 7
+					radius: 3.5
+					color: Theme.critical
+				}
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					text: "REC"
+					mono: true
+					font.pixelSize: Theme.fontSizeBar
+					font.bold: true
+					color: Theme.critical
+				}
 			}
 
 			// A call: the microphone, red while it is on, a click mutes it for every app; the camera and the screen while shared.
@@ -816,7 +878,7 @@ PanelWindow {
 				readonly property bool live: Audio.micInUse && !Audio.inputMuted
 				shown: Modes.inCall
 				custom: true
-				isActive: live || Modes.camera || Notifications.sharing
+				isActive: live || Modes.camera || Modes.sharing
 				tone: live ? Theme.critical : Theme.accentPurple
 				interactive: Audio.micInUse
 				onActivated: Audio.toggleCallMute()
@@ -837,7 +899,7 @@ PanelWindow {
 
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
-					visible: Notifications.sharing
+					visible: Modes.sharing
 					name: "screen-share"
 					color: Theme.accentPurple
 				}
@@ -853,39 +915,64 @@ PanelWindow {
 			}
 
 			Pill {
-				id: system
-				// The pill's MouseArea takes the hover: up to halfway into the gap after the icon.
-				readonly property bool overBt: hovered && btIcon.visible
-					&& mouseX < btIcon.mapToItem(system, btIcon.width + 5, 0).x
+				id: btPill
+				shown: System.btConnected.length > 0
+				icon: System.btIcon
+				isActive: Panels.active === "actions" && Panels.mode === "bluetooth"
+				panel: "actions"
+				onActivated: Panels.toggle("actions", "bluetooth")
+			}
 
+			Pill {
+				id: system
 				custom: true
-				isActive: Panels.active === "actions"
+				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
 				panel: "actions"
 				onActivated: Panels.toggle("actions")
-
-				// Only with a device: on or off says nothing worth the room.
-				LineIcon {
-					id: btIcon
-					anchors.verticalCenter: parent.verticalCenter
-					visible: Bt.connected.length > 0
-					name: Bt.icon
-					color: Theme.textMain
-				}
 
 				// Only when down; online, only with no battery to open Actions by.
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
-					visible: !Net.online || !Battery.present
-					name: Net.icon
-					color: Modes.awake ? Theme.accentBlue : Net.online ? Theme.textMain : Theme.textDim
+					visible: !System.online || !Battery.present
+					name: System.netIcon
+					color: Modes.awake ? Theme.accentBlue : System.online ? Theme.textMain : Theme.textDim
 				}
 
-				BatteryIcon {
-					id: batteryIcon
+				// The number slides out beside it while Actions is open, or always with the setting.
+				Row {
 					anchors.verticalCenter: parent.verticalCenter
-					// One colour at a time: the charger, running low, then keep awake.
-					color: Modes.awake && !Battery.plugged && !Battery.low ? Theme.accentBlue : Battery.color
-					percent: Prefs.values.batteryPercent
+
+					BatteryIcon {
+						id: batteryIcon
+						anchors.verticalCenter: parent.verticalCenter
+						// One colour at a time: the charger, running low, then keep awake.
+						color: Modes.awake && !Battery.plugged && !Battery.low ? Theme.accentBlue : Battery.color
+					}
+
+					Item {
+						id: batteryNumber
+						property real revealed: Battery.present && (Prefs.values.batteryPercent || Panels.active === "actions") ? 1 : 0
+						anchors.verticalCenter: parent.verticalCenter
+						width: (batteryText.x + batteryText.implicitWidth) * revealed
+						height: batteryText.implicitHeight
+						visible: revealed > 0
+						opacity: revealed
+						clip: true
+
+						Behavior on revealed {
+							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+						}
+
+						StyledText {
+							id: batteryText
+							x: 6
+							text: Battery.percent + "%"
+							mono: true
+							font.pixelSize: Theme.fontSizeBar
+							font.bold: true
+							color: batteryIcon.color
+						}
+					}
 				}
 			}
 
@@ -893,7 +980,6 @@ PanelWindow {
 			// the time's corner: blue for notifications kept, yellow while they are held back (Focus).
 			Pill {
 				id: clock
-				property date now: new Date()
 				readonly property int count: Notifications.history.count
 				property int seen: 0
 
@@ -912,7 +998,7 @@ PanelWindow {
 
 				StyledText {
 					anchors.verticalCenter: parent.verticalCenter
-					text: clock.now.toLocaleDateString(Qt.locale("en_GB"), Prefs.values.clockWeekday ? "ddd d MMM" : "d MMM")
+					text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), Prefs.values.clockWeekday ? "ddd d MMM" : "d MMM")
 					font.bold: true
 					font.pixelSize: Theme.fontSizeBar
 				}
@@ -920,7 +1006,7 @@ PanelWindow {
 				StyledText {
 					id: time
 					anchors.verticalCenter: parent.verticalCenter
-					text: Qt.formatDateTime(clock.now, Prefs.values.clockSeconds ? "hh:mm:ss" : "hh:mm")
+					text: Qt.formatDateTime(Panels.now, Prefs.values.clockSeconds ? "hh:mm:ss" : "hh:mm")
 					mono: true
 					font.bold: true
 					font.pixelSize: Theme.fontSizeBar
@@ -948,14 +1034,6 @@ PanelWindow {
 						NumberAnimation { target: mark; property: "scale"; to: 1.8; duration: Theme.animFast; easing.type: Easing.OutCubic }
 						NumberAnimation { target: mark; property: "scale"; to: 1; duration: Theme.animNormal; easing.type: Easing.InOutSine }
 					}
-				}
-
-				// Not SystemClock, which spins in the hour a DST change repeats; a second's tick
-				// is at most a second stale after resume.
-				Timer {
-					running: true
-					repeat: true
-					onTriggered: clock.now = new Date()
 				}
 			}
 		}

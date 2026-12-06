@@ -8,6 +8,7 @@ StartLimitIntervalSec=60
 StartLimitBurst=5
 
 [Service]
+ExecStartPre=/usr/bin/mkdir -p %S/quickshell %C/quickshell
 ExecStart=/usr/bin/quickshell --no-duplicate
 Environment=MALLOC_CONF=narenas:1,muzzy_decay_ms:0
 # The shell draws its own look: qt6ct's palette and fonts are for the other Qt programs.

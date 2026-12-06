@@ -28,7 +28,11 @@ fi
 # What the chosen browser and specials need from one source (pacman or flatpak).
 picked() { home/.local/bin/apply-apps --packages | awk -v source="$1" '$1 == source { print $2 }'; }
 enable_user_unit() {
-    systemctl --user enable --now "$1" 2>/dev/null || _log_warn "Failed to enable $1."
+    if [[ "$1" == *.timer ]]; then
+        systemctl --user enable --now "$1" 2>/dev/null || _log_warn "Failed to enable $1."
+    else
+        systemctl --user enable "$1" 2>/dev/null || _log_warn "Failed to enable $1."
+    fi
 }
 
 if command -v flatpak &>/dev/null; then
@@ -74,9 +78,9 @@ _log_info "Linking home/ into ~..."
 mkdir -p ~/.config ~/.local/share ~/.local/state ~/.local/bin ~/.cache
 # The night light's slider writes its temperature here: a file of this machine, not a link
 # into the repo (an older install's link keeps its value).
-sunset=~/.config/hypr/hyprsunset.conf
+sunset="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprsunset.conf"
 if [ -L "$sunset" ] || [ ! -e "$sunset" ]; then
-    mkdir -p ~/.config/hypr
+    mkdir -p "$(dirname "$sunset")"
     if [ -e "$sunset" ]; then
         cp --remove-destination "$(readlink -f "$sunset")" "$sunset"
     else

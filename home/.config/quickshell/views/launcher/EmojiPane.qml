@@ -1,6 +1,6 @@
 import "../.."
 import "../../widgets"
-import "../../widgets/ListNav.js" as ListNav
+import "../../widgets/Input.js" as ListNav
 import Quickshell
 import Quickshell.Io
 import QtQuick
@@ -38,8 +38,8 @@ LauncherPane {
 		var needle = query.trim().toLowerCase();
 		var found = emojis.filter(it => it?.e && String(it.k || "").toLowerCase().includes(needle));
 		// Stable: the rest keep the table's order.
-		var used = found.filter(it => Usage.score("emoji:" + it.e) > 0).sort((a, b) => Usage.score("emoji:" + b.e) - Usage.score("emoji:" + a.e));
-		return used.length === 0 ? found : used.concat(found.filter(it => Usage.score("emoji:" + it.e) === 0));
+		var used = found.filter(it => Prefs.usageScore("emoji:" + it.e) > 0).sort((a, b) => Prefs.usageScore("emoji:" + b.e) - Prefs.usageScore("emoji:" + a.e));
+		return used.length === 0 ? found : used.concat(found.filter(it => Prefs.usageScore("emoji:" + it.e) === 0));
 	}
 	readonly property int count: items.length
 	// Seven whole rows in the launcher's height: none half-clipped at the bottom.
@@ -99,8 +99,8 @@ LauncherPane {
 			if (!emoji)
 				return;
 			Panels.close("launcher");
-			Usage.note("emoji:" + emoji);
-			Quickshell.execDetached([Commands.bin + "emoji-insert", emoji]);
+			Prefs.noteUsage("emoji:" + emoji);
+			Quickshell.execDetached([Commands.bin + "clipboard", "type", emoji]);
 		}
 
 		ListHighlight {
@@ -133,11 +133,10 @@ LauncherPane {
 		}
 	}
 
-	StyledText {
+	EmptyState {
 		visible: pane.count === 0
 		anchors.centerIn: parent
-		font.pixelSize: Theme.fontSizeSmall
-		color: Theme.textDim
+		icon: pane.emojis.length === 0 ? "smile" : "search"
 		text: pane.emojis.length === 0 ? "Loading emojis…" : "Nothing matches"
 	}
 }

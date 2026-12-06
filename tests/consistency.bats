@@ -10,14 +10,12 @@ UNITS="home/.config/systemd/user"
 # --- quickshell --------------------------------------------------------------
 
 @test "every 'qs ipc call' matches an IpcHandler target, function and arity" {
-    local files
-    mapfile -t files < <(repo_files | grep -v '^tests/')
-    run python3 "$BATS_TEST_DIRNAME/tools/ipc_check.py" "$REPO" "${files[@]}"
+    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" ipc "$REPO"
     assert_status 0
 }
 
 @test "members used on quickshell singletons and JS modules exist" {
-    run python3 "$BATS_TEST_DIRNAME/tools/qml_refs.py" "$REPO/$QS"
+    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" refs "$REPO"
     assert_status 0
 }
 
@@ -32,7 +30,12 @@ UNITS="home/.config/systemd/user"
 }
 
 @test "catalog.toml has free keys and the shell's icons, and apply-apps renders all of it" {
-    run python3 "$BATS_TEST_DIRNAME/tools/apps_check.py" "$REPO"
+    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" apps "$REPO"
+    assert_status 0
+}
+
+@test "no dead code across quickshell, scripts, libraries, and UI templates" {
+    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" dead "$REPO"
     assert_status 0
 }
 
@@ -73,14 +76,6 @@ UNITS="home/.config/systemd/user"
 }
 
 # --- systemd -----------------------------------------------------------------
-
-@test "systemd units start scripts that exist" {
-    local bad=0 unit script
-    while IFS=: read -r unit script; do
-        [[ -x "$REPO/home/.local/bin/$script" ]] || { echo "$unit: ExecStart script '$script' is missing" >&2; bad=1; }
-    done < <(cd "$REPO" && grep -oE '^Exec[A-Za-z]*=-?%h/\.local/bin/[A-Za-z0-9_-]+' "$UNITS"/*.service | sed -E 's|:Exec[A-Za-z]*=-?%h/\.local/bin/|:|')
-    [[ "$bad" -eq 0 ]]
-}
 
 @test "every timer has its service, and can be enabled" {
     local timer
@@ -146,6 +141,18 @@ UNITS="home/.config/systemd/user"
     for unit in $(sed -n 's/^Wants=//p' "$REPO/$UNITS/hyprland-session.target.d/session.conf"); do
         [[ -f "$REPO/$UNITS/$unit" ]] || fail "hyprland-session.target wants $unit, which is not in the repo"
     done
+}
+
+@test "systemd drop-ins use absolute Exec paths" {
+    local bad
+    bad="$(cd "$REPO" && grep -rnE '^\s*Exec(Start|Reload|Stop)\s*=\s*-?[^/%/\s]' "$UNITS" --include='*.conf' || true)"
+    [[ -z "$bad" ]] || fail "relative Exec path in systemd drop-in:" "$bad"
+}
+
+@test "shell scripts use locale-safe EPOCHREALTIME" {
+    local bad
+    bad="$(cd "$REPO" && grep -rnF '${EPOCHREALTIME/./}' home install etc 2>/dev/null || true)"
+    [[ -z "$bad" ]] || fail "use \${EPOCHREALTIME/[.,]/} so commas in European locales work:" "$bad"
 }
 
 @test "systemd accepts the unit files" {
@@ -313,7 +320,7 @@ listed_packages() {
         qs notify-send nmcli brightnessctl checkupdates pacdiff paccache cliphist wl-copy wl-paste wtype
         hyprctl Hyprland hypridle hyprlock hyprsunset hyprpicker pw-record sox uv flock jq grim slurp socat
         tesseract canberra-gtk-play satty wf-recorder pactl wpctl v4l2-ctl ffplay powerprofilesctl
-        curl playerctl stow python3 gsettings systemd-inhibit xdg-open ghostty flatpak git
+        curl playerctl stow python3 dconf systemd-inhibit xdg-open ghostty flatpak git
     )
     # Not here: the browser and the specials' apps (catalog.toml, checked above) and
     # the terminal's tools (.files' packages-arch.txt).

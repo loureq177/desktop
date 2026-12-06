@@ -14,29 +14,22 @@ Rectangle {
 	property real value: 0
 	property color tone: Theme.accentBlue
 	property bool iconInteractive: false
+	property int wheelStep: 5
+	property string pageName: ""
+	property string key: ""
+
 	signal selectRequested()
 	signal iconClicked()
-	// Percent a notch of the wheel moves it.
-	property int wheelStep: 5
 	signal scrubbed(real v)
-	// Its settings elsewhere: a "›" at the end opens them.
-	property string pageName: ""
 	signal pageRequested()
-	// Its letter, as a tile's: shown in the corner.
-	property string key: ""
 
 	Layout.fillWidth: true
 	Layout.preferredHeight: 48
 	radius: Theme.roundingElement
 	color: "transparent"
 
-	FadeHighlight {
-		selected: row.current
-	}
-
-	HoverSelect {
-		onSelected: row.selectRequested()
-	}
+	ListHighlight { selected: row.current }
+	HoverSelect { onSelected: row.selectRequested() }
 
 	MouseArea {
 		anchors.fill: parent
@@ -50,30 +43,16 @@ Rectangle {
 		spacing: 10
 		z: 1
 
-		Rectangle {
+		IconButton {
 			Layout.preferredWidth: 40
 			Layout.preferredHeight: 40
-			radius: Theme.roundingSubtle
-			color: row.iconInteractive && iconArea.containsMouse ? Theme.hoverBg : "transparent"
-			border.color: iconArea.containsMouse ? Theme.tileBorderHover : Theme.tileBorder
-			border.width: row.iconInteractive ? Theme.hairline : 0
+			icon: row.icon
+			iconSize: 22
+			iconColor: row.muted ? Theme.textDim : row.tone
+			outlined: row.iconInteractive
+			enabled: row.iconInteractive
 			opacity: row.ready ? 1.0 : 0.4
-
-			LineIcon {
-				anchors.centerIn: parent
-				name: row.icon
-				size: 22
-				color: row.muted ? Theme.textDim : row.tone
-			}
-
-			MouseArea {
-				id: iconArea
-				anchors.fill: parent
-				enabled: row.iconInteractive
-				hoverEnabled: true
-				cursorShape: Qt.PointingHandCursor
-				onClicked: row.iconClicked()
-			}
+			onClicked: row.iconClicked()
 		}
 
 		Item {
@@ -81,7 +60,6 @@ Rectangle {
 			Layout.preferredHeight: 48
 			Layout.alignment: Qt.AlignVCenter
 			enabled: row.ready
-			// Not `enabled`: a closing drawer turns that off for all it holds.
 			opacity: row.ready ? 1.0 : 0.4
 
 			Rectangle {
@@ -96,12 +74,8 @@ Rectangle {
 				border.width: Theme.hairline
 				clip: true
 
-				Behavior on height {
-					NumberAnimation { duration: Theme.animFast }
-				}
-				Behavior on border.color {
-					ColorAnimation { duration: Theme.animFast }
-				}
+				Behavior on height { NumberAnimation { duration: Theme.animFast } }
+				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
 				Rectangle {
 					anchors.left: parent.left
@@ -111,9 +85,7 @@ Rectangle {
 					radius: parent.radius
 					color: row.muted ? Theme.textDim : row.tone
 
-					Behavior on color {
-						ColorAnimation { duration: Theme.animFast }
-					}
+					Behavior on color { ColorAnimation { duration: Theme.animFast } }
 				}
 
 				MouseArea {
@@ -145,41 +117,28 @@ Rectangle {
 			lit: row.current
 		}
 
-		// Kept empty on a row without a page: the tracks line up.
-		Rectangle {
+		// Kept empty on a row without a page so slider tracks stay aligned.
+		IconButton {
 			id: pageButton
 			Layout.preferredWidth: 24
 			Layout.preferredHeight: 40
-			radius: Theme.roundingSubtle
-			color: pageArea.containsMouse ? Theme.hoverBg : "transparent"
-			opacity: row.pageName !== "" ? 1 : 0
-
-			StyledText {
-				anchors.centerIn: parent
-				text: "›"
-				font.bold: true
-				color: pageArea.containsMouse || row.current ? Theme.textMain : Theme.textDim
-			}
-
-			MouseArea {
-				id: pageArea
-				anchors.fill: parent
-				enabled: row.pageName !== ""
-				hoverEnabled: true
-				cursorShape: Qt.PointingHandCursor
-				onClicked: row.pageRequested()
-			}
+			icon: "chevron-right"
+			iconSize: 16
+			iconColor: hovered || row.current ? Theme.textMain : Theme.textDim
+			outlined: false
+			enabled: row.pageName !== ""
+			opacity: enabled ? 1 : 0
+			onClicked: row.pageRequested()
 
 			Tip {
 				text: row.pageName + " · O"
-				visible: pageArea.containsMouse
+				visible: pageButton.hovered
 				x: pageButton.width - width
 				y: pageButton.height + 6
 			}
 		}
 	}
 
-	// A notch of the wheel moves as far as H / L.
 	WheelSteps {
 		z: 1
 		onStepped: delta => {

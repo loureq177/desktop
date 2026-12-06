@@ -53,9 +53,9 @@ LauncherPane {
 	// Delete twice: the app picked leaves the launcher (Settings › Desktop brings it back).
 	function removeValue(): void {
 		var row = list.picked();
-		if (!row?.entry || !removal.ask(row.armId))
+		if (!row?.entry || !removal.ask(row.armId, false))
 			return;
-		HiddenApps.hide(row.entry.id);
+		Prefs.hideApp(row.entry.id);
 	}
 
 	Confirm {
@@ -88,7 +88,7 @@ LauncherPane {
 	// Desktop entries a special workspace stands for are listed as that special
 	// instead, which opens the app where it lives.
 	// Hidden ones too, at once: Quickshell reads a changed entry only as it starts.
-	readonly property var apps: (DesktopEntries.applications.values ?? []).filter(e => !Specials.byDesktopEntry(e.id) && !HiddenApps.ids.includes(e.id)).map(e => {
+	readonly property var apps: (DesktopEntries.applications.values ?? []).filter(e => !Prefs.specialByDesktop(e.id) && !Prefs.hiddenAppIds.includes(e.id)).map(e => {
 		var label = e.name || e.id;
 		return {
 			label: label,
@@ -100,7 +100,7 @@ LauncherPane {
 			armId: "app:" + e.id,
 			run: () => Hypr.exec(Commands.entryCommand(e), e.workingDirectory)
 		};
-	}).concat(Specials.list.map(sp => ({
+	}).concat(Prefs.specials.map(sp => ({
 		label: sp.app,
 		subtitle: sp.app !== sp.title ? sp.title : "",
 		icon: sp.appIcon.startsWith("icons/") ? pane.dated(sp.appIcon) : (sp.desktop ? DesktopEntries.byId(sp.desktop)?.icon : "") || sp.appIcon,
@@ -191,10 +191,135 @@ LauncherPane {
 	// Six files, every one after "Show all" while the search goes on.
 	property bool allFiles: false
 
-	FileSearch {
+	// Home file & folder search via `fd`, debounced while typing.
+	QtObject {
 		id: files
-		limit: pane.allFiles ? 100000 : 6
-		query: !pane.commandsOnly && pane.q.length >= 2 && Search.calculate(pane.q) === null ? pane.q : ""
+
+		readonly property int limit: pane.allFiles ? 100000 : 6
+		readonly property string query: !pane.commandsOnly && pane.q.length >= 2 && Search.calculate(pane.q) === null ? pane.q : ""
+		readonly property string home: Quickshell.env("HOME")
+		readonly property var skipped: [".git", ".cache", "Cache", "Code Cache", ".venv", "node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".local/bin", ".local/share", ".local/lib", ".local/state", ".var", ".triton", ".sklauncher", ".claude", ".gemini", ".opencode", ".config/mozilla", ".config/chromium",
+			"*.aux", "*.bbl", "*.bcf", "*.blg", "*.fdb_latexmk", "*.fls", "*.lof", "*.lot", "*.toc", "*.out", "*.run.xml", "*.synctex.gz", "*.pyc", "*.o"]
+		readonly property var words: query.trim().toLowerCase().split(/\s+/).filter(w => w !== "")
+		property var paths: []
+		property string found: ""
+		property bool failed: false
+		property bool killed: false
+		readonly property bool searching: wanted !== "" && found !== wanted && !failed
+		readonly property string wanted: words.reduce((a, w) => w.length > a.length ? w : a, "")
+
+		function iconFor(name: string, folder: bool): string {
+			if (folder)
+				return "folder";
+			var ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+			if (ext === "pdf")
+				return "application-pdf";
+			if (["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp", "heic"].includes(ext))
+				return "image-x-generic";
+			if (["mp4", "mkv", "webm", "mov", "avi"].includes(ext))
+				return "video-x-generic";
+			if (["mp3", "flac", "ogg", "opus", "wav", "m4a"].includes(ext))
+				return "audio-x-generic";
+			if (["zip", "tar", "gz", "xz", "zst", "7z", "rar"].includes(ext))
+				return "package-x-generic";
+			return "text-x-generic";
+		}
+
+		onWantedChanged: {
+			if (wanted !== "") {
+				searchSoon.restart();
+				return;
+			}
+			searchSoon.stop();
+			files.killed = fd.running;
+			fd.running = false;
+			paths = [];
+			found = "";
+			failed = false;
+		}
+
+		property Timer searchSoon: Timer {
+			interval: 60
+			onTriggered: {
+				if (fd.running) {
+					files.killed = true;
+					fd.running = false;
+				} else {
+					fd.search();
+				}
+			}
+		}
+
+		property Process fd: Process {
+			property string word: ""
+
+			function search(): void {
+				word = files.wanted;
+				files.killed = false;
+				if (word === "") {
+					files.paths = [];
+					files.found = "";
+					files.failed = false;
+					return;
+				}
+				var cmd = ["fd", "--hidden", "--no-ignore-vcs", "--one-file-system", "--full-path", "--fixed-strings", "--ignore-case", "--max-results", "1000"];
+				for (var d of files.skipped)
+					cmd.push("--exclude", d);
+				command = cmd.concat(["--", word, files.home]);
+				running = true;
+			}
+
+			onExited: code => {
+				files.failed = !files.killed && code !== 0 && code !== 1 && word === files.wanted;
+				if (word !== files.wanted)
+					search();
+			}
+
+			stdout: StdioCollector {
+				onStreamFinished: {
+					if (fd.word !== files.wanted)
+						return;
+					var prefix = files.home + "/";
+					files.paths = this.text.split("\n").filter(l => l !== "").map(p => {
+						var folder = p.endsWith("/");
+						var full = folder ? p.slice(0, -1) : p;
+						var rel = full.startsWith(prefix) ? full.slice(prefix.length) : full;
+						var parts = rel.split("/");
+						var hidden = parts.slice(0, -1).some(x => x.startsWith("."));
+						return { full: full, rel: rel, low: rel.toLowerCase(), name: parts[parts.length - 1], depth: parts.length, folder: folder, hidden: hidden };
+					});
+					files.found = fd.word;
+				}
+			}
+		}
+
+		readonly property var matches: {
+			if (words.length === 0)
+				return [];
+			var scored = [];
+			for (var p of paths) {
+				if (!words.every(w => p.low.includes(w)))
+					continue;
+				var best = 3;
+				for (var w of words) {
+					var s = Search.fieldScore(p.name, w);
+					if (s !== -1)
+						best = Math.min(best, s);
+				}
+				scored.push(Object.assign({ score: best }, p));
+			}
+			scored.sort((a, b) => a.hidden - b.hidden || a.score - b.score || a.depth - b.depth || a.name.length - b.name.length || (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+			return scored;
+		}
+
+		readonly property var items: matches.slice(0, limit).map(f => ({
+			label: f.name,
+			subtitle: f.rel.includes("/") ? "~/" + f.rel.slice(0, f.rel.length - f.name.length - 1) : "~",
+			icon: files.iconFor(f.name, f.folder),
+			heading: "files",
+			path: f.full,
+			run: () => Hypr.exec(["xdg-open", f.full])
+		}))
 	}
 
 	// A key changes the rows up to four times (query, settings, files): the list is made
@@ -249,8 +374,8 @@ LauncherPane {
 		// With nothing typed, all of them as a grid: a row of the most used, then the rest by name.
 		if (pane.q === "") {
 			var tile = it => Object.assign({}, it, { subtitle: "" });  // a tile has room for the name only
-			var frequent = pane.apps.filter(it => Usage.score(it.usage) > 0)
-				.sort((a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b)).slice(0, list.tilesPerRow).map(tile);
+			var frequent = pane.apps.filter(it => Prefs.usageScore(it.usage) > 0)
+				.sort((a, b) => Prefs.usageScore(b.usage) - Prefs.usageScore(a.usage) || byName(a, b)).slice(0, list.tilesPerRow).map(tile);
 			var rest = pane.apps.filter(it => !frequent.some(f => f.usage === it.usage)).sort(byName).map(tile);
 			var tileRows = (heading, all) => Array.from({ length: Math.ceil(all.length / list.tilesPerRow) },
 				(_, i) => ({ label: "", heading: heading, tiles: all.slice(i * list.tilesPerRow, (i + 1) * list.tilesPerRow) }));
@@ -262,7 +387,7 @@ LauncherPane {
 		var ql = pane.q.toLowerCase();
 		var directSections = new Set(pane.settingRows.filter(r => Search.fieldScore(r.label, ql) !== -1).map(r => r.setting.section));
 		var pages = pane.settingPages.filter(p => Search.fieldScore(p.label, ql) !== -1 || !directSections.has(p.pageKey));
-		var byUse = (a, b) => Usage.score(b.usage) - Usage.score(a.usage) || byName(a, b);
+		var byUse = (a, b) => Prefs.usageScore(b.usage) - Prefs.usageScore(a.usage) || byName(a, b);
 		var appScore = it => it.entry ? Search.appScore(it.entry, pane.q) : Search.itemScore(it, pane.q);
 		var pageScore = it => Search.matchScore([[it.label, 0], [it.keywords, 6]], pane.q);
 		var apps = Search.rank(pane.apps, appScore, byUse);

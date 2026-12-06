@@ -8,16 +8,7 @@ import QtQuick
 Singleton {
 	id: theme
 
-	// The last whole read: apply-ui empties the file before it writes it.
-	property var lastUi: null
-	readonly property var ui: {
-		try {
-			return JSON.parse(uiFile.text());
-		} catch (e) {
-			return theme.lastUi;
-		}
-	}
-	onUiChanged: lastUi = ui
+	readonly property var ui: JSON.parse(uiFile.text())
 
 	FileView {
 		id: uiFile
@@ -41,9 +32,6 @@ Singleton {
 	readonly property string textMuted: ui.colors.text_muted
 	readonly property string shadow: ui.colors.shadow
 	readonly property string bgDeep: ui.colors.bg_deep ?? ui.colors.shadow
-	readonly property string teal: ui.colors.teal ?? accentBlue
-	readonly property string pink: ui.colors.pink ?? accentPurple
-	readonly property string orange: ui.colors.orange ?? warning
 
 	readonly property color backdropColor: alpha(shadow, ui.opacity.dim_special)
 
@@ -157,4 +145,51 @@ Singleton {
 	// Cubic bezier control points matching Hyprland:
 	// easeOutQuint = { { 0.23, 1 }, { 0.32, 1 } }
 	readonly property var easeOutQuint: [ 0.23, 1.0, 0.32, 1.0, 1.0, 1.0 ]
+
+	// --- Wallpaper state (~/.cache/wallpaper/current & `wallpaper` CLI) ------
+	property string wallpaperPath: ""
+	readonly property string wallpaperUrl: wallpaperPath === "" ? "" : "file://" + wallpaperPath.split("/").map(encodeURIComponent).join("/")
+	readonly property string wallpaperName: wallpaperPath.replace(/^.*\//, "").replace(/\.[^.]*$/, "")
+	property var wallpapers: []
+	signal wallpaperSwitched()
+
+	function refreshWallpapers(): void {
+		if (!wallpaperListProc.running)
+			wallpaperListProc.running = true;
+	}
+
+	function setWallpaper(p: string): void {
+		Quickshell.execDetached([Commands.bin + "wallpaper", "set", p]);
+	}
+
+	function wallpaperDecodeSize(screen): size {
+		if (!screen)
+			return Qt.size(0, 0);
+		return Qt.size(screen.width * screen.devicePixelRatio, screen.height * screen.devicePixelRatio);
+	}
+
+	Process {
+		id: wallpaperListProc
+		command: [Commands.bin + "wallpaper", "list"]
+		stdout: StdioCollector {
+			onStreamFinished: theme.wallpapers = this.text.split("\n").filter(l => l !== "")
+		}
+	}
+
+	FileView {
+		path: (Quickshell.env("XDG_CACHE_HOME") || Quickshell.env("HOME") + "/.cache") + "/wallpaper/current"
+		blockLoading: true
+		printErrors: false
+		watchChanges: true
+		onFileChanged: reload()
+		onLoaded: {
+			var next = this.text().trim();
+			if (next === "" || next === theme.wallpaperPath)
+				return;
+			var first = theme.wallpaperPath === "";
+			theme.wallpaperPath = next;
+			if (!first)
+				theme.wallpaperSwitched();
+		}
+	}
 }

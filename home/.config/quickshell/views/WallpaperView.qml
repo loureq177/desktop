@@ -36,13 +36,13 @@ Variants {
 		}
 
 		function show(): void {
-			if (Wallpaper.url === "" || Wallpaper.url === target)
+			if (Theme.wallpaperUrl === "" || Theme.wallpaperUrl === target)
 				return;
 			if (grow.running) {
 				grow.stop();
 				settle();
 			}
-			target = Wallpaper.url;
+			target = Theme.wallpaperUrl;
 			back.source = target;
 		}
 
@@ -70,8 +70,8 @@ Variants {
 		Component.onCompleted: show()
 
 		Connections {
-			target: Wallpaper
-			function onUrlChanged() {
+			target: Theme
+			function onWallpaperUrlChanged() {
 				win.show();
 			}
 		}
@@ -81,7 +81,7 @@ Variants {
 			z: win.front === this ? 0 : 1
 			opacity: 0
 			fillMode: Image.PreserveAspectCrop
-			sourceSize: Wallpaper.decodeSize(win.modelData)
+			sourceSize: Theme.wallpaperDecodeSize(win.modelData)
 			asynchronous: true
 			retainWhileLoading: true
 			// Only the incoming image goes through the shader, and only while
@@ -134,7 +134,7 @@ Variants {
 			anchors.fill: parent
 			z: 3
 			color: Theme.bgDeep
-			opacity: Notifications.dnd && Prefs.values.focusWallpaper ? 1 : 0
+			opacity: Notifications.focusWallpaper ? 1 : 0
 
 			Behavior on opacity {
 				NumberAnimation { duration: 600; easing.type: Easing.InOutSine }

@@ -1,4 +1,4 @@
-import "Pointer.js" as Pointer
+import "Input.js" as Pointer
 import QtQuick
 
 // Hovering selects, as the keyboard does: only real pointer moves count, not contents

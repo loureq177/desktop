@@ -59,6 +59,8 @@ grim
 jq
 libnotify
 pacman-contrib
+python-dbus
+python-gobject
 rclone
 fuse3
 qrencode

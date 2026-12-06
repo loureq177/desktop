@@ -101,10 +101,10 @@ function calculate(raw) {
 	var words = s.match(/[a-z]+/gi) ?? [];
 	if (words.some(w => !(w.toLowerCase() in functions)))
 		return null;
-	if (!/[+\-*/^%(]/.test(s))
-		return null;
 	// "2pi", "2 sqrt(2)", "(1+1)(2)": side by side is times.
 	s = s.replace(/(\d|\))\s*(?=[a-z(])/gi, "$1*");
+	if (!/[+\-*/^%(]/.test(s))
+		return null;
 	s = s.replace(/[a-z]+/gi, w => functions[w.toLowerCase()]);
 	s = s.replace(/\^/g, "**");
 	s = s.replace(/(\d+(?:\.\d+)?)%/g, "($1/100)");

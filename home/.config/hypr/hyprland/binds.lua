@@ -1,4 +1,5 @@
-local apps = require("hyprland.apps")
+local util = require("hyprland.util")
+local apps = util.apps
 local specials = require("hyprland.specials")
 local workspaces = require("hyprland.workspaces")
 
@@ -8,10 +9,7 @@ local M = {}
 -- { ["Windows: Close window"] = { mods = "ALT", key = "W" } }; with no key (a line
 -- of several, 1..9 or H J K L) only the modifiers change, `off` removes the bind,
 -- `run` makes a new one under "Custom: name".
-local ok, moved = pcall(dofile, os.getenv("HOME") .. "/.config/hypr/keys.lua")
-if not ok or type(moved) ~= "table" then
-	moved = {}
-end
+local moved = util.load_table("hypr/keys.lua")
 
 -- The keys list shows the binds in this order, as "Section: what it does";
 -- same description and modifiers share one line.
@@ -28,6 +26,9 @@ local function section(name)
 		end
 		if type(to) == "table" and type(to.mods) == "string" then
 			local key = to.key or keys:match("([^%s+]+)%s*$")
+			if not key or key == "" then
+				return
+			end
 			keys = to.mods ~= "" and to.mods .. " + " .. key or key
 		end
 		return hl.bind(keys, action, opts)
@@ -206,57 +207,18 @@ do
 end
 
 do
-	-- Locked: they work on the lock screen too. The shell shows the new level
-	-- (Osd.qml follows PipeWire and the shell's own brightness).
+	-- Locked: they work on the lock screen too. Volume and brightness go straight
+	-- to Quickshell via GlobalShortcut (Audio.qml, Brightness.qml): zero forks per repeat.
 	local bind = section("Media")
-	-- A click each step, held too: canberra-gtk-play costs 50 ms of CPU a play, pw-play 7.
-	local function audio(command)
-		return command .. " && pw-play /usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"
-	end
-	-- At 0 or 100 wpctl changes nothing, so PipeWire says nothing: the shell hears the key too.
-	-- One command: a global dispatched in a Lua function bind has Hyprland call it again on release.
-	local function volume(command, way)
-		return audio(command) .. [[ & hyprctl dispatch 'hl.dsp.global("shell:volume-]] .. way .. [[")']]
-	end
 	-- keys, description, command or the shell's own, repeats while held
 	for _, m in ipairs({
-		{
-			"XF86AudioRaiseVolume",
-			"Volume up",
-			volume("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 2%+", "up"),
-			true,
-		},
-		{
-			"XF86AudioLowerVolume",
-			"Volume down",
-			volume("wpctl set-volume @DEFAULT_AUDIO_SINK@ 2%-", "down"),
-			true,
-		},
+		{ "XF86AudioRaiseVolume", "Volume up", panel("volume-up"), true },
+		{ "XF86AudioLowerVolume", "Volume down", panel("volume-down"), true },
 		-- SHIFT: half the step, for fine control.
-		{
-			"SHIFT + XF86AudioRaiseVolume",
-			"Volume up, fine",
-			volume("wpctl set-volume -l 1.0 @DEFAULT_AUDIO_SINK@ 1%+", "up"),
-			true,
-		},
-		{
-			"SHIFT + XF86AudioLowerVolume",
-			"Volume down, fine",
-			volume("wpctl set-volume @DEFAULT_AUDIO_SINK@ 1%-", "down"),
-			true,
-		},
-		{
-			"XF86AudioMute",
-			"Volume mute",
-			audio("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"),
-			false,
-		},
-		{
-			"XF86AudioMicMute",
-			"Microphone mute",
-			audio("wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"),
-			false,
-		},
+		{ "SHIFT + XF86AudioRaiseVolume", "Volume up, fine", panel("volume-up-fine"), true },
+		{ "SHIFT + XF86AudioLowerVolume", "Volume down, fine", panel("volume-down-fine"), true },
+		{ "XF86AudioMute", "Volume mute", panel("volume-mute"), false },
+		{ "XF86AudioMicMute", "Microphone mute", panel("mic-mute"), false },
 		{ "XF86MonBrightnessUp", "Brightness up", panel("brightness-up"), true },
 		{ "XF86MonBrightnessDown", "Brightness down", panel("brightness-down"), true },
 		{ "SHIFT + XF86MonBrightnessUp", "Brightness up, fine", panel("brightness-up-fine"), true },
@@ -270,7 +232,8 @@ do
 		{ "Pause", "Pause track", "playerctl pause", false },
 		{ "XF86AudioPrev", "Previous track", "playerctl previous", false },
 	}) do
-		local action = type(m[3]) == "string" and exec(m[3]) or m[3]
+		local raw = m[3]
+		local action = type(raw) == "string" and exec(raw --[[@as string]]) or raw
 		bind(m[1], m[2], action, { locked = true, repeating = m[4] })
 	end
 end
@@ -290,7 +253,7 @@ do
 end
 
 -- Over a fullscreen window the bar hides; the pointer resting 0.2 s at the top edge brings
--- it back (Bars.qml). Asked here: a strip of the shell's there would take the edge from the app.
+-- it back (Panels.qml). Asked here: a strip of the shell's there would take the edge from the app.
 -- Only while some window is fullscreen: the timer stops itself once none is left.
 do
 	local rested = 0
@@ -298,7 +261,7 @@ do
 	watch = hl.timer(function()
 		local c, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
 		local ws = m and m.active_workspace
-		if not (c and ws and ws.has_fullscreen and c.y - m.y < 2) then
+		if not (c and m and ws and ws.has_fullscreen and c.y - m.y < 2) then
 			rested = 0
 			for _, w in ipairs(hl.get_workspaces()) do
 				if w.has_fullscreen then
@@ -313,6 +276,7 @@ do
 			hl.dispatch(panel("bar-peek"))
 		end
 	end, { timeout = 100, type = "repeat" })
+	watch:set_enabled(false)
 	hl.on("window.fullscreen", function()
 		watch:set_enabled(true)
 	end)

@@ -52,14 +52,6 @@ PanelWindow {
 		item: win.shown ? stack : null
 	}
 
-	Connections {
-		target: Panels
-		function onActiveChanged() {
-			if (Panels.active !== "")
-				Notifications.toasts.clear();
-		}
-	}
-
 	// Taken when they come in, kept while they leave.
 	onShownChanged: {
 		if (shown)

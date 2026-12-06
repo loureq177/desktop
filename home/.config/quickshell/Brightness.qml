@@ -5,7 +5,7 @@ import Quickshell.Io
 import QtQuick
 
 // The backlight in percent, -1 when there is none; sysfs reports no changes, so
-// whatever changes it calls refresh().
+// whatever changes it calls read().
 Singleton {
 	id: root
 
@@ -91,29 +91,20 @@ Singleton {
 		onExited: root.write()
 	}
 
-	// What the keys press (binds.lua): no process for a step.
-	GlobalShortcut {
-		appid: "shell"
-		name: "brightness-up"
-		onPressed: root.step(10)
-	}
+	// What the keys press (binds.lua): no process for a step. SHIFT: half the step.
+	Variants {
+		model: [
+			{ name: "brightness-up", delta: 10 },
+			{ name: "brightness-down", delta: -10 },
+			{ name: "brightness-up-fine", delta: 5 },
+			{ name: "brightness-down-fine", delta: -5 }
+		]
 
-	GlobalShortcut {
-		appid: "shell"
-		name: "brightness-down"
-		onPressed: root.step(-10)
-	}
-
-	// With SHIFT: half the step.
-	GlobalShortcut {
-		appid: "shell"
-		name: "brightness-up-fine"
-		onPressed: root.step(5)
-	}
-
-	GlobalShortcut {
-		appid: "shell"
-		name: "brightness-down-fine"
-		onPressed: root.step(-5)
+		GlobalShortcut {
+			required property var modelData
+			appid: "shell"
+			name: modelData.name
+			onPressed: root.step(modelData.delta)
+		}
 	}
 }

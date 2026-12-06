@@ -7,6 +7,8 @@ set -uo pipefail
 source "$HOME/.local/lib/dotfiles/common.sh"
 
 failed=()
+_TMP_WAV=""
+trap 'rm -f "${_TMP_WAV:-}"' EXIT
 fail() {
     failed+=("$1")
     _log_warn "$1"
@@ -26,6 +28,7 @@ check_libraries() {
     # The packages built here too (~/.local/share/pkgbuilds): a system library moves on under them.
     local dir pkg f
     for dir in "${XDG_DATA_HOME:-$HOME/.local/share}"/pkgbuilds/*/; do
+        [[ -d "$dir" ]] || continue
         pkg=$(basename "$dir")
         while IFS= read -r f; do
             if [[ ! -f "$f" || ! -x "$f" ]] || ! file -b "$f" 2>/dev/null | grep -q '^ELF'; then
@@ -71,6 +74,7 @@ check_dictation() {
         return
     fi
     wav=$(mktemp --suffix=.wav)
+    _TMP_WAV="$wav"
     sox -n -r 16000 -c 1 -b 16 "$wav" trim 0 1 2>/dev/null
     if onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$model" -q int8 "$wav" >/dev/null 2>&1; then
         _log_ok "Dictation transcribes"
@@ -78,6 +82,7 @@ check_dictation() {
         fail "Dictation fails: onnx-asr exits $?"
     fi
     rm -f "$wav"
+    _TMP_WAV=""
 }
 
 check_ocr() {

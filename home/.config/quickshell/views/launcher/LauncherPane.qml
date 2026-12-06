@@ -1,30 +1,24 @@
 import QtQuick
 
-// One of the launcher's lists. The field's text comes in as `query`; the rest
-// says what the field shows and what its keys do here.
+// One of the launcher's lists. Set `view` to a SelectList/ResultList to inherit default
+// navigation, activation, rewind, and preferredHeight.
 Item {
+	property var view: null
 	property string query: ""
 	property string icon: "search"
 	property string placeholder: ""
-	// As tall as the list would like to be, up to the launcher's height.
-	property int preferredHeight: 0
-	// Shown after what is typed, in the field's placeholder colour: what to type next.
+	property int preferredHeight: view?.preferredHeight ?? 0
 	property string hint: ""
-	// Somewhere to step back to: the field's icon is an arrow then, as Esc or Backspace.
 	property bool canGoBack: false
-	// Whether the search bar accepts typing (off for screen arrangement and clipboard preview).
 	property bool editable: true
-	// What went wrong, in red under the list, or nothing.
 	property string error: ""
-	// A grid: Left and Right move to the next cell, Up and Down by a row.
 	property bool grid: false
 
-	// The field's text, set from here (a value to edit).
 	signal queryRequested(string text)
 	signal selectAllRequested()
 
-	// `repeat`: the key is held down.
 	function step(delta: int, repeat: bool): void {
+		view?.step(delta, repeat);
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
@@ -35,15 +29,13 @@ Item {
 	}
 
 	function activate(): void {
+		view?.activate();
 	}
 
-	// Escape, or Backspace when empty: true when the list stepped back on its own
-	// (out of an edit), keeping the launcher open.
 	function back(): bool {
 		return false;
 	}
 
-	// Its tab clicked while open: true when it went back to its start, false when it was there.
 	function home(): bool {
 		if (query === "")
 			return false;
@@ -51,22 +43,26 @@ Item {
 		return true;
 	}
 
-	// Ctrl+R: what the selected row holds, back to its default.
 	function resetValue(): void {
 	}
 
-	// Ctrl+E: the selected row's value, to edit.
 	function editValue(): void {
 	}
 
-	// Delete: the selected row goes, on the second press.
 	function removeValue(): void {
 	}
 
-	// The launcher opened on this list, or left it.
 	function opened(): void {
+		view?.rewind?.();
+	}
+
+	function openSection(section: string, origin): void {
 	}
 
 	function closed(): void {
+	}
+
+	// Called once the launcher window finishes closing (progress === 0).
+	function afterClose(): void {
 	}
 }

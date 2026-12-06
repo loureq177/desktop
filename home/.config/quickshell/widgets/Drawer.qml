@@ -1,5 +1,6 @@
 import ".."
 import QtQuick
+import QtQuick.Effects
 
 // A card sliding in from the right under the bar while Panels has `name` open; replaced
 // by another, it fades in place. Esc or Q puts it away.
@@ -38,7 +39,7 @@ FocusScope {
 			handoff = false;
 			forceActiveFocus();
 		} else {
-			handoff = Panels.active !== "" && parent.drawers.includes(Panels.active);
+			handoff = Panels.active !== "" && Panels.drawers.includes(Panels.active);
 		}
 		anim.to = shown ? 1 : 0;
 		anim.duration = handoff ? Theme.animFast : Theme.animNormal;
@@ -66,16 +67,25 @@ FocusScope {
 		target: root
 		property: "progress"
 		easing.bezierCurve: Theme.easeOutQuint
-		onRunningChanged: GpuBoost.hold("drawer " + root.name, running)
+		onRunningChanged: System.boostGpu("drawer " + root.name, running)
 	}
-	Component.onDestruction: GpuBoost.hold("drawer " + root.name, false)
+	Component.onDestruction: System.boostGpu("drawer " + root.name, false)
 
-	CardShadow {
-		card: card
+	RectangularShadow {
+		x: cardRect.x
+		y: cardRect.y
+		width: cardRect.width
+		height: cardRect.height - Math.max(0, cardRect.y + cardRect.height + offset.y + blur - parent.height)
+		opacity: cardRect.opacity
+		visible: cardRect.visible
+		radius: Theme.roundingShown
+		offset.y: 8
+		blur: 32
+		color: Theme.alpha(Theme.shadow, 0.45)
 	}
 
 	Rectangle {
-		id: card
+		id: cardRect
 
 		x: parent.width - width - Theme.panelMargin + root.offset
 		y: Theme.panelTop
@@ -113,7 +123,7 @@ FocusScope {
 			id: bodySlot
 			x: Theme.paddingCard
 			y: Theme.paddingCard
-			width: card.width - 2 * Theme.paddingCard
+			width: cardRect.width - 2 * Theme.paddingCard
 			height: Math.min(root.maxHeight, root.contentHeight + Theme.paddingCard * 2) - 2 * Theme.paddingCard
 		}
 	}

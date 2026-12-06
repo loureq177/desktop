@@ -4,7 +4,7 @@ shopt -s nullglob
 
 # Next to the script, not under $HOME: the --root run gets root's environment.
 # Through ~/.local/bin, next to which stow links the library.
-SELF="$(cd "$(dirname "$0")" && pwd)/${0##*/}"
+SELF="$(readlink -f "$0")"
 source "${SELF%/*}/../lib/dotfiles/common.sh"
 
 AUTO=0
@@ -17,25 +17,15 @@ esac
 # Keeps two versions of each package and drops uninstalled ones; prints what was removed
 # ("3 packages (124 MiB)<TAB>bytes"), or nothing.
 prune_paccache() {
-    local -a cmd=() extra=()
-    local arg sep=0 mode out n=0 bytes=0 count size
-    for arg in "$@"; do
-        if [ "$arg" = -- ]; then
-            sep=1
-        elif [ "$sep" = 0 ]; then
-            cmd+=("$arg")
-        else
-            extra+=("$arg")
-        fi
-    done
+    local mode out n=0 bytes=0 count size
     for mode in "-r -k 2" "-r -u -k 0"; do
         # shellcheck disable=SC2086
-        out=$("${cmd[@]}" $mode "${extra[@]}" 2>&1) || true
+        out=$(paccache $mode 2>&1) || true
         # "finished: 3 packages removed (disk space saved: 124.4 MiB)"
         while read -r count size; do
             n=$((n + count))
-            bytes=$((bytes + $(numfmt --from=iec-i <<<"${size// /}" 2>/dev/null || echo 0)))
-        done < <(sed -nE 's/.*finished: ([0-9]+) packages? removed \(disk space saved: ([0-9.]+) ([KMGT]?i?)B\).*/\1 \2\3/p' <<<"$out")
+            bytes=$((bytes + $(to_bytes "$size")))
+        done < <(sed -nE 's/.*finished: ([0-9]+) packages? removed \(disk space saved: ([0-9.]+ [KMGT]?i?B)\).*/\1 \2/p' <<<"$out")
     done
     ((n == 0)) || printf '%d packages (%s)\t%d' "$n" "$(numfmt --to=iec-i --suffix=B "$bytes")" "$bytes"
 }
@@ -98,7 +88,7 @@ root_steps() {
 
     local cache
     if command -v paccache >/dev/null 2>&1; then
-        cache=$(prune_paccache paccache)
+        cache=$(prune_paccache)
         if [ -n "$cache" ]; then
             said+=("cache ${cache%%$'\t'*}")
             freed "Package cache" "${cache##*$'\t'}" "${cache%% (*}"
@@ -324,7 +314,7 @@ clean_containers() {
     fi
 }
 
-RUN_START=${EPOCHREALTIME/./}
+RUN_START=${EPOCHREALTIME/[.,]/}
 CLEAN_MOUNTS=()
 for m in / /home /boot; do
     [ -e "$m" ] && CLEAN_MOUNTS+=("$m")
@@ -390,16 +380,11 @@ freed_brief() {
     done | tasks_brief "Freed"
 }
 
-if ((${#attention[@]})); then
-    _log_info "Needs you"
-    for a in "${attention[@]}"; do
-        _log_warn "$a"
-    done
-fi
+tasks_attention "${attention[@]}"
 
 freed_brief
 
 AVAIL_AFTER=$(avail_bytes "${CLEAN_MOUNTS[@]}")
 FREED_BYTES=$((AVAIL_AFTER - AVAIL_BEFORE))
 if [ "$FREED_BYTES" -lt 0 ]; then FREED_BYTES=0; fi
-_log_total "$(numfmt --to=iec-i --suffix=B -- "$FREED_BYTES")" "$(_task_time $((${EPOCHREALTIME/./} - RUN_START)))"
+_log_total "$(numfmt --to=iec-i --suffix=B -- "$FREED_BYTES") freed" "$(_task_time $((${EPOCHREALTIME/[.,]/} - RUN_START)))"

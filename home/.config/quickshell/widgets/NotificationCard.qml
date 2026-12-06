@@ -23,21 +23,33 @@ Rectangle {
 	property bool isToast: false
 	property bool expanded: false
 	readonly property bool expandable: !isToast && (bodyText.truncated || expanded)
-
-
 	readonly property bool hovered: hover.hovered
-	// A screenshot, wide or a tall snip, whole under the text; an avatar or a small icon
-	// stays a square beside it.
-	readonly property bool bigPicture: notifPic.hasPicture && (notifPic.aspect >= 1.2 || Math.max(notifPic.natural.width, notifPic.natural.height) > 256)
+
+	// The image hint, else a file passed as the app icon (e.g. `notify-send -i screenshot.png`);
+	// theme icons and SVGs are skipped.
+	function pictureUrl(raw: string): string {
+		var pic = (raw || "").trim();
+		if (pic.startsWith("data:") || pic.startsWith("http:") || pic.startsWith("https:") || pic.startsWith("image://qsimage/"))
+			return pic;
+		if (pic.startsWith("image://icon//") || pic.startsWith("image://icon/file://"))
+			pic = pic.slice("image://icon/".length);
+		if ((!pic.startsWith("/") && !pic.startsWith("file:")) || pic.includes("/icons/") || pic.includes("/pixmaps/") || pic.endsWith(".svg"))
+			return "";
+		return pic.startsWith("/") ? "file://" + pic : pic;
+	}
+
+	readonly property string picSource: pictureUrl(image) || pictureUrl(appIcon)
+	readonly property bool hasPicture: picSource !== "" && picImg.status !== Image.Error
+	readonly property real picAspect: picImg.status === Image.Ready && picImg.implicitHeight > 0 ? picImg.implicitWidth / picImg.implicitHeight : 1
+	// A screenshot, wide or tall, shows whole below the text; avatars stay a 64px square beside it.
+	readonly property bool bigPicture: hasPicture && picImg.status === Image.Ready && (picAspect >= 1.2 || Math.max(picImg.implicitWidth, picImg.implicitHeight) > 256)
+	readonly property int sidePicSize: hasPicture && !bigPicture ? 64 : 0
 
 	signal activated()
 	signal dismissed()
 
-	implicitHeight: Math.max(bodyCol.implicitHeight, notifPic.implicitHeight) + Theme.notifPadV * 2
-	// A toast lights up under the pointer; in the center the pointer moves the
-	// selection instead (HoverSelect there).
+	implicitHeight: Math.max(bodyCol.implicitHeight, sidePicSize) + Theme.notifPadV * 2
 	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.surfaceHover : Theme.surface) : Theme.raised
-	// A hairline: a heavy edge round a toast looked pasted on.
 	readonly property color edge: isToast ? Theme.tileBorderHover : Theme.tileBorder
 	color: isToast ? "transparent" : face
 	border.color: isToast ? "transparent" : edge
@@ -48,7 +60,6 @@ Rectangle {
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
-	// A toast is a card of its own on the screen, as the panels are: their corners.
 	Squircle {
 		visible: root.isToast
 		anchors.fill: parent
@@ -60,11 +71,10 @@ Rectangle {
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	}
 
-	FadeHighlight {
+	ListHighlight {
 		selected: root.isSelected && !root.isToast
 	}
 
-	// Unlike hoverArea, it also holds over the buttons on the card.
 	HoverHandler {
 		id: hover
 	}
@@ -77,31 +87,16 @@ Rectangle {
 		onClicked: root.activated()
 	}
 
-	// The picture by the first line of text, one size whatever the body's length; text
-	// shorter than the picture is centred on it.
-	NotificationPicture {
-		id: notifPic
-		anchors.left: parent.left
-		anchors.leftMargin: Theme.notifPadH
-		anchors.top: parent.top
-		anchors.topMargin: Theme.notifPadV
-		image: root.image
-		appIcon: root.appIcon
-		size: root.bigPicture ? 0 : 64
-	}
-
 	ColumnLayout {
 		id: bodyCol
-		anchors.left: notifPic.hasPicture && !root.bigPicture ? notifPic.right : parent.left
-		anchors.leftMargin: notifPic.hasPicture && !root.bigPicture ? 12 : Theme.notifPadH
-		// To the card's padding: only the first line keeps clear of the X.
+		anchors.left: parent.left
+		anchors.leftMargin: root.sidePicSize > 0 ? Theme.notifPadH + root.sidePicSize + 12 : Theme.notifPadH
 		anchors.right: parent.right
 		anchors.rightMargin: Theme.notifPadH
 		anchors.top: parent.top
-		anchors.topMargin: Theme.notifPadV + Math.max(0, (notifPic.implicitHeight - implicitHeight) / 2)
+		anchors.topMargin: Theme.notifPadV + Math.max(0, (root.sidePicSize - implicitHeight) / 2)
 		spacing: 4
 
-		// A toast says whose it is; in the center the group's heading does, and the time is here.
 		RowLayout {
 			Layout.fillWidth: true
 			Layout.rightMargin: closeBtn.width
@@ -116,7 +111,6 @@ Rectangle {
 				asynchronous: true
 			}
 
-			// As the center's group headings.
 			StyledText {
 				Layout.fillWidth: true
 				text: root.appName.toUpperCase()
@@ -154,7 +148,6 @@ Rectangle {
 		StyledText {
 			id: bodyText
 			Layout.fillWidth: true
-			// Browsers put the site and an empty line before the message.
 			text: root.body.replace(/\n\s*\n/g, "\n")
 			color: Theme.textDim
 			wrapMode: Text.Wrap
@@ -180,34 +173,21 @@ Rectangle {
 			}
 		}
 
-		ClippingRectangle {
-			// Whole, at the card's width; only a very tall snip is capped, and then shown whole too.
-			readonly property real shownHeight: Math.min(360, bodyCol.width / notifPic.aspect)
+		// Reserves layout space below the text when the single picture switches to large mode.
+		Item {
+			id: bigSlot
+			readonly property real shownHeight: Math.min(360, bodyCol.width / root.picAspect)
 			visible: root.bigPicture
 			Layout.topMargin: 6
-			// A narrow one in the middle.
 			Layout.alignment: Qt.AlignHCenter
-			Layout.preferredWidth: Math.min(bodyCol.width, shownHeight * notifPic.aspect)
+			Layout.preferredWidth: Math.min(bodyCol.width, shownHeight * root.picAspect)
 			Layout.preferredHeight: shownHeight
-			radius: Theme.roundingElement
-			color: Theme.bgMain
-
-			Image {
-				anchors.fill: parent
-				source: root.bigPicture ? notifPic.source : ""
-				// Decoded at the size it is shown: sharper than a bigger decode scaled on the GPU.
-				sourceSize.width: Math.ceil(width * Screen.devicePixelRatio)
-				fillMode: Image.PreserveAspectFit
-				asynchronous: true
-				cache: false
-			}
 		}
 
 		RowLayout {
 			Layout.fillWidth: true
 			Layout.topMargin: 4
 			spacing: 6
-			// Emptied with its row, which may still be fading out.
 			visible: (root.actions?.count ?? 0) > 0
 
 			Repeater {
@@ -224,13 +204,37 @@ Rectangle {
 		}
 	}
 
-	CloseButton {
+	// Single decoded Image: sits beside the text as a 64px avatar, or fills bigSlot for screenshots.
+	ClippingRectangle {
+		visible: root.hasPicture
+		x: root.bigPicture ? bodyCol.x + bigSlot.x : Theme.notifPadH
+		y: root.bigPicture ? bodyCol.y + bigSlot.y : Theme.notifPadV
+		width: root.bigPicture ? bigSlot.width : 64
+		height: root.bigPicture ? bigSlot.height : 64
+		radius: root.bigPicture ? Theme.roundingElement : Math.abs(root.picAspect - 1) < 0.15 ? width / 2 : Theme.roundingElement
+		color: root.bigPicture ? Theme.bgMain : "transparent"
+
+		Image {
+			id: picImg
+			anchors.fill: parent
+			source: root.picSource
+			fillMode: root.bigPicture ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+			asynchronous: true
+			cache: false
+			mipmap: true
+		}
+	}
+
+	IconButton {
 		id: closeBtn
 		anchors.top: parent.top
 		anchors.right: parent.right
 		anchors.margins: 6
 		implicitWidth: Theme.controlHeightSmall
 		implicitHeight: Theme.controlHeightSmall
+		icon: "x"
+		iconSize: 14
+		outlined: false
 		onClicked: root.dismissed()
 	}
 }

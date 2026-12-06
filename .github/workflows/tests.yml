@@ -20,7 +20,7 @@ jobs:
       - name: Install tools
         run: |
           pacman -Syu --noconfirm --needed \
-            git diffutils bats parallel shellcheck nodejs lua stow zsh python ruff \
+            git diffutils bats parallel shellcheck nodejs lua stow python ruff \
             pacman-contrib qt6-declarative qt6-shadertools hyprland ghostty
           useradd -m tester
 

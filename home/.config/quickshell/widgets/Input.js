@@ -1,7 +1,7 @@
 .pragma library
 
-// The row a vim-style key moves to among `count` rows from `current`: J / K
-// and the arrows by one, g to the top, G to the bottom; -1 for any other key.
+// Shared keyboard list navigation and pointer hover-guard state for widgets & views.
+
 function step(event, count, current) {
 	var key = event.key;
 	if (key === Qt.Key_J || key === Qt.Key_Down)
@@ -13,7 +13,6 @@ function step(event, count, current) {
 	return -1;
 }
 
-// A move by `delta` that wraps at the ends on a fresh press; a held key stops there.
 function wrap(current, delta, count, repeat) {
 	if (count === 0)
 		return 0;
@@ -24,8 +23,37 @@ function wrap(current, delta, count, repeat) {
 	return Math.max(0, Math.min(count - 1, current + delta));
 }
 
-// Whether a key goes back from a page to the one it was opened from.
 function back(event) {
 	var key = event.key;
 	return key === Qt.Key_Escape || key === Qt.Key_H || key === Qt.Key_Left || key === Qt.Key_Backspace || key === Qt.Key_Q;
+}
+
+// Pointer movement & scroll-lock state shared by HoverSelect, WheelScroll, and modals.
+var last = null;
+var scrolling = false;
+var picking = false;
+var heldUntil = 0;
+
+function moved(x, y) {
+	var m = last !== null && (Math.abs(x - last.x) > 0.5 || Math.abs(y - last.y) > 0.5);
+	last = { x: x, y: y };
+	return m && Date.now() >= heldUntil;
+}
+
+function hold(ms) {
+	last = null;
+	heldUntil = Date.now() + ms;
+}
+
+function setScrolling(on) {
+	scrolling = on;
+}
+
+function pick(select) {
+	picking = true;
+	try {
+		select();
+	} finally {
+		picking = false;
+	}
 }

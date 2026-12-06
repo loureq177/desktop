@@ -1,5 +1,6 @@
 import ".."
 import "../widgets"
+import "../widgets/Input.js" as ListNav
 import Quickshell
 import QtQuick
 import QtQuick.Layouts
@@ -8,32 +9,38 @@ import QtQuick.Layouts
 PopupWindow {
 	id: root
 
-	// The QsMenuHandle of the app's menu, and the menus opened inside it.
 	property var menu: null
 	property var trail: []
+	property int selectedIndex: -1
 	readonly property var current: trail.length > 0 ? trail[trail.length - 1] : menu
+	readonly property var entries: (opener.children?.values ?? []).filter(e => e)
+	readonly property var actionable: entries.filter(e => !e.isSeparator && e.enabled)
+	readonly property bool tickRoom: entries.some(e => e.buttonType !== QsMenuButtonType.None)
 
 	function open(item: Item, handle: var): void {
 		menu = handle;
 		trail = [];
+		selectedIndex = -1;
 		anchor.item = item;
 		visible = true;
 	}
 
 	function close(): void {
 		visible = false;
+		trail = [];
+		selectedIndex = -1;
 	}
 
 	function pick(entry: var): void {
 		if (entry.hasChildren) {
 			trail = trail.concat([entry]);
+			selectedIndex = -1;
 			return;
 		}
 		entry.triggered();
 		close();
 	}
 
-	// Its top where the panels' is: the same gap from the bar.
 	anchor.rect.y: anchor.item ? Theme.panelTop - anchor.item.mapToItem(null, 0, 0).y : 0
 	anchor.rect.height: 1
 	anchor.edges: Edges.Top
@@ -52,8 +59,6 @@ PopupWindow {
 		id: opener
 		menu: root.current
 	}
-	// A tick on one line keeps the room for it on all: the labels start in one column.
-	readonly property bool tickRoom: (opener.children?.values ?? []).some(e => e && e.buttonType !== QsMenuButtonType.None)
 
 	Rectangle {
 		id: card
@@ -61,6 +66,7 @@ PopupWindow {
 		width: Math.max(180, Math.min(320, column.implicitWidth + 12))
 		height: column.implicitHeight + 12
 		color: "transparent"
+		focus: true
 
 		Squircle {
 			anchors.fill: parent
@@ -69,9 +75,25 @@ PopupWindow {
 			borderColor: Theme.border
 			borderWidth: Theme.borderSize
 		}
-		focus: true
 
-		Keys.onEscapePressed: root.close()
+		Keys.onPressed: event => {
+			if (event.key === Qt.Key_Escape) {
+				root.close();
+			} else if (ListNav.back(event) && root.trail.length > 0) {
+				root.trail = root.trail.slice(0, -1);
+				root.selectedIndex = -1;
+			} else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+				var cur = root.actionable[root.selectedIndex];
+				if (cur)
+					root.pick(cur);
+			} else {
+				var next = ListNav.step(event, root.actionable.length, Math.max(0, root.selectedIndex));
+				if (next < 0)
+					return;
+				root.selectedIndex = next;
+			}
+			event.accepted = true;
+		}
 
 		NumberAnimation {
 			id: fadeIn
@@ -93,67 +115,63 @@ PopupWindow {
 				visible: root.trail.length > 0
 				icon: "arrow-left"
 				text: root.trail[root.trail.length - 1]?.text ?? ""
-				onClicked: root.trail = root.trail.slice(0, -1)
+				onClicked: {
+					root.trail = root.trail.slice(0, -1);
+					root.selectedIndex = -1;
+				}
 			}
 
 			Repeater {
-				model: opener.children
+				model: root.entries
 
-				delegate: Loader {
+				delegate: Item {
 					id: slot
 					required property var modelData
+					readonly property bool isSep: modelData.isSeparator
 
 					Layout.fillWidth: true
-					sourceComponent: modelData.isSeparator ? separator : entryRow
+					implicitWidth: isSep ? 0 : row.implicitWidth
+					implicitHeight: isSep ? 9 : row.implicitHeight
 
-					Component {
-						id: separator
-						Rectangle {
-							implicitHeight: 9
-							color: "transparent"
-							Rectangle {
-								anchors.centerIn: parent
-								width: parent.width - 12
-								height: 1
-								color: Theme.border
-							}
-						}
+					Rectangle {
+						visible: slot.isSep
+						anchors.centerIn: parent
+						width: parent.width - 12
+						height: 1
+						color: Theme.border
 					}
 
-					Component {
-						id: entryRow
-						MenuRow {
-							readonly property var entry: slot.modelData
-							text: entry.text.replace(/_(?=\S)/, "")
-							enabled: entry.enabled
-							checked: entry.buttonType !== QsMenuButtonType.None && entry.checkState === Qt.Checked
-							checkable: entry.buttonType !== QsMenuButtonType.None
-							submenu: entry.hasChildren
-							onClicked: root.pick(entry)
-						}
+					MenuRow {
+						id: row
+						visible: !slot.isSep
+						anchors.fill: parent
+						text: slot.isSep ? "" : slot.modelData.text.replace(/_(?=\S)/, "")
+						enabled: !slot.isSep && slot.modelData.enabled
+						highlighted: !slot.isSep && root.actionable[root.selectedIndex] === slot.modelData
+						checked: !slot.isSep && slot.modelData.buttonType !== QsMenuButtonType.None && slot.modelData.checkState === Qt.Checked
+						submenu: !slot.isSep && slot.modelData.hasChildren
+						onClicked: root.pick(slot.modelData)
 					}
 				}
 			}
 		}
 	}
 
-	// One line of the menu: a tick or an icon's room before the text, an arrow
-	// after it when it opens a menu of its own.
 	component MenuRow: Rectangle {
 		id: row
 
 		property string text: ""
 		property string icon: ""
-		property bool checkable: false
 		property bool checked: false
 		property bool submenu: false
+		property bool highlighted: false
 		signal clicked()
 
 		Layout.fillWidth: true
 		implicitWidth: line.implicitWidth + 20
 		implicitHeight: 30
 		radius: Theme.roundingElement
-		color: area.containsMouse && enabled ? Theme.selectionBg : "transparent"
+		color: (area.containsMouse || highlighted) && enabled ? Theme.selectionBg : "transparent"
 
 		RowLayout {
 			id: line

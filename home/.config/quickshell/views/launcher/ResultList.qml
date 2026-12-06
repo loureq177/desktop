@@ -1,6 +1,5 @@
 import "../.."
 import "../../widgets"
-import Quickshell
 import Quickshell.Widgets
 import QtQuick
 import QtQuick.Layouts
@@ -104,9 +103,11 @@ SelectList {
 	Component.onCompleted: itemsChanged()
 	onActivated: index => {
 		var item = items[index]?.tiles ? picked() : items[index];
+		if (!item)
+			return;
 		if (item.confirm && !confirm.ask(item.label, list.byPointer))
 			return;
-		Usage.note(item.usage ?? "");
+		Prefs.noteUsage(item.usage ?? "");
 		if (item.run() !== false)
 			Panels.close("launcher");
 	}
@@ -120,6 +121,180 @@ SelectList {
 		anchors.centerIn: parent
 		icon: list.emptyIcon
 		text: list.emptyText
+	}
+
+	component KeyCaps: Row {
+		id: capsRoot
+		property string chord: ""
+		property bool highlighted: false
+		property bool changed: false
+		readonly property var parts: chord.split(/( \/ |, )/).reduce((out, p) => out.concat(p === " / " || p === ", "
+			? [{ text: p.trim(), cap: false }]
+			: p.split(" + ").map(k => ({ text: k, cap: true }))), [])
+		spacing: 4
+		visible: chord !== ""
+
+		Repeater {
+			model: capsRoot.parts
+			delegate: Item {
+				required property var modelData
+				width: modelData.cap ? Math.max(24, capText.implicitWidth + 12) : sepText.implicitWidth
+				height: 24
+
+				Rectangle {
+					visible: parent.modelData.cap
+					anchors.fill: parent
+					radius: Theme.roundingSubtle
+					color: capsRoot.highlighted ? Theme.raisedBg : Theme.hoverBg
+					border.color: Theme.tileBorder
+					border.width: Theme.hairline
+				}
+				StyledText {
+					id: capText
+					visible: parent.modelData.cap
+					anchors.centerIn: parent
+					mono: true
+					font.pixelSize: Theme.fontSizeTiny
+					font.bold: true
+					color: capsRoot.changed ? Theme.accentBlue : capsRoot.highlighted ? Theme.textMain : Theme.textDim
+					text: parent.modelData.text
+				}
+				StyledText {
+					id: sepText
+					visible: !parent.modelData.cap
+					anchors.centerIn: parent
+					mono: true
+					font.pixelSize: Theme.fontSizeTiny
+					color: Theme.textMuted
+					text: parent.modelData.text
+				}
+			}
+		}
+	}
+
+	component StepArrow: Item {
+		id: wrap
+		property string glyph: ""
+		property bool show: false
+		property bool active: false
+		signal clicked()
+		visible: show
+		anchors.verticalCenter: parent.verticalCenter
+		implicitWidth: arrowText.implicitWidth + 6
+		implicitHeight: 24
+		StyledText {
+			id: arrowText
+			anchors.centerIn: parent
+			text: wrap.glyph
+			color: arrowArea.containsMouse ? Theme.textMain : Theme.textDim
+			opacity: wrap.active ? 1 : 0
+		}
+		MouseArea {
+			id: arrowArea
+			anchors.fill: parent
+			enabled: wrap.active
+			hoverEnabled: true
+			cursorShape: Qt.PointingHandCursor
+			onClicked: wrap.clicked()
+		}
+	}
+
+	component SettingValue: Row {
+		id: svRoot
+		required property var setting
+		property bool selected: false
+		signal stepRequested(int delta)
+		signal valueSet(var value)
+
+		readonly property string kind: setting?.kind ?? ""
+		readonly property bool changed: setting ? Settings.changed(setting) : false
+		readonly property bool steppable: kind === "enum" && !setting?.stepless
+		readonly property color tint: changed ? Theme.accentBlue : selected ? Theme.textMain : Theme.textDim
+		readonly property real fraction: setting && (kind === "int" || kind === "float") && setting.min !== null && setting.max !== null && setting.max > setting.min
+			? Math.max(0, Math.min(1, (Number(setting.value) - setting.min) / (setting.max - setting.min))) : -1
+
+		function scrub(x: real, w: real): void {
+			if (!setting || w <= 0)
+				return;
+			var raw = setting.min + Math.max(0, Math.min(1, x / w)) * (setting.max - setting.min);
+			var step = setting.step || 1;
+			var snapped = Math.round((raw - setting.min) / step) * step + setting.min;
+			var clamped = Math.max(setting.min, Math.min(setting.max, snapped));
+			svRoot.valueSet(kind === "int" ? Math.round(clamped) : Number(clamped.toFixed(4)));
+		}
+
+		spacing: 8
+
+		Rectangle {
+			visible: svRoot.kind === "bool" && svRoot.changed
+			anchors.verticalCenter: parent.verticalCenter
+			width: 6
+			height: 6
+			radius: 3
+			color: Theme.accentBlue
+		}
+		Toggle {
+			visible: svRoot.kind === "bool"
+			anchors.verticalCenter: parent.verticalCenter
+			on: !!svRoot.setting?.value
+		}
+		Rectangle {
+			readonly property string swatch: svRoot.setting ? Settings.swatch(svRoot.setting) : ""
+			visible: swatch !== ""
+			anchors.verticalCenter: parent.verticalCenter
+			width: 14
+			height: 14
+			radius: width / 2
+			color: swatch || "transparent"
+			border.color: Theme.tileBorderHover
+			border.width: 1
+		}
+
+		StepArrow { glyph: "‹"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(-1) }
+		StyledText {
+			visible: svRoot.kind !== "bool"
+			anchors.verticalCenter: parent.verticalCenter
+			width: Math.min(implicitWidth, 340)
+			elide: Text.ElideRight
+			textFormat: Text.PlainText
+			text: svRoot.setting ? Settings.display(svRoot.setting) : ""
+			mono: true
+			font.pixelSize: Theme.fontSizeSmall
+			color: svRoot.tint
+		}
+		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(1) }
+
+		Item {
+			visible: svRoot.fraction >= 0
+			anchors.verticalCenter: parent.verticalCenter
+			width: 68
+			height: 24
+			Level {
+				anchors.verticalCenter: parent.verticalCenter
+				width: parent.width
+				height: levelArea.containsMouse || levelArea.pressed ? 6 : 4
+				radius: height / 2
+				value: svRoot.fraction
+				fill: svRoot.changed || levelArea.containsMouse || levelArea.pressed ? Theme.accentBlue : Theme.textDim
+			}
+			MouseArea {
+				id: levelArea
+				anchors.fill: parent
+				hoverEnabled: true
+				preventStealing: true
+				cursorShape: Qt.PointingHandCursor
+				onPressed: mouse => svRoot.scrub(mouse.x, width)
+				onPositionChanged: mouse => { if (pressed) svRoot.scrub(mouse.x, width); }
+			}
+			WheelSteps {
+				onStepped: delta => svRoot.stepRequested(-delta)
+			}
+		}
+		Item {
+			visible: svRoot.kind !== "enum"
+			width: nextWrap.implicitWidth
+			height: 1
+		}
 	}
 
 	delegate: ListRow {
@@ -217,9 +392,7 @@ SelectList {
 						anchors.horizontalCenter: parent.horizontalCenter
 						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2)
 						implicitSize: list.tileIcon
-						source: name.startsWith("data:") ? name
-							: name.startsWith("icons/") ? "file://" + Quickshell.shellDir + "/" + name
-							: name ? Quickshell.iconPath(name, true) : ""
+						source: Commands.iconSource(name)
 						asynchronous: true
 					}
 
@@ -318,10 +491,7 @@ SelectList {
 					visible: name !== ""
 					anchors.fill: parent
 					implicitSize: Theme.rowIcon
-					// One the shell brings (icons/, the web apps', or made here as data:), or the theme's.
-					source: name.startsWith("data:") ? name
-						: name.startsWith("icons/") ? "file://" + Quickshell.shellDir + "/" + name
-						: name ? Quickshell.iconPath(name, true) : ""
+					source: Commands.iconSource(name)
 					asynchronous: true
 				}
 

@@ -10,15 +10,15 @@ if [[ -t 1 ]]; then
     [[ -r "$_ui_sh" ]] && source "$_ui_sh"
     if [[ -n "${UI_ACCENT_BLUE:-}" ]]; then
         _C_BLUE=$(_ui_rgb "$UI_ACCENT_BLUE") _C_PURPLE=$(_ui_rgb "$UI_ACCENT_PURPLE")
-        _C_GREEN=$(_ui_rgb "$UI_ACCENT_GREEN") _C_RED=$(_ui_rgb "$UI_CRITICAL")
+        _C_RED=$(_ui_rgb "$UI_CRITICAL")
         _C_YELLOW=$(_ui_rgb "${UI_WARNING:-d29922}") _C_DIM=$(_ui_rgb "$UI_TEXT_DIM")
     else
-        _C_BLUE=$'\033[0;34m' _C_PURPLE=$'\033[0;35m' _C_GREEN=$'\033[0;32m'
+        _C_BLUE=$'\033[0;34m' _C_PURPLE=$'\033[0;35m'
         _C_RED=$'\033[0;31m' _C_YELLOW=$'\033[0;33m' _C_DIM=$'\033[2m'
     fi
     _C_BOLD=$'\033[1m' _C_NC=$'\033[0m'
 else
-    _C_BLUE="" _C_PURPLE="" _C_GREEN="" _C_YELLOW="" _C_RED="" _C_DIM="" _C_BOLD="" _C_NC=""
+    _C_BLUE="" _C_PURPLE="" _C_YELLOW="" _C_RED="" _C_DIM="" _C_BOLD="" _C_NC=""
 fi
 
 # _ui_mix K N: the colour K/N of the way from the theme's blue to its purple.
@@ -50,9 +50,9 @@ _log_ok() { printf '  %s✓%s %s\n' "$_C_BLUE" "$_C_NC" "$*"; }
 _log_warn() { printf '  %s⚠%s %s\n' "$_C_YELLOW" "$_C_NC" "$*"; }
 _log_error() { printf '  %s✗%s %s\n' "$_C_RED" "$_C_NC" "$*" >&2; }
 
-# The last line of sysclean: how much disk space came back, in how long.
+# Final gradient summary line (sysupdate, sysclean): what happened and how long it took.
 _log_total() {
-    printf '\n%s%s\n' "$_C_BOLD" "$(_gradient "✓ $1 freed · $2")"
+    printf '\n%s%s\n' "$_C_BOLD" "$(_gradient "✓ $1 · $2")"
 }
 
 # _join SEP ITEM...: the items with SEP between them.

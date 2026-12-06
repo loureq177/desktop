@@ -4,18 +4,20 @@
 set -euo pipefail
 
 UNIT="timer-alarm"
-STATE="$XDG_RUNTIME_DIR/timer"
+RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+STATE="$RUN_DIR/timer"
 # The ringing notification's id.
-RING="$XDG_RUNTIME_DIR/timer-ring"
+RING="$RUN_DIR/timer-ring"
 SOUND="/usr/share/sounds/gnome/default/alarms/boudoir.oga"
 [ -f "$SOUND" ] || SOUND="/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga"
 
 # The countdown and the alarm, if it rings: its notification closed ends it.
 stop() {
-    systemctl --user stop "$UNIT.timer" 2>/dev/null || true
+    systemctl --user stop "$UNIT.timer" "$UNIT.service" 2>/dev/null || true
     rm -f "$STATE"
     local id
     id=$(cat "$RING" 2>/dev/null) || return 0
+    rm -f "$RING"
     gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
         --method org.freedesktop.Notifications.CloseNotification "$id" >/dev/null 2>&1 || true
 }
@@ -45,7 +47,7 @@ case "${1:-}" in
     done &
     loop=$!
     # The loop held still, so the sound playing stops with it.
-    trap 'rm -f "$RING"; kill -STOP $loop; pkill -P $loop; kill -KILL $loop' EXIT
+    trap 'rm -f "$RING"; kill -STOP "$loop" 2>/dev/null || true; pkill -P "$loop" 2>/dev/null || true; kill -KILL "$loop" 2>/dev/null || true' EXIT INT TERM
     # Critical: it stays and comes through Do not disturb; a click or Stop closes it. Its id
     # first, then it waits.
     notify-send -a Timer -i org.gnome.clocks -u critical -h string:suppress-sound:true -A stop=Stop -p --wait \
@@ -57,10 +59,14 @@ case "${1:-}" in
     ;;
 esac
 
-# A number with no unit is minutes; units add up ("1h 30").
+# A bare number ("25") or hours + minutes ("1h 30") defaults to minutes; after m/min it is seconds.
 spec="${*,,}"
 spec="${spec// /}"
-[[ "$spec" =~ [0-9]$ ]] && spec+="m"
+if [[ "$spec" =~ ^([0-9]+(m|min))([0-9]+)$ ]]; then
+    spec+="s"
+elif [[ "$spec" =~ [0-9]$ ]]; then
+    spec+="m"
+fi
 [[ "$spec" =~ ^([0-9]+(h|m|min|s))+$ ]] || {
     echo "timer: 25, 90s, 1h30m or stop" >&2
     exit 1

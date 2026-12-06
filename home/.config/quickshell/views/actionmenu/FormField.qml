@@ -7,8 +7,8 @@ import QtQuick.Layouts
 Rectangle {
 	id: root
 
-	property alias text: input.text
-	property alias input: input
+	property alias text: inputField.text
+	property alias input: inputField
 	property string placeholder: ""
 	property bool secret: false
 	property bool shown: false
@@ -19,8 +19,8 @@ Rectangle {
 	Layout.preferredHeight: 36
 	radius: Theme.roundingSubtle
 	color: Theme.glass(Theme.bgCard)
-	border.color: input.activeFocus ? Theme.accentBlue : Theme.border
-	border.width: input.activeFocus ? 1 : Theme.hairline
+	border.color: inputField.activeFocus ? Theme.accentBlue : Theme.border
+	border.width: inputField.activeFocus ? 1 : Theme.hairline
 
 	RowLayout {
 		anchors.fill: parent
@@ -29,7 +29,7 @@ Rectangle {
 		spacing: 6
 
 		TextInput {
-			id: input
+			id: inputField
 			Layout.fillWidth: true
 			renderType: TextInput.NativeRendering
 			echoMode: root.secret && !root.shown ? TextInput.Password : TextInput.Normal
@@ -45,7 +45,7 @@ Rectangle {
 				mono: true
 				font.pixelSize: Theme.fontSizeSmall
 				color: Theme.textMuted
-				visible: !input.text && !input.activeFocus
+				visible: !inputField.text && !inputField.activeFocus
 				anchors.verticalCenter: parent.verticalCenter
 			}
 		}

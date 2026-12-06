@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-MARKER="$XDG_RUNTIME_DIR/battery_care"
+RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+MARKER="$RUN_DIR/battery_care"
 DEST=org.freedesktop.UPower
 IFACE=org.freedesktop.UPower.Device
 
 action="${1:-toggle}"
+case "$action" in
+toggle | --sync) ;;
+*) echo "usage: battery-care [toggle|--sync]" >&2; exit 2 ;;
+esac
 
-exec 202>"$XDG_RUNTIME_DIR/battery_care.lock"
-flock -w 2 202 || exit 0
+exec 200>"$RUN_DIR/battery_care.lock"
+flock -w 2 200 || exit 0
 
 dev="$(upower -e 2>/dev/null | grep -m1 '/battery_' || true)"
 
@@ -17,9 +22,11 @@ prop() { busctl get-property --system "$DEST" "$dev" "$IFACE" "$1" 2>/dev/null |
 
 if [[ -z "$dev" || "$(prop ChargeThresholdSupported)" != true ]]; then
     rm -f "$MARKER"
-    [[ "$action" == --sync ]] || echo "battery-care: this battery has no charge limit" >&2
-    [[ "$action" == --sync ]]
-    exit
+    if [[ "$action" == --sync ]]; then
+        exit 0
+    fi
+    echo "battery-care: this battery has no charge limit" >&2
+    exit 1
 fi
 
 enabled="$(prop ChargeThresholdEnabled)"

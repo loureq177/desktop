@@ -1,17 +1,15 @@
 import "../.."
 import "../../widgets"
-import "../../widgets/ListNav.js" as ListNav
+import "../../widgets/Input.js" as ListNav
 import QtQuick
 import QtQuick.Layouts
 
 // The Wi-Fi and Bluetooth pages: radio switch, list, and what shows while off.
 // `items`: { key, name, icon, iconBase (faint behind it), connected, saved, detail, level (Wi-Fi: "72%"),
 // dim, secured (a lock), battery }. They look for devices on their own while `looking`, from when the panel opens.
-FocusScope {
+SubViewPage {
 	id: root
 
-	property string title: ""
-	property string subtitle: ""
 	property string offIcon: ""
 	// Said, under offIcon, when a search found nothing.
 	property string emptyText: ""
@@ -38,14 +36,19 @@ FocusScope {
 	// How long a try may take before "Timed out".
 	property int pendingTimeout: 15000
 
-	default property alias extra: column.data
-
 	// The height of a form under the list.
 	property int extraHeight: 0
-	implicitHeight: !radioOn ? 260 : items.length === 0 ? 220 + extraHeight : Math.min(620, Math.max(260, 75 + items.length * 56 + extraHeight))
+	readonly property int errHeight: errorBanner.visible ? errorBanner.implicitHeight + 12 : 0
+	enabledState: radioOn
+	isScanning: scanning
+	toggleKey: String.fromCharCode(radioKey)
+	fillHeight: true
+	implicitHeight: !radioOn ? 260
+		: items.length === 0 ? 220 + extraHeight + errHeight
+		: Math.min(620, Math.max(260, 72 + items.length * (Theme.rowHeightDrawer + list.spacing) + extraHeight + errHeight))
 
-	signal backRequested()
 	signal radioToggled()
+	onToggleRequested: radioToggled()
 	// Enter or a click on a row that is not connected: connect, pair, ask.
 	signal activated(var item)
 	signal disconnectRequested(var item)
@@ -145,7 +148,8 @@ FocusScope {
 		if (key === Qt.Key_Space || key === radioKey || (!radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter))) {
 			event.isAutoRepeat || root.radioToggled();
 		} else if (key === Qt.Key_X || key === Qt.Key_Delete) {
-			event.isAutoRepeat || forget(currentItem);
+			if (!event.isAutoRepeat && currentItem && (currentItem.saved || currentItem.connected))
+				forget(currentItem);
 		} else if (key === Qt.Key_R) {
 			if (root.renameable && currentItem?.saved && !event.isAutoRepeat)
 				root.renameRequested(currentItem);
@@ -160,58 +164,37 @@ FocusScope {
 		event.accepted = true;
 	}
 
-	ColumnLayout {
-		id: column
-		anchors.fill: parent
-		spacing: 12
+	ErrorBanner {
+		id: errorBanner
+		visible: root.radioOn && !root.prompting && root.errorMessage !== ""
+		message: root.errorMessage
+	}
 
-		SubViewHeader {
-			Layout.fillWidth: true
-			title: root.title
-			subtitle: root.subtitle
-			enabledState: root.radioOn
-			isScanning: root.scanning
-			toggleKey: String.fromCharCode(root.radioKey)
-			onBackClicked: root.backRequested()
-			onToggleClicked: root.radioToggled()
-		}
+	Item {
+		visible: !root.radioOn
+		Layout.fillWidth: true
+		Layout.fillHeight: true
 
-		Rectangle {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 1
-			color: Theme.border
-		}
+		ColumnLayout {
+			anchors.centerIn: parent
+			spacing: 16
 
-		ErrorBanner {
-			visible: root.radioOn && !root.prompting && root.errorMessage !== ""
-			message: root.errorMessage
-		}
+			EmptyState {
+				Layout.alignment: Qt.AlignHCenter
+				icon: root.offIcon
+				text: root.title + " is off"
+			}
 
-		Item {
-			visible: !root.radioOn
-			Layout.fillWidth: true
-			Layout.fillHeight: true
-
-			ColumnLayout {
-				anchors.centerIn: parent
-				spacing: 16
-
-				EmptyState {
-					Layout.alignment: Qt.AlignHCenter
-					icon: root.offIcon
-					text: root.title + " is off"
-				}
-
-				TextButton {
-					Layout.alignment: Qt.AlignHCenter
-					primary: true
-					text: "Turn on"
-					onClicked: root.radioToggled()
-				}
+			TextButton {
+				Layout.alignment: Qt.AlignHCenter
+				primary: true
+				text: "Turn on"
+				onClicked: root.radioToggled()
 			}
 		}
+	}
 
-		SelectList {
+	SelectList {
 			id: list
 			visible: root.radioOn
 			focus: true
@@ -221,7 +204,18 @@ FocusScope {
 			slidingHighlight: false
 			spacing: 6
 			onCurrentIndexChanged: root.currentKey = root.items[currentIndex]?.key ?? ""
-			onActivated: index => root.toggleConnection(root.items[index])
+			// A click only connects; Enter on a connected row disconnects.
+			onActivated: index => {
+				var item = root.items[index];
+				if (!item)
+					return;
+				if (list.byPointer) {
+					if (!item.connected && !root.isPending(item))
+						root.activated(item);
+				} else {
+					root.toggleConnection(item);
+				}
+			}
 
 			delegate: ListRow {
 				id: row
@@ -237,19 +231,8 @@ FocusScope {
 
 				Behavior on color { ColorAnimation { duration: Theme.animFast } }
 
-				FadeHighlight {
+				ListHighlight {
 					selected: row.selected
-				}
-
-				// A click only connects; Enter on a connected row disconnects.
-				MouseArea {
-					anchors.fill: parent
-					cursorShape: Qt.PointingHandCursor
-					onClicked: {
-						list.currentIndex = row.index;
-						if (!row.connected && !row.busy)
-							root.activated(row.modelData);
-					}
 				}
 
 				RowLayout {
@@ -419,6 +402,5 @@ FocusScope {
 				icon: root.offIcon
 				text: root.emptyText
 			}
-		}
 	}
 }

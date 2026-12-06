@@ -142,7 +142,11 @@ LauncherPane {
 	// Into a page (its own list, its own search), or back out to where it was opened from.
 	// Back on the first list, the page left is picked again: found by its key, as "Changed
 	// settings" may have come or gone meanwhile.
-	function openSection(key: string): void {
+	function openSection(key: string, fromOrigin): void {
+		if (fromOrigin !== undefined) {
+			origin = String(fromOrigin);
+			originSection = key;
+		}
 		var from = section;
 		section = key;
 		pane.queryRequested("");

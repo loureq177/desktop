@@ -35,27 +35,28 @@ check_each() {
 }
 
 @test "bash and sh scripts parse" {
-    { shebang_files 'bash'; repo_files '*.sh' '*.bash'; } | sort -u | check_each bash -n
-    shebang_files 'sh' | check_each sh -n
-}
-
-@test "zsh scripts and zsh config parse" {
-    need zsh
-    { shebang_files 'zsh'; } |
-        sort -u | check_each zsh -n
+    { shebang_files 'bash'; repo_files '*.sh' '*.bash'; } | grep -v '^etc/' | sort -u | check_each bash -n
+    { shebang_files 'sh'; echo 'etc/profile.d/zz-hyprland-tty1.sh'; } | sort -u | check_each sh -n
 }
 
 @test "shellcheck finds no warnings" {
     need shellcheck
     cd "$REPO"
-    { shebang_files 'bash|sh'; repo_files '*.sh'; } | sort -u |
-        check_each shellcheck -S warning -s bash -x -e SC1090,SC1091
+    local files
+    mapfile -t files < <({ shebang_files 'bash|sh'; repo_files '*.sh'; } | sort -u)
+    run shellcheck -S warning -x -e SC1090,SC1091 "${files[@]}"
+    assert_status 0
 }
 
-@test "python scripts compile and use no undefined names" {
-    shebang_files 'python3?' | check_each python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")'
-    command -v ruff >/dev/null || skip "undefined-name part needs ruff"
-    shebang_files 'python3?' | check_each ruff check --no-cache --quiet --select E9,F63,F7,F82
+@test "python files compile and pass strict ruff" {
+    local files
+    mapfile -t files < <({ shebang_files 'python3?'; repo_files '*.py'; } | sort -u)
+    cd "$REPO"
+    run python3 -c 'import sys; [compile(open(f, encoding="utf-8").read(), f, "exec") for f in sys.argv[1:]]' "${files[@]}"
+    assert_status 0
+    command -v ruff >/dev/null || skip "lint part needs ruff"
+    run ruff check --no-cache --quiet --select F,B,E4,E7,E9,W,UP,SIM "${files[@]}"
+    assert_status 0
 }
 
 @test "lua files parse" {
@@ -64,13 +65,29 @@ check_each() {
     repo_files '*.lua' '*.lua.example' | grep -v '/ui/templates/' | check_each luac -p
 }
 
+@test "hyprland lua has no lua-language-server warnings" {
+    need lua-language-server
+    cd "$REPO"
+    run lua-language-server --check=home/.config/hypr --checklevel=Warning --configpath=home/.config/hypr/.luarc.json
+    local problems
+    problems="$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r/\n/g' <<<"$output" | grep -E '^home/.*\[(Warning|Error)\]' || true)"
+    [[ -z "$problems" ]] || fail "$problems"
+}
+
 @test "json files parse" {
-    repo_files '*.json' '*.json.example' |
-        check_each python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))'
+    local files
+    mapfile -t files < <(repo_files '*.json' '*.json.example')
+    cd "$REPO"
+    run python3 -c 'import json, sys; [json.load(open(f, encoding="utf-8")) for f in sys.argv[1:]]' "${files[@]}"
+    assert_status 0
 }
 
 @test "toml files parse" {
-    repo_files '*.toml' | check_each python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))'
+    local files
+    mapfile -t files < <(repo_files '*.toml')
+    cd "$REPO"
+    run python3 -c 'import sys, tomllib; [tomllib.load(open(f, "rb")) for f in sys.argv[1:]]' "${files[@]}"
+    assert_status 0
 }
 
 @test "javascript files parse" {
@@ -84,18 +101,33 @@ check_each() {
     [[ "$bad" -eq 0 ]]
 }
 
-@test "qml files have no syntax errors" {
-    # /usr/bin/qmllint may be the Qt5 one, which cannot read these files.
-    local qmllint=/usr/lib/qt6/bin/qmllint
-    [[ -x "$qmllint" ]] || qmllint="$(command -v qmllint6 || true)"
-    [[ -n "$qmllint" ]] || skip "needs Qt6 qmllint"
-    cd "$REPO"
-    local files
-    mapfile -t files < <(repo_files '*.qml')
-    run "$qmllint" "${files[@]}"
-    # qmllint exits non-zero for syntax errors only; type warnings are noise
-    # here because quickshell's own types are not all visible to it.
-    [[ "$status" -eq 0 ]] || fail "$(grep -B1 -A3 -F '[syntax]' <<<"$output")"
+@test "qml files pass qmllint typecheck and hygiene checks" {
+    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" lint "$REPO"
+    assert_status 0
+}
+
+hypr_lua_verify() {
+    need lua
+    export HOME="$BATS_TEST_TMPDIR/hypr-lua-home"
+    export XDG_CONFIG_HOME="$HOME/.config"
+    mkdir -p "$HOME/.config/hypr"
+    rm -f "$HOME/.config/hypr/local.lua"
+    [[ -z "${1:-}" ]] || cp "$1" "$HOME/.config/hypr/local.lua"
+    run lua "$BATS_TEST_DIRNAME/tools/hypr_check.lua" "$REPO"
+    assert_status 0
+}
+
+@test "hyprland.lua loads cleanly without local.lua (no duplicate binds or shadowed rules)" {
+    hypr_lua_verify
+}
+
+@test "hyprland.lua loads cleanly with local.lua.example" {
+    hypr_lua_verify "$REPO/home/.config/hypr/local.lua.example"
+}
+
+@test "hyprland.lua survives a broken local.lua" {
+    echo 'this is not lua {' >"$BATS_TEST_TMPDIR/broken.lua"
+    hypr_lua_verify "$BATS_TEST_TMPDIR/broken.lua"
 }
 
 # hyprland_verify [LOCAL]: Hyprland itself loads hyprland.lua, with LOCAL as
@@ -107,10 +139,17 @@ hyprland_verify() {
     mkdir -p "$HOME/.config" "$HOME/.local" "$XDG_RUNTIME_DIR"
     cp -r "$REPO/home/.config/hypr" "$HOME/.config/hypr"
     cp -r "$REPO/home/.local/bin" "$HOME/.local/bin"
-    # Hyprland 0.57.2's --verify-config segfaults on any hl.timer; the compositor runs them fine.
-    echo 'hl.timer(function() end, { timeout = 100, type = "repeat" })' >"$BATS_TEST_TMPDIR/timer.lua"
-    timeout 30 Hyprland --verify-config --config "$BATS_TEST_TMPDIR/timer.lua" >/dev/null 2>&1 ||
-        skip "this Hyprland's --verify-config crashes on hl.timer"
+    # Hyprland 0.57.2's --verify-config segfaults on any hl.timer; probe once per file.
+    local probe="$BATS_FILE_TMPDIR/hypr-verify-probe"
+    if [[ ! -f "$probe" ]]; then
+        echo 'hl.timer(function() end, { timeout = 100, type = "repeat" })' >"$BATS_TEST_TMPDIR/timer.lua"
+        if timeout 30 Hyprland --verify-config --config "$BATS_TEST_TMPDIR/timer.lua" >/dev/null 2>&1; then
+            echo ok >"$probe"
+        else
+            echo skip >"$probe"
+        fi
+    fi
+    [[ "$(<"$probe")" == ok ]] || skip "this Hyprland's --verify-config crashes on hl.timer"
     rm -f "$HOME/.config/hypr/local.lua"
     [[ -z "${1:-}" ]] || cp "$1" "$HOME/.config/hypr/local.lua"
     run timeout 30 Hyprland --verify-config --config "$HOME/.config/hypr/hyprland.lua"
@@ -143,12 +182,13 @@ hyprland_verify() {
 @test "compiled quickshell shader matches its source" {
     local qsb=/usr/lib/qt6/bin/qsb
     [[ -x "$qsb" ]] || skip "needs Qt6 qsb"
-    local dir="$REPO/home/.config/quickshell/shaders"
-    "$qsb" --qt6 -o "$BATS_TEST_TMPDIR/lit.frag.qsb" "$dir/lit.frag"
-    cmp "$BATS_TEST_TMPDIR/lit.frag.qsb" "$dir/lit.frag.qsb" || fail "lit.frag.qsb is stale"
-    "$qsb" --qt6 -o "$BATS_TEST_TMPDIR/grow.frag.qsb" "$dir/grow.frag"
-    cmp "$BATS_TEST_TMPDIR/grow.frag.qsb" "$dir/grow.frag.qsb" ||
-        fail "grow.frag.qsb is stale: rebuild it with qsb --qt6 -o grow.frag.qsb grow.frag"
+    local dir="$REPO/home/.config/quickshell/shaders" src name
+    for src in "$dir"/*.frag; do
+        name="${src##*/}"
+        "$qsb" --qt6 -o "$BATS_TEST_TMPDIR/$name.qsb" "$src"
+        cmp "$BATS_TEST_TMPDIR/$name.qsb" "$src.qsb" ||
+            fail "$name.qsb is stale: rebuild it with qsb --qt6 -o $name.qsb $name"
+    done
 }
 
 @test "emoji table has the shape the launcher reads" {

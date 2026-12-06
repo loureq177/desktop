@@ -11,6 +11,7 @@
 #   cloud-drive client NAME             a Google remote on your own client, signed in again
 #   cloud-drive remove NAME             unmount and forget it; nothing in the cloud is touched
 
+import contextlib
 import json
 import os
 import re
@@ -76,7 +77,9 @@ def shared_client(name, config):
 # Your Google client, kept or on one of the remotes: one serves them all.
 def own_client(config):
     if CLIENT.exists():
-        return tuple(CLIENT.read_text().split()[:2])
+        parts = CLIENT.read_text().split()
+        if len(parts) >= 2:
+            return parts[0], parts[1]
     for section in config.values():
         if section.get("type") in GOOGLE and section.get("client_id") and section.get("client_secret"):
             return section["client_id"], section["client_secret"]
@@ -103,12 +106,13 @@ def drives(config):
 
 def list_drives():
     config = remotes()
-    for name in drives(config):
+    found = drives(config)
+    for name in found:
         state = "" if systemctl("is-active", "--quiet", unit(name)) else f" (not mounted: journalctl --user -u {unit(name)})"
         print(f"{name:<16} {HOME / name}{state}")
         if shared_client(name, config):
             print(f"{'':<16} {YELLOW}on rclone's shared Google client, which stops working in 2026: cloud-drive client {name}{RESET}")
-    if not drives(config):
+    if not found:
         print("No cloud drives yet: cloud-drive add")
 
 
@@ -185,6 +189,7 @@ def enter_client(known, note):
         die("no client, nothing changed")
     STATE.mkdir(parents=True, exist_ok=True)
     CLIENT.touch(mode=0o600)
+    os.chmod(CLIENT, 0o600)
     CLIENT.write_text(f"{answers['id']}\n{answers['secret']}\n")
     print(f"\nGoogle will say it has not verified the app: it is yours. {BOLD}Advanced{RESET}, then go to it.")
     return answers["id"], answers["secret"]
@@ -262,10 +267,8 @@ def remove(name):
     systemctl("disable", "--now", unit(name))
     # An empty mount point goes; anything left in it (the mount failed and files landed there)
     # stays for the user to look at.
-    try:
+    with contextlib.suppress(OSError):
         (HOME / name).rmdir()
-    except OSError:
-        pass
     if subprocess.run(["rclone", "config", "delete", name]).returncode != 0:
         die(f"rclone has no remote '{name}'")
     print(f"{name} is gone from here; its files are still in the cloud.")
@@ -277,8 +280,11 @@ def pending():
         return
     if not sys.stdin.isatty():
         os.execvp("ghostty", ["ghostty", "-e", "sh", "-c", '"$0" add --pending; exec "${SHELL:-sh}"', str(Path(__file__).resolve())])
-    name, kind = PENDING.read_text().split()
+    parts = PENDING.read_text().split()
     PENDING.unlink()
+    if len(parts) != 2:
+        return
+    name, kind = parts
     print(f"{BOLD}{name}{RESET}: the cloud drive picked while installing")
     add(name, kind)
 

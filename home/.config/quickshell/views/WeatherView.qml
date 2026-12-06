@@ -100,41 +100,13 @@ Drawer {
 				anchors.verticalCenter: parent.verticalCenter
 				spacing: 10
 
-				// The forecast's place: a click opens its setting in Desktop.
-				Item {
+				TextButton {
 					anchors.right: parent.right
 					visible: Weather.location !== ""
-					width: locRow.implicitWidth
-					height: locRow.implicitHeight
-
-					Row {
-						id: locRow
-						spacing: 5
-
-						LineIcon {
-							anchors.verticalCenter: parent.verticalCenter
-							name: "map-pin"
-							size: 13
-							color: locArea.containsMouse ? Theme.accentBlue : Theme.textDim
-						}
-
-						StyledText {
-							anchors.verticalCenter: parent.verticalCenter
-							text: Weather.location
-							font.pixelSize: Theme.fontSizeSmall
-							font.bold: true
-							color: locArea.containsMouse ? Theme.textMain : Theme.textDim
-						}
-					}
-
-					MouseArea {
-						id: locArea
-						anchors.fill: parent
-						anchors.margins: -4
-						hoverEnabled: true
-						cursorShape: Qt.PointingHandCursor
-						onClicked: Panels.open("launcher", "settings:desktop:weather")
-					}
+					outlined: false
+					icon: "map-pin"
+					text: Weather.location
+					onClicked: Panels.open("launcher", "settings:desktop:weather")
 				}
 
 				Row {
@@ -255,6 +227,12 @@ Drawer {
 
 				onPointsChanged: chartCanvas.requestPaint()
 
+				Connections {
+					target: Theme
+					function onAccentBlueChanged() { chartCanvas.requestPaint(); }
+					function onBgCardChanged() { chartCanvas.requestPaint(); }
+				}
+
 				WheelScroll {
 					flickable: hourlyFlick
 					horizontal: true
@@ -344,28 +322,12 @@ Drawer {
 								color: Theme.textMain
 							}
 
-							Item {
+							StyledText {
 								anchors.horizontalCenter: parent.horizontalCenter
-								y: (hourlyFlick.points[index]?.y ?? 0) - tempNum.implicitHeight - 6
-								width: tempNum.implicitWidth
-								height: tempNum.implicitHeight
-
-								StyledText {
-									id: tempNum
-									anchors.centerIn: parent
-									text: modelData.temp
-									font.bold: true
-								}
-
-								StyledText {
-									anchors.left: tempNum.right
-									anchors.top: tempNum.top
-									anchors.topMargin: -1
-									text: "°"
-									font.pixelSize: Theme.fontSizeTiny
-									font.bold: true
-									color: Theme.textDim
-								}
+								y: (hourlyFlick.points[index]?.y ?? 0) - implicitHeight - 6
+								text: modelData.temp + '<span style="font-size:' + Theme.fontSizeTiny + 'px;color:' + Theme.textDim + '">°</span>'
+								textFormat: Text.RichText
+								font.bold: true
 							}
 
 							Row {

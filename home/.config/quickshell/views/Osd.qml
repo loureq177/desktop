@@ -1,7 +1,6 @@
 import ".."
 import "../widgets"
 import Quickshell
-import Quickshell.Hyprland
 import Quickshell.Wayland
 import QtQuick
 
@@ -17,6 +16,7 @@ PanelWindow {
 	property real revealed: 0
 	// A fresh window's first frame comes late: the growth waits for it, or it starts a third grown.
 	property bool drawn: false
+	property string killName: ""
 	readonly property bool open: shown && drawn
 
 	readonly property string icon: kind === "brightness" ? "sun"
@@ -27,8 +27,15 @@ PanelWindow {
 		: kind === "kill" ? "circle-x"
 		: muted ? "volume-x" : Audio.icon
 	readonly property color tone: muted ? Theme.textDim : kind === "focus" && Notifications.dnd ? Theme.warning : kind === "kill" ? Theme.critical : Theme.accentBlue
-
-	readonly property string wallpaperName: Wallpaper.path.replace(/^.*\//, "").replace(/\.[^.]*$/, "")
+	readonly property bool hasLevel: kind === "volume" || kind === "brightness" || kind === "timer"
+	readonly property bool fixedNumeric: kind === "volume" || kind === "brightness"
+	readonly property string labelText: fixedNumeric ? (muted ? "Muted" : value + "%")
+		: kind === "timer" ? Modes.timerText(Modes.timerLeft)
+		: kind === "focus" ? (!Notifications.dnd ? "Focus off" : Notifications.dndUntil > 0 ? "Focus until " + Notifications.clockText(Notifications.dndUntil) : "Focus")
+		: kind === "kill" ? (Keybinds.prose(Keybinds.chordFor("Windows: Kill window")) || "Press") + " again to kill " + killName + ", all its windows"
+		: kind === "mic" ? (muted ? "Muted" : "On")
+		: kind === "wallpaper" ? Theme.wallpaperName
+		: ""
 
 	// Actions has sliders for both, which show the change already.
 	function show(newKind, newValue, newMuted) {
@@ -45,7 +52,7 @@ PanelWindow {
 		hideTimer.restart();
 	}
 
-	onShownChanged: Bars.osdScreen = shown ? (screen?.name ?? "") : ""
+	onShownChanged: Panels.osdScreen = shown ? (screen?.name ?? "") : ""
 
 	visible: shown || revealed > 0
 	onVisibleChanged: {
@@ -143,69 +150,23 @@ PanelWindow {
 
 			Level {
 				anchors.verticalCenter: parent.verticalCenter
-				visible: win.kind === "volume" || win.kind === "brightness" || win.kind === "timer"
+				visible: win.hasLevel
 				height: win.kind === "timer" ? 6 : 4
 				radius: height / 2
 				value: win.kind === "timer" ? Modes.timerFraction : win.value / 100
 				fill: win.tone
 			}
 
-			// A fixed room: the line does not shift between 9% and 10%, or to "Muted".
+			// Fixed 50 px for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
 			StyledText {
 				anchors.verticalCenter: parent.verticalCenter
-				visible: win.kind === "volume" || win.kind === "brightness"
-				width: 50
-				horizontalAlignment: Text.AlignRight
-				text: win.muted ? "Muted" : win.value + "%"
-				mono: true
-				font.bold: true
-				font.pixelSize: Theme.fontSizeBar
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: win.kind === "timer"
-				text: Modes.timerText(Modes.timerLeft)
-				mono: true
-				font.bold: true
-				font.pixelSize: Theme.fontSizeBar
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: win.kind === "focus"
-				text: !Notifications.dnd ? "Focus off"
-					: Notifications.dndUntil > 0 ? "Focus until " + Notifications.clockText(Notifications.dndUntil) : "Focus"
-				font.bold: true
-				font.pixelSize: Theme.fontSizeBar
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: win.kind === "kill"
-				width: Math.min(implicitWidth, 640)
-				elide: Text.ElideMiddle
+				readonly property int cap: win.kind === "kill" ? 640 : win.kind === "wallpaper" ? 300 : 0
+				width: win.fixedNumeric ? 50 : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
+				horizontalAlignment: win.fixedNumeric ? Text.AlignRight : Text.AlignLeft
+				elide: cap > 0 ? Text.ElideMiddle : Text.ElideNone
 				textFormat: Text.PlainText
-				text: (Keybinds.prose(Keybinds.chordFor("Windows: Kill window")) || "Press") + " again to kill " + win.killName + ", all its windows"
-				font.bold: true
-				font.pixelSize: Theme.fontSizeBar
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: win.kind === "mic"
-				text: win.muted ? "Muted" : "On"
-				font.bold: true
-				font.pixelSize: Theme.fontSizeBar
-			}
-
-			StyledText {
-				anchors.verticalCenter: parent.verticalCenter
-				visible: win.kind === "wallpaper"
-				width: Math.min(implicitWidth, 300)
-				elide: Text.ElideMiddle
-				textFormat: Text.PlainText
-				text: win.wallpaperName
+				text: win.labelText
+				mono: win.hasLevel
 				font.bold: true
 				font.pixelSize: Theme.fontSizeBar
 			}
@@ -216,12 +177,8 @@ PanelWindow {
 	// that is not ready yet is only filling in its values, not changing.
 	Connections {
 		target: Audio.sink?.audio ?? null
-		function onVolumeChanged() {
-			win.showVolume();
-		}
-		function onMutedChanged() {
-			win.showVolume();
-		}
+		function onVolumeChanged() { win.showVolume(); }
+		function onMutedChanged() { win.showVolume(); }
 	}
 
 	Connections {
@@ -237,34 +194,19 @@ PanelWindow {
 			win.show("volume", Audio.volume, Audio.muted);
 	}
 
-	// The keys say only which way (binds.lua); a change shows by itself, the edge here.
-	GlobalShortcut {
-		appid: "shell"
-		name: "volume-up"
-		onPressed: {
-			if (Audio.ready && Audio.volume >= 100)
-				win.bounce("volume", Audio.volume, Audio.muted, 1);
-		}
-	}
-
-	GlobalShortcut {
-		appid: "shell"
-		name: "volume-down"
-		onPressed: {
-			if (Audio.ready && Audio.volume <= 0)
-				win.bounce("volume", Audio.volume, Audio.muted, -1);
+	Connections {
+		target: Audio
+		function onAtLimit(direction) {
+			if (Audio.ready)
+				win.bounce("volume", Audio.volume, Audio.muted, direction);
 		}
 	}
 
 	Connections {
-		target: Wallpaper
-		function onSwitched() {
-			win.show("wallpaper");
-		}
+		target: Theme
+		function onWallpaperSwitched() { win.show("wallpaper"); }
 	}
 
-	// Over a fullscreen window there is no bar to count on: the timer comes up as it starts
-	// and with a minute to go.
 	Connections {
 		target: Modes
 		function onTimerMoment() {
@@ -273,7 +215,6 @@ PanelWindow {
 		}
 	}
 
-	// Picked in Actions it shows there already; from elsewhere, or ending on its own, here.
 	Connections {
 		target: Notifications
 		function onDndChanged() {
@@ -286,41 +227,21 @@ PanelWindow {
 		}
 	}
 
-	// SUPER + SHIFT + Q kills the window's process, every window of it (a browser's web apps
-	// too): the first press says so, a second one while it is up does it.
-	property string killArmed: ""
-	property string killName: ""
-
-	GlobalShortcut {
-		appid: "shell"
-		name: "kill-window"
-		onPressed: {
-			var w = Hyprland.activeToplevel;
-			if (!w)
-				return;
-			if (win.killArmed === w.address && win.shown && win.kind === "kill") {
-				win.killArmed = "";
-				win.shown = false;
-				Hypr.dispatch("hl.dsp.window.kill()");
-				return;
-			}
-			// The app id from Wayland: lastIpcObject is empty until a refresh, and a lookup of ""
-			// returns some app (Ansys, closing the calculator).
-			var cls = w.wayland?.appId || w.lastIpcObject?.class || "";
-			win.killName = (cls !== "" ? DesktopEntries.heuristicLookup(cls)?.name : "") || w.title || cls;
-			win.killArmed = w.address;
+	Connections {
+		target: Hypr
+		function onKillPrompt(appName) {
+			win.killName = appName;
 			win.show("kill");
+		}
+		function onKillCleared() {
+			if (win.kind === "kill")
+				win.shown = false;
 		}
 	}
 
-	// The brightness keys.
 	Connections {
 		target: Brightness
-		function onAdjusted() {
-			win.show("brightness", Brightness.percent);
-		}
-		function onAtLimit(direction) {
-			win.bounce("brightness", Brightness.percent, false, direction);
-		}
+		function onAdjusted() { win.show("brightness", Brightness.percent); }
+		function onAtLimit(direction) { win.bounce("brightness", Brightness.percent, false, direction); }
 	}
 }

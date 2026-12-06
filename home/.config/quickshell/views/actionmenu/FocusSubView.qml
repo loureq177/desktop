@@ -1,18 +1,23 @@
 import "../.."
 import "../../widgets"
-import "../../widgets/ListNav.js" as ListNav
+import "../../widgets/Input.js" as ListNav
 import "."
 import QtQuick
 import QtQuick.Layouts
 
 // How long Focus stays on: a pick turns it on and goes back. Under it, what Focus changes besides.
-FocusScope {
+SubViewPage {
 	id: root
 
-	signal backRequested()
+	title: "Focus"
+	subtitle: !Notifications.dnd ? "" : Notifications.dndUntil > 0
+		? "Until " + Notifications.clockText(Notifications.dndUntil) : "Until turned off"
+	enabledState: Notifications.dnd
+	tone: Theme.warning
+	toggleKey: "F"
+	onToggleRequested: Notifications.dnd = !Notifications.dnd
 
-	// The minute now, for the end times the rows show.
-	property double now: Date.now()
+	readonly property double now: visible ? Panels.now.getTime() : 0
 	readonly property var choices: [
 		{ name: "Until turned off", minutes: 0 },
 		{ name: "30 minutes", minutes: 30 },
@@ -21,12 +26,12 @@ FocusScope {
 		{ name: "Until morning", until: morning(now) }
 	]
 
-	// 6:00, when the night light ends.
 	function morning(from: double): double {
+		var [h, m] = (Modes.dayStart || "06:00").split(":").map(Number);
 		var d = new Date(from);
-		if (d.getHours() >= 6)
+		if (d.getHours() > h || (d.getHours() === h && d.getMinutes() >= m))
 			d.setDate(d.getDate() + 1);
-		d.setHours(6, 0, 0, 0);
+		d.setHours(h, m, 0, 0);
 		return d.getTime();
 	}
 
@@ -43,7 +48,10 @@ FocusScope {
 		Prefs.set(key, !Prefs.values[key]);
 	}
 
-	implicitHeight: column.implicitHeight
+	onVisibleChanged: {
+		if (visible)
+			list.currentIndex = 0;
+	}
 
 	component Option: Rectangle {
 		id: option
@@ -89,19 +97,6 @@ FocusScope {
 			}
 		}
 	}
-	onVisibleChanged: {
-		if (visible) {
-			now = Date.now();
-			list.currentIndex = 0;
-		}
-	}
-
-	Timer {
-		running: root.visible
-		interval: 10000
-		repeat: true
-		onTriggered: root.now = Date.now()
-	}
 
 	Keys.onPressed: event => {
 		if (event.key === Qt.Key_Space || event.key === Qt.Key_F) {
@@ -116,96 +111,71 @@ FocusScope {
 		event.accepted = true;
 	}
 
-	ColumnLayout {
-		id: column
-		anchors.left: parent.left
-		anchors.right: parent.right
-		spacing: 12
+	SelectList {
+		id: list
+		focus: true
+		Layout.fillWidth: true
+		Layout.preferredHeight: contentHeight
+		interactive: false
+		scrollBar: false
+		slidingHighlight: false
+		spacing: 6
+		model: root.choices
+		onActivated: index => root.pick(root.choices[index])
 
-		SubViewHeader {
-			Layout.fillWidth: true
-			title: "Focus"
-			subtitle: !Notifications.dnd ? "" : Notifications.dndUntil > 0
-				? "Until " + Notifications.clockText(Notifications.dndUntil) : "Until turned off"
-			enabledState: Notifications.dnd
-			tone: Theme.warning
-			toggleKey: "F"
-			onBackClicked: root.backRequested()
-			onToggleClicked: Notifications.dnd = !Notifications.dnd
-		}
+		delegate: ListRow {
+			id: row
 
-		Rectangle {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 1
-			color: Theme.border
-		}
+			required property var modelData
+			readonly property double end: root.endOf(modelData)
 
-		SelectList {
-			id: list
-			focus: true
-			Layout.fillWidth: true
-			Layout.preferredHeight: contentHeight
-			interactive: false
-			scrollBar: false
-			slidingHighlight: false
-			spacing: 6
-			model: root.choices
-			onActivated: index => root.pick(root.choices[index])
+			height: Theme.rowHeightDrawer
+			color: Theme.raised
+			border.color: Theme.tileBorder
+			border.width: Theme.hairline
 
-			delegate: ListRow {
-				id: row
+			ListHighlight {
+				selected: row.selected
+			}
 
-				required property var modelData
-				readonly property double end: root.endOf(modelData)
+			RowLayout {
+				anchors.fill: parent
+				anchors.leftMargin: 12
+				anchors.rightMargin: 12
+				spacing: 10
 
-				height: Theme.rowHeightDrawer
-				color: Theme.raised
-				border.color: Theme.tileBorder
-				border.width: Theme.hairline
-
-				FadeHighlight {
-					selected: row.selected
+				StyledText {
+					Layout.fillWidth: true
+					text: row.modelData.name
+					elide: Text.ElideRight
 				}
 
-				RowLayout {
-					anchors.fill: parent
-					anchors.leftMargin: 12
-					anchors.rightMargin: 12
-					spacing: 10
-
-					StyledText {
-						Layout.fillWidth: true
-						text: row.modelData.name
-						elide: Text.ElideRight
-					}
-
-					StyledText {
-						visible: row.end > 0
-						text: "Until " + Notifications.clockText(row.end)
-						mono: true
-						font.pixelSize: Theme.fontSizeSmall
-						color: Theme.textDim
-					}
+				StyledText {
+					visible: row.end > 0
+					text: "Until " + Notifications.clockText(row.end)
+					mono: true
+					font.pixelSize: Theme.fontSizeSmall
+					color: Theme.textDim
 				}
 			}
 		}
+	}
 
-		Rectangle {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 1
-			color: Theme.border
-		}
+	Rectangle {
+		Layout.fillWidth: true
+		Layout.preferredHeight: 1
+		color: Theme.border
+	}
 
-		Option {
-			key: "focusWallpaper"
-			text: "Black wallpaper"
-			hotkey: "W"
-		}
+	Option {
+		key: "focusWallpaper"
+		text: "Black wallpaper"
+		hotkey: "W"
+	}
 
-		Option {
-			key: "focusDim"
-			text: "Dim other windows"
-			hotkey: "D"
-		}
+	Option {
+		key: "focusDim"
+		text: "Dim other windows"
+		hotkey: "D"
 	}
 }

@@ -1,7 +1,9 @@
 import Quickshell
+import Quickshell.Wayland
 import QtQuick
 import "views"
 import "views/launcher"
+import "widgets"
 
 // Windows created later stack above earlier ones on the same layer.
 ShellRoot {
@@ -9,11 +11,36 @@ ShellRoot {
 
 	Variants {
 		model: Quickshell.screens
-		Bar {
-		}
+		Bar {}
 	}
 
-	DrawerWindow {}
+	// The drawers under the bar (Actions, Notifications, Weather) in one standby window.
+	StandbyWindow {
+		id: drawerWindow
+
+		readonly property bool shown: Panels.drawers.includes(Panels.active)
+		readonly property real level: Math.max(actions.progress, notifications.progress, weather.progress)
+
+		open: shown || level > 0
+		backdropOpacity: level
+		backdropEnabled: shown
+		onBackdropPressed: Panels.close()
+		WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+		WlrLayershell.namespace: "quickshell"
+		onShownChanged: {
+			if (shown)
+				screen = Panels.screen;
+		}
+
+		Item {
+			width: drawerWindow.fullWidth
+			height: drawerWindow.fullHeight
+
+			ActionsDrawer { id: actions }
+			NotificationCenter { id: notifications }
+			WeatherView { id: weather }
+		}
+	}
 
 	Launcher {}
 

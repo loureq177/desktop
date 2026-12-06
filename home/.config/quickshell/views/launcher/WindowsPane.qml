@@ -1,6 +1,6 @@
 import "../.."
 import "../../widgets"
-import "../../widgets/ListNav.js" as ListNav
+import "../../widgets/Input.js" as ListNav
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Wayland
@@ -28,7 +28,6 @@ LauncherPane {
 	placeholder: "Search windows…"
 	grid: true
 	preferredHeight: count === 0 ? 72 : Math.ceil(count / columns) * cellHeight
-	readonly property var current: items[cells.currentIndex] ?? null
 
 	readonly property var items: {
 		var needle = query.trim().toLowerCase();
@@ -77,7 +76,7 @@ LauncherPane {
 	}
 
 	// The launcher is gone from the screen.
-	function arrive(): void {
+	function afterClose(): void {
 		if (goingTo !== "")
 			Hypr.dispatch("hl.dsp.focus({ window = " + Hypr.quote("address:" + goingTo) + " })");
 		goingTo = "";
@@ -91,9 +90,7 @@ LauncherPane {
 
 	function iconOf(special: var, entry: var): string {
 		var name = special?.appIcon && special.appIcon !== "web-browser" ? special.appIcon : entry?.icon ?? "";
-		if (name.startsWith("icons/"))
-			return "file://" + Quickshell.shellDir + "/" + name;
-		return name ? Quickshell.iconPath(name, true) : "";
+		return Commands.iconSource(name);
 	}
 
 	// Hyprland's own record of each window, filled in by refreshToplevels(); the list follows it.
@@ -107,8 +104,9 @@ LauncherPane {
 			return;
 		var keep = cells.currentIndex;
 		windows = clients.filter(c => c.address && c.mapped && !c.hidden).sort((a, b) => a.focusHistoryID - b.focusHistoryID).map(c => {
-			var specialName = c.workspace.name.startsWith("special:") ? c.workspace.name.slice(8) : "";
-			var special = specialName ? Specials.find(specialName) : null;
+			var wsName = c.workspace?.name ?? "";
+			var specialName = wsName.startsWith("special:") ? wsName.slice(8) : "";
+			var special = specialName ? Prefs.findSpecial(specialName) : null;
 			var entry = DesktopEntries.heuristicLookup(c.class);
 			var name = special?.app ?? entry?.name ?? c.class;
 			var title = c.title || "";
@@ -193,7 +191,7 @@ LauncherPane {
 			pressDepth: 0.97
 
 			// Each cell's own, fading as the tiles of Actions do.
-			FadeHighlight {
+			ListHighlight {
 				anchors.margins: pane.inset
 				radius: Theme.roundingElement
 				selected: cell.selected
@@ -248,9 +246,13 @@ LauncherPane {
 					}
 				}
 
-				CloseButton {
+				IconButton {
 					implicitWidth: Theme.controlHeightSmall
 					implicitHeight: Theme.controlHeightSmall
+					icon: "x"
+					iconSize: 14
+					outlined: false
+					danger: true
 					opacity: cell.hovered || cell.selected ? 1 : 0
 					visible: opacity > 0
 					onClicked: pane.closeWindow(cell.index)
@@ -294,11 +296,10 @@ LauncherPane {
 		}
 	}
 
-	StyledText {
+	EmptyState {
 		visible: pane.count === 0 && pane.loaded
 		anchors.centerIn: parent
-		font.pixelSize: Theme.fontSizeSmall
-		color: Theme.textDim
+		icon: pane.windows.length === 0 ? "app-window" : "search"
 		text: pane.windows.length === 0 ? "No open windows" : "Nothing matches"
 	}
 }

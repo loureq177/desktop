@@ -1,12 +1,165 @@
--- Hyprland's config, one file a part (hyprland/); local.lua is the machine's.
--- Order matters: autostart before specials, binds after the rest, settings last.
+-- Hyprland configuration entry point: env, autostart, input, modules, and user overrides.
+-- Order matters: env & autostart before specials, binds after the rest, settings.lua last.
 
-require("hyprland.env")
-require("hyprland.autostart")
+local ui = require("ui")
+local util = require("hyprland.util")
+local apps = util.apps
+local machine = util.machine
+
+-- --- Environment -------------------------------------------------------------
+
+local exported = { "WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "HYPRLAND_INSTANCE_SIGNATURE" }
+local function env(name, value)
+	hl.env(name, value)
+	table.insert(exported, name)
+end
+
+local function read_file(path)
+	local f = io.open(path)
+	if f == nil then
+		return ""
+	end
+	local out = f:read("*a") or ""
+	f:close()
+	return (out:gsub("%s+$", ""))
+end
+
+-- Intel iGPU sits at 00:02.0; AMD discrete GPUs report mem_info_vram_vendor.
+local function integrated(card)
+	local vendor = read_file(card .. "/device/vendor")
+	if vendor == "0x8086" then
+		local p = io.popen("readlink -f " .. card .. "/device")
+		if p == nil then
+			return false
+		end
+		local resolved = p:read("*a") or ""
+		p:close()
+		return resolved:find("0000:00:02.0", 1, true) ~= nil
+	end
+	return vendor == "0x1002" and read_file(card .. "/device/mem_info_vram_vendor") == ""
+end
+
+-- With an iGPU + dGPU, render the session on the iGPU; the dGPU is for what asks for it.
+local function prefer_integrated()
+	local igpu, others = nil, {}
+	local p = io.popen("ls -d /sys/class/drm/card[0-9]* 2>/dev/null")
+	if p ~= nil then
+		for card in p:lines() do
+			if card:match("/card%d+$") then
+				if igpu == nil and integrated(card) then
+					igpu = card
+				else
+					table.insert(others, card)
+				end
+			end
+		end
+		p:close()
+	end
+	if igpu == nil or others[1] == nil then
+		return
+	end
+	local devices = { "/dev/dri/" .. igpu:match("card%d+$") }
+	for _, card in ipairs(others) do
+		table.insert(devices, "/dev/dri/" .. card:match("card%d+$"))
+	end
+	env("AQ_DRM_DEVICES", os.getenv("AQ_DRM_DEVICES") or table.concat(devices, ":"))
+	local amd = read_file(igpu .. "/device/vendor") == "0x1002"
+	local icd = "/usr/share/vulkan/icd.d/" .. (amd and "radeon" or "intel") .. "_icd.json"
+	local f = io.open(icd)
+	if f ~= nil then
+		f:close()
+	else
+		icd = icd:gsub("_icd.json$", "_icd.x86_64.json")
+	end
+	env("VK_DRIVER_FILES", icd)
+	env("LIBVA_DRIVER_NAME", amd and "radeonsi" or "iHD")
+end
+
+prefer_integrated()
+machine.env(env)
+
+env("GSK_RENDERER", "gl")
+env("GTK_A11Y", "none")
+env("XDG_SESSION_DESKTOP", "Hyprland")
+env("GDK_WAYLAND_DISABLE", "ext_background_effect_manager_v1")
+env("QS_ICON_THEME", ui.theme.icon)
+for _, prefix in ipairs({ "XCURSOR", "HYPRCURSOR" }) do
+	env(prefix .. "_THEME", ui.theme.cursor)
+	env(prefix .. "_SIZE", tostring(ui.font.size_cursor))
+end
+env("SAL_USE_VCLPLUGIN", "gtk3")
+env("QT_QPA_PLATFORMTHEME", "qt6ct")
+-- NVDEC drops parts of keyframes in wf-recorder's casts: libav decodes H.264.
+env("GST_PLUGIN_FEATURE_RANK", "nvh264dec:NONE")
+
+-- --- Autostart ---------------------------------------------------------------
+
+-- Xwayland is off (xwayland-satellite owns :0); Hyprland drops DISPLAY on reload.
+hl.on("config.reloaded", function()
+	hl.env("DISPLAY", ":0")
+end)
+
+hl.on("hyprland.start", function()
+	env("DISPLAY", ":0")
+	local cmds = {
+		"hyprlock --config ~/.config/hypr/hyprlock-boot.conf",
+		"sh -c 'dbus-update-activation-environment --systemd "
+			.. table.concat(exported, " ")
+			.. "; systemctl --user reset-failed; systemctl --user restart hyprland-session.target'",
+		"~/.local/bin/apply-ui --gtk",
+		"~/.local/bin/wallpaper init",
+		"sh -c '[ -f ~/.config/cloud-drive/pending ] && exec ~/.local/bin/cloud-drive add --pending'",
+	}
+	if apps.browser.exec == "firefox" then
+		table.insert(cmds, "sh -c '[ -x ~/.local/bin/firefox-apply ] && ~/.local/bin/firefox-apply'")
+	end
+	for _, cmd in ipairs(machine.autostart) do
+		table.insert(cmds, cmd)
+	end
+	for _, cmd in ipairs(cmds) do
+		hl.exec_cmd(cmd)
+	end
+end)
+
+-- --- Monitors, input, look, specials, binds ----------------------------------
+
 require("hyprland.monitors")
-require("hyprland.input")
+
+hl.config({
+	input = {
+		kb_layout = machine.keyboard.layout,
+		kb_options = machine.keyboard.options,
+		repeat_delay = 200,
+		repeat_rate = 20,
+		sensitivity = 0.2,
+		touchpad = { natural_scroll = true },
+	},
+	cursor = { warp_on_change_workspace = true },
+	binds = {
+		window_direction_monitor_fallback = false,
+		hide_special_on_workspace_change = true,
+	},
+	gestures = {
+		workspace_swipe_touch = true,
+		workspace_swipe_cancel_ratio = 0.02,
+	},
+})
+hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
+
 require("hyprland.look")
-require("hyprland.rules")
 require("hyprland.specials")
 require("hyprland.binds")
-require("hyprland.settings")
+
+-- --- User overrides (~/.config/hypr/settings.lua) ----------------------------
+
+for name, value in pairs(util.load_table("hypr/settings.lua")) do
+	local tree = value
+	local parts = {}
+	for part in string.gmatch(name, "[^:.]+") do
+		table.insert(parts, part)
+	end
+	for i = #parts, 1, -1 do
+		tree = { [parts[i]] = tree }
+	end
+	pcall(hl.config, tree)
+end

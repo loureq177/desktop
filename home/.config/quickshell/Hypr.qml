@@ -12,8 +12,17 @@ Singleton {
 	// The special workspaces open now, by name: Quickshell gives all specials one id,
 	// so Hyprland.workspaces cannot tell them apart.
 	property var specials: []
+	// Visible special workspace name per monitor (updated live from activespecial events).
+	property var activeSpecials: ({})
 	// The other workspaces, { id, monitor, hasFullscreen, tiled } by id.
 	property var workspaces: []
+
+	function visibleSpecialOn(screen): string {
+		var name = screen?.name ?? "";
+		var live = activeSpecials[name];
+		var raw = live !== undefined ? live : (Hyprland.monitorFor(screen)?.lastIpcObject?.specialWorkspace?.name ?? "");
+		return String(raw).replace(/^special:/, "");
+	}
 
 	// A fullscreen window on that screen's workspace, as far as is known yet.
 	function fullscreenOn(screen): bool {
@@ -92,21 +101,101 @@ Singleton {
 	// Moving the cursor to where it already is hands the pointer to whatever lies under it.
 	// follow_mouse 2 for that moment: the keyboard stays, a pointer at rest has chosen nothing.
 	function refreshPointer(): void {
-		dispatch("function() local was, c = hl.get_config(\"input.follow_mouse\"), hl.get_cursor_pos() hl.config({ input = { follow_mouse = 2 } }) hl.dispatch(hl.dsp.cursor.move({ x = c.x, y = c.y })) hl.config({ input = { follow_mouse = was } }) end");
+		dispatch("function() require(\"hyprland.util\").refresh_pointer() end");
 	}
 
 	// Closes the windows of special `name`, which removes it.
 	function closeSpecial(name: string): void {
-		dispatch("function() for _, w in ipairs(hl.get_windows({ workspace = " + quote("special:" + name) + " })) do hl.dispatch(hl.dsp.window.close({ window = w })) end end");
+		dispatch("function() require(\"hyprland.util\").close_special(" + quote(name) + ") end");
+	}
+
+	// Serialized Lua dispatch returning Hyprland's stdout ("ok" or error) to `done(said)`.
+	property var evalQueue: []
+
+	function evalLua(lua: string, done): void {
+		evalQueue.push({ lua: lua, done: done ?? null });
+		pumpEval();
+	}
+
+	function pumpEval(): void {
+		if (evalProc.running || evalQueue.length === 0)
+			return;
+		var next = evalQueue.shift();
+		evalProc.done = next.done;
+		evalProc.command = ["hyprctl", "dispatch", "function() " + next.lua + " end"];
+		evalProc.running = true;
+	}
+
+	Process {
+		id: evalProc
+		property var done: null
+		stdout: StdioCollector { id: evalOut }
+		onExited: {
+			var cb = evalProc.done;
+			evalProc.done = null;
+			if (cb)
+				cb(evalOut.text.trim());
+			if (root.evalQueue.length > 0)
+				Qt.callLater(root.pumpEval);
+		}
+	}
+
+	// SUPER + SHIFT + Q: first press arms & emits killPrompt(name), second press kills the process.
+	signal killPrompt(string appName)
+	signal killCleared()
+	property string killArmed: ""
+	Timer {
+		id: killReset
+		interval: 2500
+		onTriggered: root.killArmed = ""
+	}
+	GlobalShortcut {
+		appid: "shell"
+		name: "kill-window"
+		onPressed: {
+			var w = Hyprland.activeToplevel;
+			if (!w)
+				return;
+			if (root.killArmed === w.address && killReset.running) {
+				root.killArmed = "";
+				killReset.stop();
+				root.killCleared();
+				root.dispatch("hl.dsp.window.kill()");
+				return;
+			}
+			var cls = w.wayland?.appId || w.lastIpcObject?.class || "";
+			var name = (cls !== "" ? DesktopEntries.heuristicLookup(cls)?.name : "") || w.title || cls;
+			root.killArmed = w.address;
+			killReset.restart();
+			root.killPrompt(name);
+		}
 	}
 
 	// Asked again after each event that may change them: one made before the shell
 	// listened (the hidden Gmail) would be missed otherwise.
+	property bool workspacesPending: false
+
+	function askWorkspaces(): void {
+		if (workspacesList.running)
+			workspacesPending = true;
+		else
+			workspacesAsk.restart();
+	}
+
 	Connections {
 		target: Hyprland
 		function onRawEvent(ev) {
+			if (ev.name === "activespecial") {
+				var parts = String(ev.data ?? "").split(",");
+				var mon = parts.pop();
+				if (mon) {
+					var next = Object.assign({}, root.activeSpecials);
+					next[mon] = parts.join(",");
+					root.activeSpecials = next;
+				}
+			}
 			if (["createworkspacev2", "destroyworkspacev2", "changeworkspaceid", "moveworkspacev2", "openwindow", "closewindow", "movewindowv2", "fullscreen", "changefloatingmode"].includes(ev.name))
-				workspacesAsk.restart();
+				root.askWorkspaces();
 			// At once on the focused workspace, so the bar slides with the window; the ask confirms it.
 			if (ev.name === "fullscreen") {
 				var id = Hyprland.focusedMonitor?.activeWorkspace?.id ?? -1;
@@ -122,13 +211,12 @@ Singleton {
 		}
 	}
 
-	// One ask at a time: an event during one asks again once it is done.
 	Timer {
 		id: workspacesAsk
 		interval: 10
 		onTriggered: {
 			if (workspacesList.running)
-				restart();
+				root.workspacesPending = true;
 			else
 				workspacesList.running = true;
 		}
@@ -139,17 +227,25 @@ Singleton {
 		running: true
 		// The workspaces, then the windows, each as one JSON array.
 		command: ["hyprctl", "--batch", "-j", "workspaces; clients"]
+		onExited: {
+			if (root.workspacesPending) {
+				root.workspacesPending = false;
+				workspacesAsk.restart();
+			}
+		}
 		stdout: StdioCollector {
 			onStreamFinished: {
-				var all = [], clients = [];
+				var parts = [];
 				try {
-					[all, clients] = this.text.split(/\n\s*\n/).filter(s => s.trim()).map(s => JSON.parse(s));
+					parts = this.text.split(/\n\s*\n/).filter(s => s.trim()).map(s => JSON.parse(s));
 				} catch (e) {
 					return;
 				}
+				var all = Array.isArray(parts[0]) ? parts[0] : [];
+				var clients = Array.isArray(parts[1]) ? parts[1] : [];
 				var tiled = {};
-				for (const c of clients ?? [])
-					if (c.mapped && !c.hidden && !c.floating)
+				for (const c of clients)
+					if (c.mapped && !c.hidden && !c.floating && c.workspace)
 						tiled[c.workspace.id] = (tiled[c.workspace.id] ?? 0) + 1;
 				var special = w => String(w.name).startsWith("special:");
 				var names = all.filter(special).map(w => w.name.slice(8));

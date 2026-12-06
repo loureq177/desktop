@@ -3,6 +3,7 @@
 -- SHIFT takes the window along. Swipes do the same along each monitor.
 
 local monitors = require("hyprland.monitors")
+local util = require("hyprland.util")
 
 local nowhere = { x = math.huge, y = math.huge }
 local opposite = { left = "right", right = "left" }
@@ -50,24 +51,31 @@ local function here()
 	return workspaces, nil
 end
 
--- The id of a new workspace past the end of the row. Hyprland makes it on the focused
--- monitor: the row's last one, or it would land in the middle of the row.
-local function new_last(workspaces)
+local function max_id(workspaces)
 	local top = 0
 	for _, ws in ipairs(workspaces) do
 		top = math.max(top, ws.id)
 	end
+	return top
+end
+
+-- The id of a new workspace past the end of the row. Hyprland makes it on the focused
+-- monitor: the row's last one, or it would land in the middle of the row.
+local function new_last(workspaces)
 	local last = workspaces[#workspaces]
 	if last ~= nil and last.monitor ~= nil then
 		hl.dispatch(hl.dsp.focus({ monitor = last.monitor.name }))
 	end
-	return top + 1
+	return max_id(workspaces) + 1
 end
 
 -- A new id before the row's start, or before id `from`: the workspaces from there
 -- move one id up, highest first, as an id in use cannot be taken.
 local function new_first(workspaces, from)
-	local free = from or workspaces[1].id
+	local free = from or (workspaces[1] and workspaces[1].id)
+	if free == nil then
+		return 1
+	end
 	local ids = {}
 	for _, ws in ipairs(workspaces) do
 		if ws.id >= free then
@@ -87,25 +95,25 @@ end
 -- from a first with windows, as with the keys, a free id before it, none before the next.
 local swipes_by_id = false
 
-local function sync_swipe()
+local function sync_swipe(depth)
 	local current = hl.get_active_workspace()
 	local workspaces, own, taken = row(), {}, {}
 	for _, ws in ipairs(workspaces) do
 		taken[ws.id] = true
-		if current ~= nil and ws.monitor ~= nil and ws.monitor.name == current.monitor.name then
+		if current ~= nil and current.monitor ~= nil and ws.monitor ~= nil and ws.monitor.name == current.monitor.name then
 			table.insert(own, ws)
 		end
 	end
 	local first, second = own[1], own[2]
-	local by_id = first ~= nil and first.id == current.id and first.windows > 0
+	local by_id = current ~= nil and first ~= nil and first.id == current.id and first.windows > 0
 	if by_id then
 		local room = false
 		for id = 1, first.id - 1 do
 			room = room or not taken[id]
 		end
-		if not room then
+		if not room and (depth or 0) < 4 then
 			new_first(workspaces, first.id)
-			return sync_swipe()
+			return sync_swipe((depth or 0) + 1)
 		end
 		for id = first.id + 1, (second and second.id or 1) - 1 do
 			if not taken[id] then
@@ -259,8 +267,9 @@ function M.throw(dir)
 	local m = edge and workspaces[n].monitor
 	if m ~= nil then
 		local last = dir == "left"
+		local mw = util.logical_size(m)
 		hl.dispatch(hl.dsp.cursor.move({
-			x = last and m.x + m.width / m.scale - 1 or m.x,
+			x = last and m.x + mw - 1 or m.x,
 			y = edge.at.y + edge.size.y / 2 + (last and 1 or -1),
 		}))
 	end
@@ -318,11 +327,7 @@ local function carry(win, dir)
 	local beside = own[i + (dir == "left" and -1 or 1)]
 	local id = beside and beside.id
 	if id == nil and current.windows > 1 then
-		local top = 0
-		for _, ws in ipairs(workspaces) do
-			top = math.max(top, ws.id)
-		end
-		id = dir == "left" and new_first(workspaces, own[1].id) or top + 1
+		id = dir == "left" and new_first(workspaces, own[1].id) or max_id(workspaces) + 1
 	end
 	if id ~= nil then
 		-- Moved onto a hidden workspace, a dragged window stays unseen once it shows.
@@ -338,7 +343,8 @@ local drag = { on = false, rested = 0, ticks = 0 }
 -- hl.get_monitor_at gives the nearest one for a point off every monitor.
 local function monitor_at(x, y)
 	for _, m in ipairs(hl.get_monitors()) do
-		if x >= m.x and x < m.x + m.width / m.scale and y >= m.y and y < m.y + m.height / m.scale then
+		local mw, mh = util.logical_size(m)
+		if x >= m.x and x < m.x + mw and y >= m.y and y < m.y + mh then
 			return m
 		end
 	end
@@ -356,7 +362,8 @@ edge_watch = hl.timer(function()
 	local c, m, win = hl.get_cursor_pos(), hl.get_monitor_at_cursor(), hl.get_active_window()
 	local dir
 	if c and m and win then
-		local right = m.x + m.width / m.scale
+		local mw = util.logical_size(m)
+		local right = m.x + mw
 		if c.x < m.x + 2 and monitor_at(m.x - 2, c.y) == nil then
 			dir = "left"
 		elseif c.x > right - 3 and monitor_at(right + 1, c.y) == nil then

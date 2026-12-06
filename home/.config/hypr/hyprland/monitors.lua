@@ -3,7 +3,8 @@
 -- unplug would leave no outputs, whose flapping kills clients, and a dock's outputs
 -- coming up during its modeset lost their signal.
 
-local machine = require("hyprland.machine")
+local util = require("hyprland.util")
+local machine = util.machine
 local laptop = machine.laptop
 
 -- Left of everything: "auto" monitors go right of the last one, and no edge touches it.
@@ -15,14 +16,13 @@ local M = {}
 M.parked = nil
 
 -- The mode, scale, place, rotation and VRR set in the shell's settings (SUPER + S), by output, over local.lua's.
--- Read each time: the shell writes them while this runs.
+-- Read on demand (not per monitor in a loop): the shell writes displays.lua while this runs.
 local function displays()
-	local ok, saved = pcall(dofile, os.getenv("HOME") .. "/.config/hypr/displays.lua")
-	return ok and type(saved) == "table" and saved or {}
+	return util.load_table("hypr/displays.lua")
 end
 
-local function rule(m, position)
-	local chosen = displays()[m.output] or {}
+local function rule(m, position, saved)
+	local chosen = (saved or displays())[m.output] or {}
 	hl.monitor({
 		output = m.output,
 		mode = chosen.mode or m.mode or "preferred",
@@ -34,23 +34,37 @@ local function rule(m, position)
 	})
 end
 
+local saved_at_start = displays()
 local listed = {}
 if laptop then
 	listed[laptop.output] = true
 end
 for _, m in ipairs(machine.monitors) do
 	listed[m.output] = true
-	rule(m, m.position or "auto")
+	rule(m, m.position or "auto", saved_at_start)
 end
-for output in pairs(displays()) do
+for output in pairs(saved_at_start) do
 	if not listed[output] then
-		rule({ output = output }, "auto")
+		rule({ output = output }, "auto", saved_at_start)
 	end
 end
 hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 
+-- Resolve the lid ACPI path once; subsequent reads use io.open with zero shell forks.
+local lid_checked, lid_path = false, nil
 local function lid_closed()
-	local f = io.popen("cat /proc/acpi/button/lid/*/state 2>/dev/null")
+	if not lid_checked then
+		lid_checked = true
+		local p = io.popen("ls /proc/acpi/button/lid/*/state 2>/dev/null")
+		if p ~= nil then
+			lid_path = p:read("*l")
+			p:close()
+		end
+	end
+	if lid_path == nil then
+		return false
+	end
+	local f = io.open(lid_path, "r")
 	if f == nil then
 		return false
 	end
@@ -150,44 +164,20 @@ local function external_names()
 	return names
 end
 
--- After sleep: the way out of a black or frozen screen. Going back to the VT after sleep can
--- leave the panel on its last frame; only this makes it draw again.
-function M.reconnect()
-	reconnect(external_names())
-end
-
-local asleep_since = nil
-
-function M.note_sleep()
-	asleep_since = os.time()
-end
-
--- After a long sleep the panel can stay on its last frame until it is turned off once; every
--- case so far slept 10 minutes or more. With no fade and at once, it falls within the waking up.
-function M.refresh_panel()
-	local p = panel()
-	local short = asleep_since ~= nil and os.time() - asleep_since < 300
-	asleep_since = nil
-	if p == nil or short or lid_closed() then
-		return
-	end
-	hl.animation({ leaf = "fadeDpms", enabled = false })
-	dpms("off", p.name)
-	hl.timer(function()
-		dpms("on", p.name)
-		hl.animation({ leaf = "fadeDpms", enabled = true, speed = 4, bezier = "default" })
-	end, { timeout = 30, type = "oneshot" })
-end
-
 -- What brings the screens back (hypridle.conf), all but a panel under a closed lid.
-function M.wake()
+-- With `cycle` (after sleep), external screens cycle off->on one by one instead of racing on/off.
+function M.wake(cycle)
 	local p = panel()
 	if p ~= nil then
 		dpms(lid_closed() and "off" or "on", p.name)
 	end
-	one_by_one(external_names(), function(name)
-		dpms("on", name)
-	end)
+	if cycle then
+		reconnect(external_names())
+	else
+		one_by_one(external_names(), function(name)
+			dpms("on", name)
+		end)
+	end
 end
 
 -- Taken out of displays.lua: a reload leaves a screen under the catch-all rule as it was.

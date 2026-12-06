@@ -74,6 +74,32 @@ PanelWindow {
 			Panels.windowsShown -= 1;
 	}
 
+	// Optional dim backdrop behind panel content (used by DrawerWindow and ModalWindow).
+	property real backdropOpacity: 0
+	property bool backdropEnabled: false
+	signal backdropPressed()
+
+	Rectangle {
+		z: -1
+		width: root.fullWidth
+		height: root.fullHeight
+		visible: root.backdropOpacity > 0
+		// Gone while the brightness changes: the level shows undimmed.
+		property real lift: Brightness.adjusting ? 0 : 1
+		color: Theme.backdropColor
+		opacity: root.backdropOpacity * lift
+
+		Behavior on lift {
+			NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+		}
+
+		MouseArea {
+			anchors.fill: parent
+			enabled: root.backdropEnabled
+			onPressed: root.backdropPressed()
+		}
+	}
+
 	Connections {
 		target: Panels
 		function onScreenChanged() {

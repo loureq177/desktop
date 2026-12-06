@@ -53,6 +53,9 @@ class Screen:
             if not select.select([self.fd], [], [], 0.05)[0]:
                 return "esc"
             seq = os.read(self.fd, 2)
+            # Drain any trailing bytes of longer CSI/SS3 sequences (Delete, Home, End, F-keys).
+            while select.select([self.fd], [], [], 0.005)[0]:
+                seq += os.read(self.fd, 16)
             return {b"[A": "up", b"[B": "down", b"[C": "right", b"[D": "left"}.get(seq, "")
         if ch in (b"\r", b"\n"):
             return "enter"
@@ -120,6 +123,8 @@ def form(title, fields, check, note=""):
 
 # One of `items`, each (title, note): its index, None for esc.
 def choose(title, items, note="", cursor=0):
+    if not items:
+        return None
     width = max(len(t) for t, _ in items) + 2
     with Screen() as screen:
         while True:

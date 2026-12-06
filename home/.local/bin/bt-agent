@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# BlueZ pairing agent: Quickshell has none, so pairing from the panel failed ("No agent available").
+# Accepts every pairing, so the adapter is pairable only for a minute: the shell opens it to pair.
+
+import dbus
+import dbus.mainloop.glib
+import dbus.service
+from gi.repository import GLib
+
+AGENT = "org.bluez.Agent1"
+PATH = "/dotfiles/bt_agent"
+PAIRABLE_SECONDS = 60
+
+
+class Rejected(dbus.DBusException):
+    _dbus_error_name = "org.bluez.Error.Rejected"
+
+
+class Agent(dbus.service.Object):
+    @dbus.service.method(AGENT, in_signature="", out_signature="")
+    def Release(self):
+        pass
+
+    @dbus.service.method(AGENT, in_signature="o", out_signature="")
+    def RequestAuthorization(self, device):
+        pass
+
+    @dbus.service.method(AGENT, in_signature="ou", out_signature="")
+    def RequestConfirmation(self, device, passkey):
+        pass
+
+    # A profile connection from a device not marked trusted: only paired ones.
+    @dbus.service.method(AGENT, in_signature="os", out_signature="")
+    def AuthorizeService(self, device, uuid):
+        props = dbus.Interface(self.connection.get_object("org.bluez", device), "org.freedesktop.DBus.Properties")
+        if not props.Get("org.bluez.Device1", "Paired"):
+            raise Rejected("not paired")
+
+    @dbus.service.method(AGENT, in_signature="", out_signature="")
+    def Cancel(self):
+        pass
+
+
+def main():
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
+    bus = dbus.SystemBus()
+    Agent(bus, PATH)
+
+    # Registers again whenever bluetoothd (re)starts. BlueZ makes adapters pairable
+    # when an agent registers; the timeout closes them again, now and after each pairing.
+    def on_owner(owner):
+        if not owner:
+            return
+        manager = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), "org.bluez.AgentManager1")
+        manager.RegisterAgent(PATH, "NoInputNoOutput")
+        manager.RequestDefaultAgent(PATH)
+        objects = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
+        for path, ifaces in objects.GetManagedObjects().items():
+            if "org.bluez.Adapter1" in ifaces:
+                props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+                props.Set("org.bluez.Adapter1", "PairableTimeout", dbus.UInt32(PAIRABLE_SECONDS))
+                props.Set("org.bluez.Adapter1", "Pairable", False)
+
+    bus.watch_name_owner("org.bluez", on_owner)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

@@ -20,14 +20,11 @@ return {
         dim_special = 0.4,
     },
     font = {
-        mono = "JetBrainsMono Nerd Font Mono",
-        ui = "Adwaita Sans 12",
         size_cursor = 24,
     },
     theme = {
         cursor = "Bibata-Modern-Classic",
         icon = "Papirus-Dark",
-        gtk = "Adwaita-dark",
     },
     colors = {
         border = "rgba(30363dee)",

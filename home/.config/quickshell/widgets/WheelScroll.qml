@@ -1,5 +1,5 @@
 import ".."
-import "Pointer.js" as Pointer
+import "Input.js" as Pointer
 import QtQuick
 
 // Wheel and touchpad scrolling for its Flickable, as in the rest of the desktop: a notch

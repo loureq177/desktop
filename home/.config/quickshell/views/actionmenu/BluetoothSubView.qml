@@ -1,13 +1,11 @@
 import "../.."
-import "../../widgets"
 import "."
 import QtQuick
-import QtQuick.Layouts
 
 DeviceList {
 	id: root
 
-	readonly property var btAdapter: Bt.adapter
+	readonly property var btAdapter: System.btAdapter
 	// The device the name form is open for.
 	property var renaming: null
 
@@ -16,11 +14,11 @@ DeviceList {
 	offIcon: "bluetooth-off"
 	emptyText: "No devices in range"
 	radioKey: Qt.Key_B
-	radioOn: btAdapter?.enabled ?? false
+	radioOn: System.btEnabled
 	scanning: btAdapter?.discovering ?? false
 	renameable: true
 	// Ahead of the page only with nothing connected: discovery can make headphones stutter.
-	looking: radioOn && (visible || (panelOpen && Bt.connected.length === 0))
+	looking: radioOn && (visible || (panelOpen && System.btConnected.length === 0))
 	prompting: renaming !== null
 	extraHeight: prompting ? nameCard.implicitHeight + 12 : 0
 
@@ -38,7 +36,7 @@ DeviceList {
 				continue;
 			(isPaired ? paired : nearby).push({
 				key: d.address,
-				name: Bt.name(d),
+				name: System.btName(d),
 				device: d,
 				icon: root.deviceIcon(d),
 				connected: d.connected,
@@ -86,7 +84,7 @@ DeviceList {
 
 	function openRename(item): void {
 		renaming = item;
-		nameField.input.text = Bt.name(item.device);
+		nameField.input.text = System.btName(item.device);
 		nameField.input.selectAll();
 		nameField.input.forceActiveFocus();
 	}
@@ -110,9 +108,12 @@ DeviceList {
 		if (looking && btAdapter)
 			btAdapter.discovering = false;
 	}
-	onRadioToggled: {
-		if (btAdapter)
-			btAdapter.enabled = !btAdapter.enabled;
+	onRadioToggled: System.toggleBt()
+	onPromptKeyPressed: event => {
+		if (event.key === Qt.Key_Escape) {
+			closeRename();
+			event.accepted = true;
+		}
 	}
 	onRenameRequested: item => openRename(item)
 	onVisibleChanged: {
@@ -125,6 +126,9 @@ DeviceList {
 			item.device.connect();
 		} else {
 			startPending(item.key, "Pairing… confirm on device");
+			// Bonding needs it; bt-agent keeps it closed otherwise, BlueZ closes it after a minute.
+			if (btAdapter)
+				btAdapter.pairable = true;
 			item.device.pair();
 		}
 	}

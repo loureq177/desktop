@@ -30,10 +30,7 @@ cleanup_extras() {
         done
         rm -f "$AUDIO_MODULES_FILE"
     fi
-    if [[ -f "$MIC_UNMUTED" ]]; then
-        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1 || true
-        rm -f "$MIC_UNMUTED"
-    fi
+    mic_restore "$MIC_UNMUTED"
 }
 
 # Desktop audio always; with the microphone both are mixed in a throwaway null
@@ -46,10 +43,7 @@ audio_device() {
         return
     fi
     source=$(pactl get-default-source 2>/dev/null) || source=""
-    # A muted microphone is on while recording, muted again after.
-    if wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | grep -q MUTED; then
-        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0 && : >"$MIC_UNMUTED"
-    fi
+    mic_unmute "$MIC_UNMUTED"
     if [[ -n "$sink" && -n "$source" ]] &&
         module=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
         echo "$module" >"$AUDIO_MODULES_FILE"
@@ -66,24 +60,29 @@ audio_device() {
 # Encodes on Hyprland's GPU (first of AQ_DRM_DEVICES): NVENC on NVIDIA, VA-API
 # elsewhere, x264 without an H.264 encoder.
 encoder_args() {
-    local card="${AQ_DRM_DEVICES:-}" cards dev node
+    local card="${AQ_DRM_DEVICES:-}" cards dev drv node
     card="${card%%:*}"
     if [[ -z "$card" ]]; then
+        shopt -s nullglob
         cards=(/dev/dri/card*)
-        card="${cards[0]}"
+        shopt -u nullglob
+        card="${cards[0]:-}"
     fi
-    dev="/sys/class/drm/$(basename "$(readlink -f "$card")")/device"
-    if [[ "$(readlink -f "$dev/driver")" == */nvidia ]]; then
-        echo "-c h264_nvenc -p preset=p4 -p rc=vbr -p cq=23"
-        return
-    fi
-    for node in "$dev"/drm/renderD*; do
-        node="/dev/dri/${node##*/}"
-        if [[ -c "$node" ]] && vainfo --display drm --device "$node" 2>/dev/null | grep -q "VAProfileH264.*EncSlice"; then
-            echo "-c h264_vaapi -d $node"
+    if [[ -n "$card" && -e "$card" ]]; then
+        dev="/sys/class/drm/$(basename "$(readlink -f "$card")")/device"
+        drv=$(readlink -f "$dev/driver" 2>/dev/null || true)
+        if [[ "$drv" == */nvidia ]]; then
+            echo "-c h264_nvenc -p preset=p4 -p rc=vbr -p cq=23"
             return
         fi
-    done
+        for node in "$dev"/drm/renderD*; do
+            node="/dev/dri/${node##*/}"
+            if [[ -c "$node" ]] && vainfo --display drm --device "$node" 2>/dev/null | grep -q "VAProfileH264.*EncSlice"; then
+                echo "-c h264_vaapi -d $node"
+                return
+            fi
+        done
+    fi
     echo "-c libx264 -x yuv420p"
 }
 
@@ -104,7 +103,7 @@ start_webcam() {
     local dev x y w h cam_w cam_h addr
     dev=$(webcam_device)
     if [[ -z "$dev" ]]; then
-        notify-send --app-name "Screen recording" -i "dialog-warning" "No camera found" "Recording without the camera overlay"
+        notify-send --app-name "Screen recording" -i "dialog-warning" "No camera found" "Recording without the camera overlay" 2>/dev/null || true
         return
     fi
     IFS=', x' read -r x y w h <<<"$1"
@@ -128,8 +127,6 @@ start_webcam() {
     [[ -n "$addr" ]] || return 0
     hyprctl dispatch "hl.dsp.window.resize({ window = \"address:$addr\", x = $cam_w, y = $cam_h })" >/dev/null || true
     hyprctl dispatch "hl.dsp.window.move({ window = \"address:$addr\", x = $((x + w - cam_w - CAM_MARGIN)), y = $((y + h - cam_h - CAM_MARGIN)) })" >/dev/null || true
-    # Let the move settle so the camera is not recorded sliding into its corner.
-    sleep 0.4
 }
 
 if pkill -INT -x wf-recorder; then
@@ -168,7 +165,7 @@ if pkill -INT -x wf-recorder; then
         fi
     else
         play_sound dialog-warning
-        notify-send --app-name "Screen recording" -t 5000 "Recording stopped" -i "camera-video" "No file was saved"
+        notify-send --app-name "Screen recording" -t 5000 "Recording stopped" -i "camera-video" "No file was saved" 2>/dev/null || true
     fi
     exit 0
 fi
@@ -185,6 +182,17 @@ for arg in "$@"; do
     --cam) CAM=true ;;
     esac
 done
+
+# Clean up picker/setup artifacts if aborted before wf-recorder is running.
+STARTED=false
+on_exit() {
+    stop_picker
+    if ! $STARTED; then
+        rm -f "$STATUS_FILE"
+        cleanup_extras
+    fi
+}
+trap on_exit EXIT
 
 # Drag an area or click a window; a click on neither takes the monitor, as
 # screenshot does.
@@ -206,15 +214,14 @@ fi
 
 read -ra ENCODER_ARGS <<<"$(encoder_args)"
 
-wf-recorder "${ENCODER_ARGS[@]}" "${AUDIO_ARGS[@]}" -g "$GEOM" -f "$FILE" &
+wf-recorder "${ENCODER_ARGS[@]}" "${AUDIO_ARGS[@]}" -g "$GEOM" -f "$FILE" >/dev/null 2>&1 &
 REC_PID=$!
 disown
 
 sleep 0.5
 if ! kill -0 "$REC_PID" 2>/dev/null; then
-    rm -f "$STATUS_FILE"
-    cleanup_extras
     play_sound dialog-warning
-    notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "wf-recorder exited right after starting"
+    notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "wf-recorder exited right after starting" 2>/dev/null || true
     exit 1
 fi
+STARTED=true

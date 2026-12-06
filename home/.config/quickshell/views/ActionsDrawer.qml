@@ -1,5 +1,6 @@
 import ".."
 import "../widgets"
+import "../widgets/Input.js" as ListNav
 import "./actionmenu"
 import QtQuick
 import QtQuick.Layouts
@@ -13,20 +14,17 @@ Drawer {
 	// "main", or the page of the volume or of one tile ("sound", "wifi", "bluetooth", "nightlight", "focus").
 	property string subView: "main"
 	readonly property var pages: ({ main: mainPage, sound: soundPage, wifi: wifiPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage })
-	contentHeight: pages[subView].implicitHeight
+	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
 	property int navRow: 0
 	property int navCol: 0
 	readonly property var sliders: Brightness.percent >= 0 ? [volRow, briRow] : [volRow]
-	// The tiles shown.
-	readonly property var tiles: Array.from(tileGrid.children).filter(t => t.visible)
-	readonly property int rowCount: sliders.length + Math.ceil(tiles.length / 2)
+	readonly property var tiles: [wifiTile, btTile, nightTile, focusTile]
+	readonly property int rowCount: sliders.length + 2
 
-	// An odd last row: its empty place is the tile beside it.
 	function tileAt(r: int, c: int): Item {
-		var i = (r - sliders.length) * 2 + c;
-		return r < sliders.length ? null : tiles[i] ?? tiles[i - 1] ?? null;
+		return r < sliders.length ? null : tiles[(r - sliders.length) * 2 + c] ?? null;
 	}
 
 	function selectTile(tile: Item): void {
@@ -46,14 +44,14 @@ Drawer {
 	}
 
 	onOpened: mode => {
-		subView = mode || "main";
+		subView = pages[mode] ? mode : "main";
 		Brightness.read();
 		Modes.readNightLight();
 		navRow = 0;
 		navCol = 0;
-		pages[subView].forceActiveFocus();
+		(pages[subView] ?? mainPage).forceActiveFocus();
 	}
-	onSubViewChanged: pages[subView].forceActiveFocus()
+	onSubViewChanged: (pages[subView] ?? mainPage).forceActiveFocus()
 
 	// Brightness changed here lifts the dim behind until the row loses focus.
 	readonly property bool onBrightness: shown && subView === "main" && sliders[navRow] === briRow
@@ -155,7 +153,7 @@ Drawer {
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
-		FadeHighlight {
+		ListHighlight {
 			selected: tile.selected
 		}
 
@@ -317,7 +315,7 @@ Drawer {
 					briRow.pageRequested();
 					break;
 				}
-				if (event.key === Qt.Key_A) {
+				if (event.key === awakeChip.key.charCodeAt(0)) {
 					awakeChip.run();
 					break;
 				}
@@ -330,36 +328,23 @@ Drawer {
 			event.accepted = true;
 		}
 
-		// The battery and how long it lasts, the memory in use, and Keep awake.
+		// The memory in use, and Keep awake.
 		RowLayout {
 			Layout.fillWidth: true
 			spacing: 8
 
 			Status {
-				visible: Battery.present
-
-				StyledText {
-					anchors.verticalCenter: parent.verticalCenter
-					text: [Battery.percent + "%", Battery.onBattery ? Battery.duration(Battery.device?.timeToEmpty ?? 0)
-						: Battery.charging ? Battery.duration(Battery.device?.timeToFull ?? 0) : ""].filter(t => t !== "").join(" · ")
-					mono: true
-					font.pixelSize: Theme.fontSizeSmall
-					font.bold: true
-				}
-			}
-
-			Status {
-				visible: Memory.percent >= 0
+				visible: System.memoryPercent >= 0
 
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
 					name: "memory-stick"
-					color: Memory.percent >= 90 ? Theme.critical : Memory.percent >= 75 ? Theme.warning : Theme.textDim
+					color: System.memoryPercent >= 90 ? Theme.critical : System.memoryPercent >= 75 ? Theme.warning : Theme.textDim
 				}
 
 				StyledText {
 					anchors.verticalCenter: parent.verticalCenter
-					text: Memory.percent + "%"
+					text: System.memoryPercent + "%"
 					mono: true
 					font.pixelSize: Theme.fontSizeSmall
 					font.bold: true
@@ -437,26 +422,29 @@ Drawer {
 			rowSpacing: 8
 
 			Tile {
+				id: wifiTile
 				key: "W"
 				title: "Wi-Fi"
-				icon: !Net.wifiUp ? "wifi-off" : Net.wifiSignal >= 0 ? Net.signalIcon(Net.wifiSignal) : "wifi"
-				subtitle: Net.wifiStatus
-				active: Net.wifiOn
+				icon: !System.wifiUp ? "wifi-off" : System.wifiSignal >= 0 ? System.signalIcon(System.wifiSignal) : "wifi"
+				subtitle: System.wifiStatus
+				active: System.wifiOn
 				page: "wifi"
-				toggle: () => Net.toggleWifi()
+				toggle: () => System.toggleWifi()
 			}
 
 			Tile {
+				id: btTile
 				key: "B"
 				title: "Bluetooth"
-				icon: Bt.icon
-				subtitle: Bt.status
-				active: Bt.enabled
+				icon: System.btIcon
+				subtitle: System.btStatus
+				active: System.btEnabled
 				page: "bluetooth"
-				toggle: () => Bt.toggle()
+				toggle: () => System.toggleBt()
 			}
 
 			Tile {
+				id: nightTile
 				key: "N"
 				command: "nightlight"
 				subtitle: active ? Modes.nightLightStrength + "%" : ""
@@ -464,11 +452,12 @@ Drawer {
 			}
 
 			Tile {
+				id: focusTile
 				key: "F"
 				command: "dnd"
 				icon: active ? "bell-off" : "bell"
 				subtitle: Notifications.dndUntil > 0 ? "Until " + Notifications.clockText(Notifications.dndUntil)
-					: !active && Notifications.sharing ? "Screen shared" : ""
+					: !active && Modes.sharing ? "Screen shared" : ""
 				page: "focus"
 			}
 		}
@@ -481,11 +470,50 @@ Drawer {
 		onBackRequested: win.subView = "main"
 	}
 
-	NightLightSubView {
+	SubViewPage {
 		id: nightPage
 		anchors.fill: parent
 		visible: win.subView === "nightlight"
+		title: "Night light"
+		subtitle: "From " + Modes.nightStart + " to " + Modes.dayStart
+		enabledState: Modes.nightLight
+		tone: Theme.warning
+		toggleKey: "N"
 		onBackRequested: win.subView = "main"
+		onToggleRequested: Modes.toggleNightLight()
+
+		Keys.onPressed: event => {
+			var key = event.key;
+			if (key === Qt.Key_H || key === Qt.Key_Left) {
+				Modes.setNightLightKelvin(Math.min(Modes.nightLightWeakest, Modes.nightLightKelvin + 100));
+			} else if (key === Qt.Key_L || key === Qt.Key_Right) {
+				Modes.setNightLightKelvin(Math.max(Modes.nightLightStrongest, Modes.nightLightKelvin - 100));
+			} else if (key === Qt.Key_Space || key === Qt.Key_N) {
+				event.isAutoRepeat || Modes.toggleNightLight();
+			} else if (key === Qt.Key_O) {
+				event.isAutoRepeat || Panels.open("launcher", "settings:desktop:actions/nightlight");
+			} else if (ListNav.back(event)) {
+				nightPage.backRequested();
+			} else {
+				return;
+			}
+			event.accepted = true;
+		}
+
+		SliderRow {
+			current: false
+			icon: "moon"
+			label: Modes.nightLightStrength + "%"
+			ready: true
+			muted: !Modes.nightLight
+			tone: Theme.warning
+			value: Modes.nightLightStrength
+			iconInteractive: true
+			onIconClicked: Modes.toggleNightLight()
+			onScrubbed: v => Modes.setNightLightKelvin(Modes.kelvinFor(v))
+			pageName: "Night light schedule"
+			onPageRequested: Panels.open("launcher", "settings:desktop:actions/nightlight")
+		}
 	}
 
 	FocusSubView {

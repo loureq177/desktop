@@ -35,17 +35,13 @@ Rectangle {
 		target: button
 	}
 
-	Lit {
+	LineIcon {
 		anchors.centerIn: parent
-		lit: button.hovered
-		rest: button.iconColor
-		towards: button.danger ? Theme.critical : Theme.textMain
+		name: button.icon
+		size: button.iconSize
+		color: button.hovered ? (button.danger ? Theme.critical : Qt.colorEqual(button.iconColor, Theme.textDim) ? Theme.textMain : Theme.textStrong) : button.iconColor
 
-		LineIcon {
-			name: button.icon
-			size: button.iconSize
-			color: button.iconColor
-		}
+		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	}
 
 	MouseArea {

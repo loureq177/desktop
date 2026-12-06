@@ -1,8 +1,8 @@
 -- Special workspaces, one app each, started when opened empty; `key` toggles it
 -- with SUPER + SHIFT. Chosen with apply-apps (hyprland/apps.lua).
 
-local apps = require("hyprland.apps")
-local specials = apps.specials
+local util = require("hyprland.util")
+local specials = util.apps.specials
 
 -- A window opened over a special workspace goes to the one under it. Its app's own stay,
 -- by its class below or alone there as it starts; so do dialogs, which float.
@@ -35,7 +35,12 @@ local function toggle(name)
 		return
 	end
 	local at, m = hl.get_cursor_pos(), ws.monitor
-	hl.dispatch(hl.dsp.cursor.move({ x = m.x + m.width / m.scale / 2, y = m.y + m.height / m.scale / 2 }))
+	if at == nil or m == nil then
+		hl.dispatch(hl.dsp.workspace.toggle_special(name))
+		return
+	end
+	local mw, mh = util.logical_size(m)
+	hl.dispatch(hl.dsp.cursor.move({ x = m.x + mw / 2, y = m.y + mh / 2 }))
 	hl.dispatch(hl.dsp.workspace.toggle_special(name))
 	hl.dispatch(hl.dsp.cursor.move({ x = at.x, y = at.y }))
 end

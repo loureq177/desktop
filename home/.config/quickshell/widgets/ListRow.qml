@@ -30,7 +30,7 @@ Rectangle {
 
 		HoverSelect {
 			id: hover
-			enabled: !row.view.dragging
+			enabled: !(row.view?.dragging)
 			onSelected: row.view.currentIndex = row.index
 		}
 

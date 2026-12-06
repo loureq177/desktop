@@ -23,22 +23,14 @@ LauncherPane {
 	// Set when opened from Settings › Keyboard › Shortcuts so Esc returns there.
 	property string returnTo: ""
 
+	view: list
 	icon: editing ? "pencil" : adding ? "plus" : "keyboard"
 	placeholder: adding ? "An app, or a command to run…" : "Search shortcuts…"
-	preferredHeight: list.preferredHeight
 	error: Keybinds.lastError
 	canGoBack: adding || editing !== null || returnTo !== ""
 
-	function step(delta: int, repeat: bool): void {
-		list.step(delta, repeat);
-	}
-
-	function activate(): void {
-		list.activate();
-	}
-
-	function openSection(origin: string): void {
-		returnTo = origin === "settings" ? "settings:keyboard" : "";
+	function openSection(section: string, origin): void {
+		returnTo = section === "settings" ? "settings:keyboard" : "";
 	}
 
 	function back(): bool {
@@ -70,7 +62,7 @@ LauncherPane {
 		var line = list.items[list.currentIndex]?.line;
 		if (!line || line.removed || editing || adding)
 			return;
-		if (!removal.ask(line.id))
+		if (!removal.ask(line.id, false))
 			return;
 		kept = list.currentIndex;
 		Keybinds.remove(line);
@@ -121,7 +113,7 @@ LauncherPane {
 		if (e.category === "In the launcher")
 			return "eye-off";
 		if (e.category === "Special workspaces")
-			return Specials.list.find(sp => sp.title === e.action)?.icon || "app-window";
+			return Prefs.specials.find(sp => sp.title === e.action)?.icon || "app-window";
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? (e.category === "Custom" ? "zap" : "keyboard");
 	}
 

@@ -245,7 +245,7 @@ build_own() {
     build_stages "$TASKS_DIR/builds.out" < <({
         rc=0
         while read -r name _ latest; do
-            pkgbuild_install "$name" "$latest" 2>&1 || rc=$?
+            LC_ALL=C pkgbuild_install "$name" "$latest" 2>&1 || rc=$?
         done <"$TASKS_DIR/builds"
         echo "$rc" >"$TASKS_DIR/builds.exit"
     } | tee "$_TASK_LOG")
@@ -268,7 +268,7 @@ update_system() {
     echo 1 >"$TASKS_DIR/pacman.exit"
     pacman_stages < <({
         rc=0
-        sudo pacman -Syu --noconfirm 2>&1 || rc=$?
+        sudo LC_ALL=C pacman -Syu --noconfirm 2>&1 || rc=$?
         echo "$rc" >"$TASKS_DIR/pacman.exit"
     } | tee "$_TASK_LOG")
     rc=$(<"$TASKS_DIR/pacman.exit")
@@ -310,7 +310,7 @@ update_zsh_plugins() {
 
 # A lockfile's plugins and their short commits, "name<TAB>commit".
 lock_commits() {
-    sed -nE 's/^[[:space:]]*"([^"]+)":.*"commit": *"([0-9a-f]{7})[0-9a-f]*".*/\1\t\2/p'
+    jq -r 'to_entries[] | "\(.key)\t\(.value.commit[0:7])"' 2>/dev/null || true
 }
 
 # Lazy's sync log runs to hundreds of lines; the lockfile diff says what moved.
@@ -418,7 +418,7 @@ PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
 if [[ -t 0 ]]; then
     sudo -v || exit 1
 fi
-RUN_START=${EPOCHREALTIME/./}
+RUN_START=${EPOCHREALTIME/[.,]/}
 
 pacman_log_start=0
 if [ -f "$PACMAN_LOG" ]; then
@@ -484,33 +484,24 @@ if [ -f "$PACMAN_LOG" ] && [ "$pacman_log_start" -gt 0 ]; then
     fi
 fi
 if ((${#reboot_reasons[@]})); then
-    reason=${reboot_reasons[0]}
-    for r in "${reboot_reasons[@]:1}"; do
-        reason+="; $r"
-    done
-    attention+=("Restart: $reason")
+    attention+=("Restart: $(_join "; " "${reboot_reasons[@]}")")
     notify system-reboot critical "Reboot recommended" "$(printf '%s\n' "${reboot_reasons[@]}")"
 else
     notify archlinux normal "Update complete" "The system is up to date"
 fi
 
-if ((${#attention[@]})); then
-    _log_info "Needs you"
-    for a in "${attention[@]}"; do
-        _log_warn "$a"
-    done
-fi
+tasks_attention "${attention[@]}"
 
 # What the steps changed, the lists being under their sections.
 total=0
 [[ ! -f "$TASKS_DIR/changed" ]] || total=$(awk '{ n += $1 } END { print n }' "$TASKS_DIR/changed")
 done_line="Up to date"
 ((total == 0)) || done_line="$total updated"
-printf '\n'
+elapsed=$(_task_time $((${EPOCHREALTIME/[.,]/} - RUN_START)))
 if ((TASKS_FAILED)); then
-    printf '%s✗ Updated in %s, %d step(s) failed%s\n' "$_C_RED$_C_BOLD" "$(_task_time $((${EPOCHREALTIME/./} - RUN_START)))" "$TASKS_FAILED" "$_C_NC"
+    printf '\n%s✗ Updated in %s, %d step(s) failed%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$TASKS_FAILED" "$_C_NC"
 else
-    printf '%s%s\n' "$_C_BOLD" "$(_gradient "✓ $done_line · $(_task_time $((${EPOCHREALTIME/./} - RUN_START)))")"
+    _log_total "$done_line" "$elapsed"
 fi
 # A failed step has said where already.
 ((TASKS_FAILED)) || printf '%sAll it printed: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"

@@ -31,7 +31,8 @@ hl.config({
 		rounding_power = ui.rounding.power,
 		active_opacity = ui.opacity.active,
 		inactive_opacity = ui.opacity.inactive,
-		dim_inactive = true,
+		-- The border tells the focused window: a dim one on another screen looks off, not unfocused.
+		dim_inactive = false,
 		dim_strength = 0.15,
 		dim_special = ui.opacity.dim_special,
 		shadow = {
@@ -84,7 +85,7 @@ hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
 for _, animation in ipairs({
 	{ leaf = "global", speed = 10, bezier = "default" },
 	{ leaf = "border", speed = 3, bezier = "easeOutQuint" },
-	-- Focus moving: the dim changes with the border.
+	-- Focus moving: the dim (Focus's, or set on) changes with the border.
 	{ leaf = "fadeDim", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "windows", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "windowsIn", speed = 3, bezier = "easeOutQuint", style = "popin 80%" },
@@ -128,3 +129,89 @@ hl.layer_rule({
 	-- above the backdrop dim, so only the panels themselves get frosted
 	ignore_alpha = 0.5,
 })
+
+-- Window rules. The special workspaces' own are in specials.lua.
+-- Catch-all rules first so specific rules below override them cleanly.
+
+hl.window_rule({
+	name = "suppress-maximize-events",
+	match = { class = ".*" },
+	suppress_event = "maximize",
+})
+
+hl.window_rule({
+	name = "idle-inhibit-fullscreen",
+	match = { class = ".*" },
+	idle_inhibit = "fullscreen",
+})
+
+hl.window_rule({
+	name = "picture-in-picture",
+	match = { title = "^(Picture-in-Picture)$" },
+	float = true,
+	pin = true,
+	idle_inhibit = "always",
+})
+
+hl.window_rule({
+	name = "webcam-overlay",
+	match = { title = "^(WebcamOverlay)$" },
+	float = true,
+	pin = true,
+	no_initial_focus = true,
+	no_dim = true,
+	no_anim = true,
+})
+
+hl.window_rule({
+	-- Steam places its toasts by X11 coordinates, which xwayland-satellite
+	-- drops, so without this they float in the middle of the screen.
+	name = "steam-toasts",
+	match = { class = "^(steam)$", title = "^(notificationtoasts_.*)$" },
+	float = true,
+	pin = true,
+	move = string.format(
+		"monitor_w-window_w-%d monitor_h-window_h-%d",
+		ui.spacing.gaps_out,
+		ui.spacing.gaps_out
+	),
+	no_initial_focus = true,
+	no_dim = true,
+})
+
+hl.window_rule({
+	-- The screenshot editor: over the desktop, big enough to see the detail being drawn on.
+	name = "screenshot-editor",
+	match = { class = "^(com.gabm.satty)$" },
+	float = true,
+	size = "monitor_w*0.8 monitor_h*0.8",
+	center = true,
+})
+
+hl.window_rule({
+	-- Small tools and the file picker; GNOME's apps tile like the rest.
+	name = "small-tools",
+	match = { class = "^(org.gnome.Calculator|xdg-desktop-portal-gtk)$" },
+	float = true,
+	center = true,
+})
+
+-- Bitwarden's popout (unlock, passkeys): a small dialog over the browser, not a tile that halves it.
+local bitwarden = { class = "^(chrome-nngceckbapebfimnlniiiahkandclblb-.*)$", title = "^(Bitwarden)$" }
+for key, pattern in pairs(bitwarden) do
+	hl.window_rule({
+		name = "bitwarden-popout-" .. key,
+		match = { [key] = pattern },
+		float = true,
+		size = "480 700",
+		center = true,
+	})
+end
+
+-- The pointer to its middle: with focus following the mouse, the least move sent typing back to the browser.
+hl.on("window.open", function(w)
+	if not (w.class:find("^chrome%-nngceckbapebfimnlniiiahkandclblb%-") or w.title == "Bitwarden") then
+		return
+	end
+	hl.dispatch(hl.dsp.cursor.move({ x = w.at.x + w.size.x / 2, y = w.at.y + w.size.y / 2 }))
+end)

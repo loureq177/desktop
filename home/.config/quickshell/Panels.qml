@@ -1,7 +1,6 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import QtQuick
 
 // At most one panel on screen; a click outside, another bar module or a key that
@@ -10,11 +9,25 @@ Singleton {
 	id: root
 
 	// "launcher", "actions", "notifications", "weather", or "" with nothing open.
+	readonly property var drawers: ["actions", "notifications", "weather"]
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
 	property string mode: ""
 	// Panel windows on screen, closing ones too (StandbyWindow).
 	property int windowsShown: 0
+	// The screen the OSD is up on: it takes the middle of that bar.
+	property string osdScreen: ""
+	// The screen whose bar is back over a fullscreen window (hyprland/binds.lua), until left.
+	property string peekScreen: ""
+	// Single shared 1 Hz wall clock for all bars and time displays (instead of one per monitor).
+	property date now: new Date()
+
+	Timer {
+		interval: 1000
+		running: true
+		repeat: true
+		onTriggered: root.now = new Date()
+	}
 
 	// Where the panels, the OSD and the toasts show: the focused monitor.
 	readonly property var screen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0] ?? null
@@ -65,21 +78,18 @@ Singleton {
 
 	// What Hyprland's binds press (hl.dsp.global): `qs ipc` would start a process each time, 45 ms.
 	Variants {
-		model: ["launcher-apps", "launcher-settings", "launcher-emoji", "launcher-clipboard", "launcher-keys", "launcher-windows", "launcher-power", "actions", "weather", "notifications"]
+		model: ["launcher-apps", "launcher-settings", "launcher-emoji", "launcher-clipboard", "launcher-keys", "launcher-windows", "launcher-power", "actions", "weather", "notifications", "bar-peek"]
 
 		GlobalShortcut {
 			required property string modelData
 			appid: "shell"
 			name: modelData
-			onPressed: root.toggle(...modelData.split("-"))
-		}
-	}
-
-	IpcHandler {
-		target: "shell"
-
-		function toggle(name: string, mode: string): void {
-			root.toggle(name, mode);
+			onPressed: {
+				if (modelData === "bar-peek")
+					root.peekScreen = Hyprland.focusedMonitor?.name ?? "";
+				else
+					root.toggle(...modelData.split("-"));
+			}
 		}
 	}
 }

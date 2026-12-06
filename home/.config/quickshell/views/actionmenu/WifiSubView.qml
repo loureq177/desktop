@@ -10,7 +10,7 @@ import QtQuick.Layouts
 DeviceList {
 	id: root
 
-	readonly property var wifiDevice: Net.wifi
+	readonly property var wifiDevice: System.wifi
 	// The network the password form is open for.
 	property var promptItem: null
 	// Signed in to with a username (WPA-Enterprise): wifi-join, with a certificate from the home.
@@ -52,7 +52,7 @@ DeviceList {
 		for (const net of root.wifiDevice?.networks?.values ?? []) {
 			if (!net || !net.name || net.name.trim() === "")
 				continue;
-			var strength = Net.signalPercent(net);
+			var strength = System.signalPercent(net);
 			var best = byName[net.name];
 			if (best && (best.connected || (!net.connected && best.strength >= strength)))
 				continue;
@@ -62,7 +62,7 @@ DeviceList {
 				net: net,
 				strength: strength,
 				// Not "wifi-off" for a network not measured yet: that reads as the radio off.
-				icon: strength > 0 ? Net.signalIcon(strength) : "wifi-zero",
+				icon: strength > 0 ? System.signalIcon(strength) : "wifi-zero",
 				// The whole fan faint behind the level: a weak one is a dot otherwise.
 				iconBase: "wifi",
 				connected: net.connected,
@@ -109,12 +109,27 @@ DeviceList {
 		item.net.connect();
 	}
 
+	property int shareGen: 0
+	property var sharePending: null
+	property int joinGen: 0
+
+	function startShare(item): void {
+		if (shareRun.running) {
+			sharePending = item;
+			return;
+		}
+		shareRun.gen = shareGen;
+		shareRun.command = [Commands.bin + "wifi", "share", item.name, shareFile];
+		shareRun.running = true;
+	}
+
 	function openShare(item): void {
 		closePrompt();
+		shareGen++;
 		shareItem = item;
 		qrImage.source = "";
-		shareRun.command = [Quickshell.env("HOME") + "/.local/bin/wifi-share", item.name, shareFile];
-		shareRun.running = true;
+		errorMessage = "";
+		startShare(item);
 		// Its keys reach the page's handler, not the list's Enter.
 		shareCard.forceActiveFocus();
 	}
@@ -122,6 +137,8 @@ DeviceList {
 	function closeShare(): void {
 		if (shareItem === null)
 			return;
+		shareGen++;
+		sharePending = null;
 		shareItem = null;
 		qrImage.source = "";
 		errorMessage = "";
@@ -147,13 +164,17 @@ DeviceList {
 			certField.text = kept.cert;
 		}
 		promptItem = item;
-		if (item.enterprise)
+		if (item.enterprise && !certFind.running)
 			certFind.running = true;
 		var fields = item.enterprise ? [userField, passField, certField] : [passField];
 		(fields.find(f => f.text === "") ?? fields[fields.length - 1]).input.forceActiveFocus();
 	}
 
 	function closePrompt(): void {
+		joinGen++;
+		if (joinRun.running)
+			joinRun.running = false;
+		joinSecret = "";
 		draft = null;
 		promptItem = null;
 		errorMessage = "";
@@ -203,10 +224,14 @@ DeviceList {
 			certField.input.forceActiveFocus();
 			return;
 		}
+		if (joinRun.running)
+			return;
 		errorMessage = "";
 		startPending(promptItem.key, "Signing in…");
+		joinGen++;
+		joinRun.gen = joinGen;
 		joinSecret = passField.text;
-		joinRun.command = [home + "/.local/bin/wifi-join", promptItem.name, userField.text.trim(), cert];
+		joinRun.command = [Commands.bin + "wifi", "join", promptItem.name, userField.text.trim(), cert];
 		joinRun.running = true;
 	}
 
@@ -238,6 +263,8 @@ DeviceList {
 	Component.onDestruction: {
 		if (looking && wifiDevice)
 			wifiDevice.scannerEnabled = false;
+		if (shareItem !== null)
+			Quickshell.execDetached(["rm", "-f", shareFile]);
 	}
 	onActivated: item => {
 		if (item.saved || !item.secured)
@@ -257,6 +284,10 @@ DeviceList {
 		item.net.forget();
 	}
 	onTimedOut: {
+		joinGen++;
+		if (joinRun.running)
+			joinRun.running = false;
+		joinSecret = "";
 		if (promptItem !== null)
 			passField.input.forceActiveFocus();
 	}
@@ -318,6 +349,7 @@ DeviceList {
 	// The password goes on its stdin, never on a command line.
 	Process {
 		id: joinRun
+		property int gen: 0
 		stdinEnabled: true
 		stderr: StdioCollector {
 			id: joinErr
@@ -327,26 +359,36 @@ DeviceList {
 			root.joinSecret = "";
 		}
 		onExited: code => {
+			root.joinSecret = "";
+			if (gen !== root.joinGen)
+				return;
 			root.clearPending();
 			if (code === 0)
 				root.closePrompt();
 			else
-				root.errorMessage = root.said(joinErr.text, "wifi-join") || "Couldn't sign in";
+				root.errorMessage = root.said(joinErr.text, "wifi") || "Couldn't sign in";
 		}
 	}
 
 	Process {
 		id: shareRun
+		property int gen: 0
 		stderr: StdioCollector {
 			id: shareErr
 		}
 		onExited: code => {
-			if (root.shareItem === null)
+			if (root.sharePending !== null) {
+				var next = root.sharePending;
+				root.sharePending = null;
+				Qt.callLater(() => root.startShare(next));
+				return;
+			}
+			if (root.shareItem === null || gen !== root.shareGen)
 				return;
 			if (code === 0)
-				qrImage.source = root.shareFile;
+				qrImage.source = "file://" + root.shareFile;
 			else
-				root.errorMessage = root.said(shareErr.text, "wifi-share") || "Couldn't make the code";
+				root.errorMessage = root.said(shareErr.text, "wifi") || "Couldn't make the code";
 		}
 	}
 

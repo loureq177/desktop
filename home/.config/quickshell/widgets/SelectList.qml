@@ -1,5 +1,4 @@
-import ".."
-import "ListNav.js" as ListNav
+import "Input.js" as ListNav
 import QtQuick
 import QtQuick.Controls
 

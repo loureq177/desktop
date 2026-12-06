@@ -13,12 +13,22 @@ Singleton {
 
 	// A script of ~/.local/bin, with its arguments.
 	function script(commandLine: string): void {
-		Hypr.exec(["sh", "-c", root.bin + commandLine]);
+		var parts = commandLine.split(/\s+/);
+		Hypr.exec([root.bin + parts[0]].concat(parts.slice(1)));
 	}
 
 	// A script in a terminal that stays open on the shell after it, as if typed there.
 	function terminal(name: string): void {
 		Hypr.exec(["ghostty", "+new-window", "-e", "sh", "-c", root.bin + name + '; exec "$SHELL"']);
+	}
+
+	// Resolves a data: URI, bundled shell icon ("icons/..."), or freedesktop theme icon name.
+	function iconSource(name: string): string {
+		if (!name)
+			return "";
+		if (name.startsWith("data:"))
+			return name;
+		return name.startsWith("icons/") ? "file://" + Quickshell.shellDir + "/" + name : Quickshell.iconPath(name, true);
 	}
 
 	// What a desktop entry runs, as argv.
@@ -28,9 +38,21 @@ Singleton {
 
 	// What picks from the screen starts once the panel that asked has slid
 	// away, so that it is not in the picture.
-	function capture(commandLine: string): void {
+	property var pendingCapture: null
+	Timer {
+		id: captureDelay
+		interval: Theme.animNormal + 50
+		onTriggered: {
+			var argv = root.pendingCapture;
+			root.pendingCapture = null;
+			if (argv)
+				Hypr.exec(argv);
+		}
+	}
+	function capture(argv: var): void {
 		Panels.close();
-		Hypr.exec(["sh", "-c", "sleep " + (Theme.animNormal + 50) / 1000 + " && " + commandLine]);
+		pendingCapture = argv;
+		captureDelay.restart();
 	}
 
 	// hyprshutdown closes every app, ends Hyprland, then runs `then`; mesa-egl (the
@@ -63,19 +85,19 @@ Singleton {
 	readonly property var all: (Modes.recording ? [
 		{ id: "record", group: "capture", name: "Stop recording", icon: "circle-stop", alert: true, run: () => script("record-screen") }
 	] : [
-		{ id: "record", group: "capture", name: "Record screen", desc: "An area, a window or a monitor", icon: "video", keywords: "video", run: () => capture(bin + "record-screen") },
-		{ id: "record-mic", group: "capture", name: "Record screen with microphone", icon: "mic", run: () => capture(bin + "record-screen --mic") },
-		{ id: "record-cam", group: "capture", name: "Record screen with microphone and camera", icon: "webcam", keywords: "webcam", run: () => capture(bin + "record-screen --mic --cam") }
+		{ id: "record", group: "capture", name: "Record screen", desc: "An area, a window or a monitor", icon: "video", keywords: "video", run: () => capture([bin + "record-screen"]) },
+		{ id: "record-mic", group: "capture", name: "Record screen with microphone", icon: "mic", run: () => capture([bin + "record-screen", "--mic"]) },
+		{ id: "record-cam", group: "capture", name: "Record screen with microphone and camera", icon: "webcam", keywords: "webcam", run: () => capture([bin + "record-screen", "--mic", "--cam"]) }
 	]).concat([
-		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => capture(bin + "screenshot region") },
+		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => capture([bin + "screenshot", "region"]) },
 		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => script("dictation") },
-		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => capture("hyprpicker -a --notify") },
-		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => capture(bin + "ocr") },
+		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => capture(["hyprpicker", "-a", "--notify"]) },
+		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => capture([bin + "ocr"]) },
 
 		{ id: "dnd", group: "modes", name: "Focus", desc: "Silences notifications", icon: "bell-off", active: Notifications.dnd, tint: Theme.warning, keywords: "dnd do not disturb silence", run: () => { Notifications.dnd = !Notifications.dnd; } },
-		{ id: "nightlight", group: "modes", name: "Night light", desc: "Turns on at " + Settings.clockLabel(Modes.nightStart), icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "blue light", run: () => Modes.toggleNightLight() },
-		Modes.timerLeft > 0
-			? { id: "timer", group: "modes", name: "Stop timer", desc: Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
+		{ id: "nightlight", group: "modes", name: "Night light", desc: "Turns on at " + Modes.nightStart, icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "blue light", run: () => Modes.toggleNightLight() },
+		Modes.timerActive
+			? { id: "timer", group: "modes", name: "Stop timer", desc: () => Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
 			: { id: "timer", group: "modes", name: "Timer", icon: "timer", keywords: "countdown alarm", query: "/timer ", argument: "duration", hint: "25, 1h 30, 90s", run: () => script("timer") },
 		{ id: "awake", group: "modes", name: "Keep awake", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") },
 		...(Modes.batteryCareSupported ? [

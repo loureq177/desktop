@@ -2,11 +2,12 @@
 set -euo pipefail
 
 UNIT="awake-inhibit.service"
-PID_FILE="$XDG_RUNTIME_DIR/awake_inhibit.pid"
+RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+PID_FILE="$RUN_DIR/awake_inhibit.pid"
 
 is_active() { systemctl --user is-active --quiet "$UNIT"; }
 
-exec 200>"$XDG_RUNTIME_DIR/awake_toggle.lock"
+exec 200>"$RUN_DIR/awake_toggle.lock"
 flock -w 2 200 || exit 0
 
 if is_active; then

@@ -1,8 +1,53 @@
-/* GTK 4 and libadwaita programs in the desktop's accent: the named accents
- * of org.gnome.desktop.interface have none of its colours. */
+/* GTK 4 and libadwaita programs (Nautilus, Calculator, Loupe...) in the theme's
+ * colours: libadwaita's own palette and named accents have none of them. */
 
 :root {
     --accent-bg-color: @accent_blue@;
     --accent-color: @accent_blue@;
     --accent-fg-color: @bg_main@;
+
+    --window-bg-color: @bg_main@;
+    --window-fg-color: @text_main@;
+    --view-bg-color: @bg_main@;
+    --view-fg-color: @text_main@;
+    --headerbar-bg-color: @bg_main@;
+    --headerbar-fg-color: @text_main@;
+    --headerbar-backdrop-color: @bg_main@;
+    --headerbar-border-color: @border@;
+    --overview-bg-color: @bg_main@;
+    --overview-fg-color: @text_main@;
+
+    /* Raised as the shell's panels are: a step lighter than the windows. */
+    --sidebar-bg-color: @bg_card@;
+    --sidebar-fg-color: @text_main@;
+    --sidebar-backdrop-color: @bg_card@;
+    --sidebar-border-color: @border@;
+    --secondary-sidebar-bg-color: @bg_card@;
+    --secondary-sidebar-fg-color: @text_main@;
+    --secondary-sidebar-backdrop-color: @bg_card@;
+    --secondary-sidebar-border-color: @border@;
+    --card-bg-color: @bg_card@;
+    --card-fg-color: @text_main@;
+    --dialog-bg-color: @bg_card@;
+    --dialog-fg-color: @text_main@;
+    --popover-bg-color: @bg_card@;
+    --popover-fg-color: @text_main@;
+    --thumbnail-bg-color: @bg_card@;
+    --thumbnail-fg-color: @text_main@;
+    --active-toggle-bg-color: @bg_hover@;
+    --active-toggle-fg-color: @text_main@;
+    --border-color: @border@;
+
+    --destructive-bg-color: @critical@;
+    --destructive-fg-color: @bg_main@;
+    --destructive-color: @critical@;
+    --error-bg-color: @critical@;
+    --error-fg-color: @bg_main@;
+    --error-color: @critical@;
+    --warning-bg-color: @warning@;
+    --warning-fg-color: @bg_main@;
+    --warning-color: @warning@;
+    --success-bg-color: @accent_green@;
+    --success-fg-color: @bg_main@;
+    --success-color: @accent_green@;
 }

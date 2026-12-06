@@ -1,0 +1,87 @@
+import "../.."
+import "../../widgets"
+import QtQuick
+import QtQuick.Layouts
+
+// Shared shell for ActionsDrawer subviews: header with back button, title/subtitle, toggle switch,
+// hairline divider, and a ColumnLayout body.
+FocusScope {
+	id: page
+
+	property string title: ""
+	property string subtitle: ""
+	property bool enabledState: false
+	property bool isScanning: false
+	property color tone: Theme.accentBlue
+	property string toggleKey: ""
+	property int spacing: 12
+	property bool fillHeight: false
+	default property alias body: column.data
+
+	signal backRequested()
+	signal toggleRequested()
+
+	implicitHeight: column.implicitHeight
+
+	ColumnLayout {
+		id: column
+		anchors.left: parent.left
+		anchors.right: parent.right
+		anchors.top: parent.top
+		anchors.bottom: page.fillHeight ? parent.bottom : undefined
+		spacing: page.spacing
+
+		RowLayout {
+			Layout.fillWidth: true
+			Layout.preferredHeight: 40
+			Layout.bottomMargin: Math.max(0, 12 - page.spacing)
+			spacing: 10
+
+			IconButton {
+				icon: "arrow-left"
+				iconSize: 18
+				onClicked: page.backRequested()
+			}
+
+			ColumnLayout {
+				spacing: 0
+
+				StyledText {
+					text: page.title
+					font.pixelSize: Theme.fontSizeLarge
+					font.bold: true
+				}
+
+				StyledText {
+					visible: page.subtitle !== ""
+					text: page.subtitle
+					mono: true
+					font.pixelSize: Theme.fontSizeTiny
+					color: page.isScanning ? Theme.accentBlue : Theme.textDim
+				}
+			}
+
+			Item {
+				Layout.fillWidth: true
+			}
+
+			HotkeyHint {
+				key: page.toggleKey
+			}
+
+			Toggle {
+				on: page.enabledState
+				tone: page.tone
+				interactive: true
+				onToggled: page.toggleRequested()
+			}
+		}
+
+		Rectangle {
+			Layout.fillWidth: true
+			Layout.preferredHeight: 1
+			Layout.bottomMargin: Math.max(0, 12 - page.spacing)
+			color: Theme.border
+		}
+	}
+}

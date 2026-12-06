@@ -7,6 +7,7 @@ PKGBUILDS_DIR=${PKGBUILDS_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/pkgbuilds}
 pkgbuild_names() {
     local f
     for f in "$PKGBUILDS_DIR"/*/PKGBUILD; do
+        [[ -f "$f" ]] || continue
         f=${f%/PKGBUILD}
         printf '%s\n' "${f##*/}"
     done
@@ -29,21 +30,9 @@ pkgbuild_install() {
     rm -rf "$dir"
     mkdir -p "$dir"
     cp -rL "$PKGBUILDS_DIR/$name/." "$dir/" || return 1
-    # Signed sources: the keys they are checked against.
-    if [[ -d "$dir/keys/pgp" ]]; then
-        gpg --quiet --import "$dir"/keys/pgp/*.asc 2>/dev/null || return 1
-    fi
     if [[ -n "$version" ]] && ! grep -qx "pkgver=$version" "$dir/PKGBUILD"; then
         sed -i "s/^pkgver=.*/pkgver=$version/" "$dir/PKGBUILD"
         (cd "$dir" && updpkgsums) || return 1
     fi
-    # makepkg's own sudo is `sudo -k`, a password every time; plain sudo keeps the one given.
-    local conf=$dir.makepkg.conf c
-    {
-        for c in /etc/makepkg.conf /etc/makepkg.conf.d/*.conf "${XDG_CONFIG_HOME:-$HOME/.config}/pacman/makepkg.conf" "$HOME/.makepkg.conf"; do
-            [[ -r "$c" ]] && printf 'source %q\n' "$c"
-        done
-        echo 'PACMAN_AUTH=(sudo)'
-    } >"$conf"
-    (cd "$dir" && makepkg --config "$conf" -sric --noconfirm)
+    (cd "$dir" && makepkg -sric --noconfirm)
 }

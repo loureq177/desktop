@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Shared helpers for screenshot, record-screen and ocr. Source, don't execute.
+# Shared helpers for screenshot, record-screen, ocr, and dictation. Source, don't execute.
 
 source "${XDG_CONFIG_HOME:-$HOME/.config}/ui/ui.sh"  # SLURP_ARGS
 
@@ -14,14 +14,19 @@ single_instance() {
 }
 
 HYPRPICKER_PID=""
+_PICK_TMP=""
 stop_picker() {
     [[ -z "$HYPRPICKER_PID" ]] || kill "$HYPRPICKER_PID" 2>/dev/null || true
     HYPRPICKER_PID=""
+    [[ -z "$_PICK_TMP" ]] || rm -f -- "$_PICK_TMP" "$_PICK_TMP.moved"
+    _PICK_TMP=""
 }
 
 # Visible windows as slurp rects, skipping those hidden behind a fullscreen one.
+# Optional $1: pre-fetched `hyprctl monitors -j` JSON.
 window_rects() {
-    jq -r --argjson mons "$(timeout 5 hyprctl monitors -j 2>/dev/null || echo "[]")" '
+    local mons="${1:-$(timeout 5 hyprctl monitors -j 2>/dev/null || echo "[]")}"
+    jq -r --argjson mons "$mons" '
       [ $mons[]? | (if .specialWorkspace.name != "" then .specialWorkspace.name else .activeWorkspace.name end) ] as $ws |
       [ .[]? | select(.fullscreen != 0) | .workspace.name ] as $fs_ws |
       .[]? | select(
@@ -35,10 +40,11 @@ window_rects() {
 
 # Every monitor as a slurp rect, in logical pixels as slurp counts them.
 output_rects() {
-    timeout 5 hyprctl monitors -j 2>/dev/null | jq -r '
+    local mons="${1:-$(timeout 5 hyprctl monitors -j 2>/dev/null || echo "[]")}"
+    jq -r '
       .[]? | (if .transform % 2 == 1 then [.height, .width] else [.width, .height] end) as $s |
       "\(.x),\(.y) \($s[0] / .scale | floor)x\($s[1] / .scale | floor)"
-    ' 2>/dev/null || true
+    ' <<<"$mons" 2>/dev/null || true
 }
 
 # What moves the windows while slurp is up: a workspace or special shown, a window
@@ -64,7 +70,7 @@ _restart_on_layout() {
 # when they move under it.
 # shellcheck disable=SC2034  # GEOM is read by the sourcing script
 pick_region() {
-    local arg freeze=false windows=false outputs=false rects out slurp watch="" rc
+    local arg freeze=false windows=false outputs=false rects mons out slurp watch="" rc
     for arg in "$@"; do
         case "$arg" in
         --freeze) freeze=true ;;
@@ -73,10 +79,14 @@ pick_region() {
         esac
     done
     out=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/pick_region.XXXXXX")
+    _PICK_TMP="$out"
     while :; do
         rects=""
-        ! $windows || rects+="$(window_rects)"$'\n'
-        ! $outputs || rects+="$(output_rects)"$'\n'
+        if $windows || $outputs; then
+            mons=$(timeout 5 hyprctl monitors -j 2>/dev/null || echo "[]")
+            ! $windows || rects+="$(window_rects "$mons")"$'\n'
+            ! $outputs || rects+="$(output_rects "$mons")"$'\n'
+        fi
         rects="$(sed '/^$/d' <<<"$rects")"
         if $freeze; then
             hyprpicker -r -z 200>&- &
@@ -100,7 +110,7 @@ pick_region() {
             kill "$watch" 2>/dev/null || true
             wait "$watch" 2>/dev/null || true
         fi
-        stop_picker
+        [[ -z "$HYPRPICKER_PID" ]] || { kill "$HYPRPICKER_PID" 2>/dev/null || true; HYPRPICKER_PID=""; }
         [[ -e "$out.moved" ]] || break
         rm -f -- "$out.moved"
         # A slurp done just before the kill keeps its pick.
@@ -109,11 +119,26 @@ pick_region() {
         ! $freeze || sleep 0.45
     done
     GEOM=$(<"$out")
-    rm -f -- "$out"
+    rm -f -- "$out" "$out.moved"
+    _PICK_TMP=""
     ((rc == 0))
 }
 
 is_click() { [[ -z "$1" || "$1" =~ [[:space:]]1x1$ ]]; }
+
+# A muted microphone is unmuted while recording/dictating, muted again after.
+mic_unmute() {
+    if wpctl get-volume @DEFAULT_AUDIO_SOURCE@ 2>/dev/null | grep -q MUTED; then
+        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 0 200>&- && : >"$1"
+    fi
+}
+
+mic_restore() {
+    if [[ -f "$1" ]]; then
+        wpctl set-mute @DEFAULT_AUDIO_SOURCE@ 1 200>&- || true
+        rm -f "$1"
+    fi
+}
 
 focused_output() {
     timeout 5 hyprctl monitors -j 2>/dev/null | jq -r '.[] | select(.focused) | .name' 2>/dev/null || true

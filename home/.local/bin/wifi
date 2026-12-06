@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# wifi join SSID USERNAME CERT (password on stdin) | wifi share SSID FILE.svg
+set -euo pipefail
+umask 077
+
+cmd="${1:-}"
+shift || true
+
+escape_qr() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//;/\\;}
+    s=${s//,/\\,}
+    s=${s//:/\\:}
+    s=${s//\"/\\\"}
+    printf '%s' "$s"
+}
+
+cmd_join() {
+    local ssid=${1:?SSID} user=${2:?username} ca=${3:?certificate} password certs kept anonymous
+    IFS= read -r password || true
+    [[ -n "$password" ]] || { echo "wifi: no password" >&2; exit 2; }
+    [[ -f "$ca" && -r "$ca" ]] || { echo "wifi: cannot read the certificate $ca" >&2; exit 2; }
+
+    # Outside $HOME, which iwd cannot read (install/system.sh creates the folder).
+    certs="/var/lib/wifi-certs/$(id -un)"
+    [[ -d "$certs" && -w "$certs" ]] || { echo "wifi: $certs is missing: sudo install -d -o $(id -un) $certs" >&2; exit 2; }
+    kept="$certs/$(sha256sum "$ca" | cut -c1-16).pem"
+    if ! openssl x509 -in "$ca" -out "$kept" 2>/dev/null && ! openssl x509 -inform der -in "$ca" -out "$kept" 2>/dev/null; then
+        rm -f "$kept"
+        echo "wifi: $(basename "$ca") is not a certificate" >&2
+        exit 2
+    fi
+    chmod 644 "$kept"
+
+    anonymous=anonymous
+    [[ "$user" == *@* ]] && anonymous="anonymous@${user#*@}"
+
+    pending_uuid=""
+    trap '[[ -n "${pending_uuid:-}" ]] && nmcli connection delete "$pending_uuid" >/dev/null 2>&1 || true' EXIT
+
+    local method eap phase2 uuid
+    for method in "peap mschapv2" "ttls mschapv2" "ttls pap"; do
+        read -r eap phase2 <<<"$method"
+        uuid=$(nmcli connection add type wifi con-name "$ssid" ssid "$ssid" \
+            wifi-sec.key-mgmt wpa-eap 802-1x.eap "$eap" 802-1x.phase2-auth "$phase2" \
+            802-1x.identity "$user" 802-1x.anonymous-identity "$anonymous" \
+            802-1x.ca-cert "$kept" 802-1x.password-flags 0 connection.autoconnect no |
+            sed -nE 's/.*\(([0-9a-f-]{36})\).*/\1/p')
+        [[ -n "$uuid" ]] || { echo "wifi: NetworkManager did not take the network" >&2; exit 1; }
+        pending_uuid="$uuid"
+        printf 'set 802-1x.password\n%s\nsave\nquit\n' "$password" | nmcli connection edit "$uuid" >/dev/null 2>&1
+        if nmcli --wait 30 connection up "$uuid" >/dev/null 2>&1; then
+            nmcli connection modify "$uuid" connection.autoconnect yes
+            pending_uuid=""
+            exit 0
+        fi
+        nmcli connection delete "$uuid" >/dev/null 2>&1 || true
+        pending_uuid=""
+    done
+    echo "wifi: could not sign in: check the username, the password and the certificate" >&2
+    exit 1
+}
+
+cmd_share() {
+    local ssid=${1:?SSID} out=${2:?output file} uuid="" id type active text
+    while IFS=: read -r id type active; do
+        [[ "$type" == 802-11-wireless ]] || continue
+        [[ "$(nmcli --escape no -g 802-11-wireless.ssid connection show "$id")" == "$ssid" ]] || continue
+        uuid=$id
+        [[ "$active" == yes ]] && break
+    done < <(nmcli -g UUID,TYPE,ACTIVE connection show)
+    [[ -n "$uuid" ]] || { echo "wifi: $ssid is not saved" >&2; exit 1; }
+
+    case "$(nmcli --escape no -g 802-11-wireless-security.key-mgmt connection show "$uuid")" in
+    "" | none | owe) type=nopass ;;
+    wpa-psk | sae) type=WPA ;;
+    *) echo "wifi: only networks with one password can be shared" >&2; exit 1 ;;
+    esac
+
+    text="WIFI:T:$type;S:$(escape_qr "$ssid");"
+    if [[ "$type" == WPA ]]; then
+        text+="P:$(escape_qr "$(nmcli --escape no -s -g 802-11-wireless-security.psk connection show "$uuid")");"
+    fi
+    [[ "$(nmcli --escape no -g 802-11-wireless.hidden connection show "$uuid")" == yes ]] && text+="H:true;"
+    printf '%s;' "$text" | qrencode -t SVG -m 2 -o "$out"
+}
+
+case "$cmd" in
+join) cmd_join "$@" ;;
+share) cmd_share "$@" ;;
+*) echo "usage: wifi join SSID USER CERT | wifi share SSID FILE.svg" >&2; exit 2 ;;
+esac

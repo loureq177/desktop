@@ -23,7 +23,7 @@ LauncherPane {
 	property bool expanded: false
 
 	icon: "clipboard"
-	// The field is not typed into in the preview: its keys in their place.
+	view: list
 	placeholder: editing ? "Ctrl+Enter: paste · Esc: save"
 		: expanded ? "Enter: paste · Ctrl+E: edit · Esc: back"
 		: "Search the clipboard…"
@@ -89,9 +89,19 @@ LauncherPane {
 		return snip && link(snip.text) !== "" ? "globe" : "text";
 	}
 
+	property bool listPending: false
+	property var insertQueue: []
+
+	function refreshList(): void {
+		if (listProc.running)
+			listPending = true;
+		else
+			listProc.running = true;
+	}
+
 	function opened(): void {
 		failed = false;
-		listProc.running = true;
+		refreshList();
 	}
 
 	// The window shut, or another list took its place: the decoded files go (the texts'
@@ -100,6 +110,10 @@ LauncherPane {
 		saveEdited();
 		wipeConfirm.reset();
 		decoder.running = false;
+		snipper.running = false;
+		snipper.wanted = [];
+		snipper.batch = [];
+		snipper.then = null;
 		decodedId = "";
 		wantEdit = false;
 		expanded = false;
@@ -110,10 +124,6 @@ LauncherPane {
 				texts[id] = snippets[id];
 		snippets = texts;
 		Quickshell.execDetached(["rm", "-rf", previewPath, thumbDir]);
-	}
-
-	function step(delta: int, repeat: bool): void {
-		list.step(delta, repeat);
 	}
 
 	// Tab: the picked entry whole, or back to the list.
@@ -161,24 +171,25 @@ LauncherPane {
 
 	// The edited text in the history in place of the old one, as the newest.
 	function saveEdited(): void {
-		if (!edited || saver.running)
+		if (!edited || saver.running || !current)
 			return;
 		edited = false;
-		saver.text = wholeText.text;
-		saver.command = ["sh", "-c", 'cliphist -max-items 100 store && printf "%s\\n" "$1" | cliphist delete', "sh", current.id];
-		saver.running = true;
-		// Shown as saved until the list comes back with it.
+		saver.send([Commands.bin + "clipboard", "replace", current.id], wholeText.text);
 		decodedText = wholeText.text;
 	}
 
 	// The text as edited, on clipboard-insert's stdin; its copy stores it, the old one goes.
 	function pasteEdited(): void {
-		Quickshell.execDetached(["sh", "-c", 'printf "%s\\n" "$1" | cliphist delete', "sh", current.id]);
+		if (!current)
+			return;
+		Quickshell.execDetached([Commands.bin + "clipboard", "delete", current.id]);
 		edited = false;
-		inserter.text = wholeText.text;
 		decodedText = wholeText.text;
 		Panels.close("launcher");
-		inserter.running = true;
+		if (inserter.running)
+			insertQueue.push(wholeText.text);
+		else
+			inserter.send([Commands.bin + "clipboard", "insert", "-"], wholeText.text);
 	}
 
 	function removeValue(): void {
@@ -188,7 +199,7 @@ LauncherPane {
 
 	// Drops one entry; the card the keyboard is on stays.
 	function remove(entry: var): void {
-		Quickshell.execDetached(["sh", "-c", 'printf "%s\\n" "$1" | cliphist delete', "sh", entry.id]);
+		Quickshell.execDetached([Commands.bin + "clipboard", "delete", entry.id]);
 		var keep = list.currentIndex;
 		entries = entries.filter(e => e.id !== entry.id);
 		list.currentIndex = Math.min(keep, list.count - 1);
@@ -198,7 +209,7 @@ LauncherPane {
 
 	// The first click arms it, the second wipes the history.
 	function wipe(): void {
-		if (!wipeConfirm.ask("wipe"))
+		if (!wipeConfirm.ask("wipe", true))
 			return;
 		Quickshell.execDetached(["cliphist", "wipe"]);
 		entries = [];
@@ -220,34 +231,39 @@ LauncherPane {
 	}
 	onDecodedIdChanged: Qt.callLater(startEdit)
 
-	Process {
-		id: inserter
-		property string text: ""
-		command: [Commands.bin + "clipboard-insert", "-"]
+	component StdinProc: Process {
+		property string payload: ""
 		stdinEnabled: true
+		function send(cmd: var, text: string): void {
+			payload = text;
+			command = cmd;
+			running = true;
+		}
 		onStarted: {
-			write(text);
-			text = "";
+			write(payload);
+			payload = "";
 			stdinEnabled = false;
 		}
 		onExited: stdinEnabled = true
 	}
 
-	Process {
-		id: saver
-		property string text: ""
-		stdinEnabled: true
-		onStarted: {
-			write(text);
-			text = "";
-			stdinEnabled = false;
-		}
+	StdinProc {
+		id: inserter
 		onExited: {
-			stdinEnabled = true;
+			if (pane.insertQueue.length > 0) {
+				var next = pane.insertQueue.shift();
+				Qt.callLater(() => send([Commands.bin + "clipboard", "insert", "-"], next));
+			}
+		}
+	}
+
+	StdinProc {
+		id: saver
+		onExited: {
 			if (!pane.visible)
 				return;
 			pane.openNewest = true;
-			listProc.running = true;
+			pane.refreshList();
 		}
 	}
 
@@ -260,7 +276,13 @@ LauncherPane {
 	Process {
 		id: listProc
 		command: ["cliphist", "list"]
-		onExited: code => pane.failed = code !== 0 && !listErr.text.includes("store something first")
+		onExited: code => {
+			pane.failed = code !== 0 && !listErr.text.includes("store something first");
+			if (pane.listPending) {
+				pane.listPending = false;
+				Qt.callLater(pane.refreshList);
+			}
+		}
 		stderr: StdioCollector {
 			id: listErr
 		}
@@ -291,7 +313,9 @@ LauncherPane {
 
 	// A card's contents, asked once it is made.
 	function want(entry: var): void {
-		if (snippets[entry.id] !== undefined || snipper.wanted.some(w => w.id === entry.id))
+		if (snippets[entry.id] !== undefined
+			|| snipper.wanted.some(w => w.id === entry.id)
+			|| snipper.batch.some(w => w.id === entry.id))
 			return;
 		snipper.wanted = snipper.wanted.concat([entry]);
 		Qt.callLater(snipper.next);
@@ -312,24 +336,17 @@ LauncherPane {
 				return;
 			batch = wanted.slice(0, 16);
 			wanted = wanted.slice(16);
-			command = ["sh", "-c", 'dir=$1; shift; mkdir -p "$dir"; for e; do id=${e#i}; '
-				+ 'if [ "$e" != "$id" ]; then cliphist decode "$id" > "$dir/$id"; printf "\\036%s\\037i\\037\\037" "$id"; '
-				+ 'else f="$dir/$id.txt"; cliphist decode "$id" > "$f"; '
-				+ 'printf "\\036%s\\037%s\\037%s\\037" "$id" "$(awk "END { print NR }" "$f")" "$(wc -m < "$f")"; '
-				+ 'head -c 1200 "$f"; rm -f "$f"; fi; done', "sh", pane.thumbDir]
+			command = [Commands.bin + "clipboard", "snippets", pane.thumbDir]
 				.concat(batch.map(e => (pane.imageInfo(e.preview) ? "i" : "") + e.id));
 			running = true;
 		}
 
 		onExited: {
-			var got = Object.assign({}, pane.snippets);
-			for (const rec of snipOut.text.split("\x1e").slice(1)) {
-				const parts = rec.split("\x1f");
-				if (parts.length < 4)
-					continue;
-				got[parts[0]] = parts[1] === "i" ? { image: true } : { text: parts.slice(3).join("\x1f"), lines: Number(parts[1]), chars: Number(parts[2]) };
-			}
-			// One that failed is not asked again.
+			var parsed = {};
+			try {
+				parsed = JSON.parse(snipOut.text);
+			} catch (e) {}
+			var got = Object.assign({}, pane.snippets, parsed);
 			for (const e of batch)
 				if (got[e.id] === undefined)
 					got[e.id] = { text: "", lines: 0, chars: 0 };
@@ -362,7 +379,7 @@ LauncherPane {
 				return;
 			entryId = e.id;
 			image = pane.imageInfo(e.preview) !== null;
-			command = image ? ["sh", "-c", 'cliphist decode "$1" > "$2"', "sh", e.id, pane.previewPath] : ["cliphist", "decode", e.id];
+			command = image ? [Commands.bin + "clipboard", "decode", e.id, pane.previewPath] : ["cliphist", "decode", e.id];
 			running = true;
 		}
 
@@ -400,9 +417,11 @@ LauncherPane {
 
 		onActivated: index => {
 			var entry = pane.items[index];
+			if (!entry)
+				return;
 			var img = pane.imageInfo(entry.preview);
 			Panels.close("launcher");
-			Quickshell.execDetached([Commands.bin + "clipboard-insert", entry.id].concat(img ? ["image/" + img[2].toLowerCase().replace("jpg", "jpeg")] : []));
+			Quickshell.execDetached([Commands.bin + "clipboard", "insert", entry.id].concat(img ? ["image/" + img[2].toLowerCase().replace("jpg", "jpeg")] : []));
 		}
 
 		delegate: ListRow {
@@ -500,7 +519,13 @@ LauncherPane {
 					}
 				}
 
-				CloseButton {
+				IconButton {
+					icon: "x"
+					iconSize: 14
+					outlined: false
+					danger: true
+					implicitWidth: Theme.controlHeightSmall
+					implicitHeight: Theme.controlHeightSmall
 					onClicked: pane.remove(card.modelData)
 				}
 			}
@@ -542,6 +567,14 @@ LauncherPane {
 		readonly property bool decoded: pane.current !== null && pane.decodedId === pane.current.id
 		readonly property bool isImage: pane.current !== null && pane.imageInfo(pane.current.preview) !== null
 		readonly property var snip: pane.current ? pane.snippets[pane.current.id] ?? null : null
+		// Kept out of TextEdit.text: an edit in Qt breaks a declarative binding on TextEdit forever.
+		readonly property string displayText: !pane.current ? "" : decoded ? pane.decodedText : snip?.text ?? pane.current.preview
+		onDisplayTextChanged: {
+			if (!wholeText.activeFocus) {
+				wholeText.text = displayText;
+				wholeFlick.contentY = 0;
+			}
+		}
 
 		anchors.fill: parent
 		color: Theme.raised
@@ -615,9 +648,10 @@ LauncherPane {
 				}
 			}
 
-			CloseButton {
+			IconButton {
 				icon: "x"
-				danger: false
+				iconSize: 14
+				outlined: false
 				implicitWidth: Theme.controlHeightSmall
 				implicitHeight: Theme.controlHeightSmall
 				onClicked: pane.expanded = false
@@ -665,12 +699,10 @@ LauncherPane {
 				tabStopDistance: metrics.advanceWidth("    ")
 				wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
 				textFormat: TextEdit.PlainText
-				text: !pane.current ? "" : whole.decoded ? pane.decodedText : whole.snip?.text ?? pane.current.preview
+				Component.onCompleted: text = whole.displayText
 				onTextChanged: {
 					if (activeFocus)
 						pane.edited = true;
-					else
-						wholeFlick.contentY = 0;
 				}
 				font.family: Theme.fontMono
 				font.pixelSize: Theme.fontSizeSmall

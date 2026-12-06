@@ -85,6 +85,7 @@ _log_info "Configuring autologin on tty1..."
 # No display manager: getty autologins the user, /etc/profile.d execs Hyprland, hyprlock locks.
 # Nothing may write to tty1 (fbcon would take it, a ~0.7 s modeset), so login runs directly.
 autologin_conf=$(mktemp)
+trap 'rm -f "${autologin_conf:-}"' EXIT
 cat >"$autologin_conf" <<EOF
 [Service]
 Type=simple
@@ -111,7 +112,7 @@ mkdir -p /etc/pacman.d/hooks
 ln -sfn /dev/null /etc/pacman.d/hooks/dbus-reload.hook
 if booted; then
     systemd-tmpfiles --create /etc/tmpfiles.d/memory.conf || _log_warn "Failed to turn zswap off."
-    sysctl --quiet --load /etc/sysctl.d/99-zram.conf || _log_warn "Failed to apply zram sysctls."
+    sysctl --quiet --load /etc/sysctl.d/99-zram.conf /etc/sysctl.d/99-hardening.conf || _log_warn "Failed to apply sysctls."
     # journald reads its limits only at start.
     systemctl restart systemd-journald || _log_warn "Failed to restart journald."
     systemctl daemon-reload 2>/dev/null || true
@@ -126,7 +127,9 @@ if grep -qx 0x10de /sys/bus/pci/devices/*/vendor 2>/dev/null &&
     systemctl enable dgpu-mode.service || _log_warn "Failed to enable dgpu-mode."
 fi
 systemctl enable reflector.timer || _log_warn "Failed to enable reflector.timer."
-# Certificates of the networks that sign in with a username (wifi-join): iwd reads no home.
+# Video group grants write access to GPU boost sysfs (etc/udev/rules.d/70-gpu-boost.rules).
+usermod -aG video "$user" || _log_warn "Failed to add $user to video group."
+# Certificates of the networks that sign in with a username (wifi join): iwd reads no home.
 install -d -m 755 /var/lib/wifi-certs
 install -d -o "$user" -g "$(id -gn "$user")" -m 755 "/var/lib/wifi-certs/$user"
 if booted; then

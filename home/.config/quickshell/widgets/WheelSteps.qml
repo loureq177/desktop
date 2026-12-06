@@ -16,7 +16,8 @@ MouseArea {
 
 	onWheel: wheel => {
 		var px = wheel.pixelDelta.y;
-		if (wheel.phase === Qt.NoScrollPhase && px === 0 && wheel.pixelDelta.x === 0) {
+		// Hyprland sends a mouse notch as angleDelta ±120 with pixelDelta ±15 and NoScrollPhase.
+		if (wheel.phase === Qt.NoScrollPhase && (Math.abs(wheel.angleDelta.y) >= 120 || (px === 0 && wheel.pixelDelta.x === 0))) {
 			if (wheel.angleDelta.y !== 0)
 				root.stepped(wheel.angleDelta.y > 0 ? -1 : 1);
 			return;

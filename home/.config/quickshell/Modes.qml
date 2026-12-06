@@ -2,7 +2,6 @@ pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
-import Quickshell.Services.UPower
 import QtQuick
 
 // What the session's scripts switched on, from their files in $XDG_RUNTIME_DIR,
@@ -21,10 +20,13 @@ Singleton {
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
 	property int screencasts: 0
+	// A screenshot is a capture too, over in a moment: a share is one that lasts a second.
+	// Hyprland ends and restarts a share whose screen stands still: a gap under half a second is none.
+	property bool sharing: false
 	// An app holding the camera open, two looks in a row (a browser opens it a moment to list it).
 	// Nothing tells when, so it is looked for only during a call.
 	property bool camera: false
-	readonly property bool inCall: Audio.micInUse || Notifications.sharing
+	readonly property bool inCall: Audio.micInUse || sharing
 	// The launcher's list of windows captures them, which is no sharing. Hyprland calls a
 	// capture over half a second after its last frame, so that long past the list too.
 	readonly property bool listingWindows: windowsOpen || windowsLeft.running
@@ -33,10 +35,21 @@ Singleton {
 		if (!windowsOpen)
 			windowsLeft.restart();
 	}
+	readonly property bool capturing: screencasts > 0 && !listingWindows
+	onCapturingChanged: {
+		if (!capturing) {
+			shareGap.restart();
+		} else {
+			shareGap.stop();
+			if (!sharing && !shareStart.running)
+				shareStart.start();
+		}
+	}
 	// The countdown of ~/.local/bin/timer: seconds left, 0 while off.
 	readonly property real timerStart: timerMarker.loaded ? timerMarker.start : 0
 	readonly property real timerEnd: timerMarker.loaded ? timerMarker.end : 0
 	property int timerLeft: 0
+	readonly property bool timerActive: timerLeft > 0
 	readonly property real timerFraction: timerEnd > timerStart ? timerLeft / (timerEnd - timerStart) : 0
 	// Just started, or a minute to go: said once over a fullscreen window too (Osd).
 	signal timerMoment()
@@ -66,27 +79,44 @@ Singleton {
 	}
 
 	property bool nightLight: false
-	// What the schedule turns it on at (hyprsunset.conf).
+	// What the schedule turns it on at (hyprsunset.conf): 5500 K weakest (0%), 2500 K strongest (100%).
+	readonly property int nightLightWeakest: 5500
+	readonly property int nightLightStrongest: 2500
 	property int nightLightKelvin: 4500
-	// Its strength in percent, 5500 K the weakest, 2500 K the strongest.
-	readonly property int nightLightStrength: Math.round((5500 - nightLightKelvin) / 30)
-	// When the schedule turns it on and off ("20:00", "6:00"); hyprsunset.conf.example's by default.
+	readonly property int nightLightStrength: Math.round((nightLightWeakest - nightLightKelvin) / ((nightLightWeakest - nightLightStrongest) / 100))
+	// Canonical "HH:MM" schedule times (zero-padded); hyprsunset.conf.example's by default.
+	readonly property string defaultNightStart: "20:00"
+	readonly property string defaultDayStart: "06:00"
 	property string nightStart: defaultNightStart
 	property string dayStart: defaultDayStart
-	readonly property string defaultNightStart: "20:00"
-	readonly property string defaultDayStart: "6:00"
-	// hyprsunset reads its schedule only as it starts, and a restart passes through neutral:
-	// a change waits for a neutral screen.
+	// hyprsunset reads its schedule only at start, and restarting passes through neutral:
+	// wait until neutral (or restart immediately when already off).
 	property bool reloadPending: false
 
-	function setSchedule(on: string, off: string): void {
-		var profile = /profile\s*\{[^}]*\}/g;
-		var text = nightLightConfig.text().replace(profile, p => p.replace(/time\s*=\s*[0-9:]+/, "time = " + (/identity\s*=\s*true/.test(p) ? off : on)));
-		nightStart = on;
-		dayStart = off;
-		nightLightConfig.setText(text);
+	function padClock(hhmm: string): string {
+		var [h, m] = hhmm.split(":").map(Number);
+		return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+	}
+
+	function kelvinFor(percent: real): int {
+		var k = nightLightWeakest - percent / 100 * (nightLightWeakest - nightLightStrongest);
+		return Math.max(nightLightStrongest, Math.min(nightLightWeakest, Math.round(k / 100) * 100));
+	}
+
+	function writeNightLightConfig(): void {
+		nightLightConfig.setText(
+			"max-gamma = 150\n\n"
+			+ "profile {\n    time = " + dayStart + "\n    identity = true\n}\n\n"
+			+ "profile {\n    time = " + nightStart + "\n    temperature = " + nightLightKelvin + "\n}\n"
+		);
 		reloadPending = true;
-		reloadWhenNeutral.restart();
+		reloadIfNeutral();
+	}
+
+	function setSchedule(on: string, off: string): void {
+		nightStart = padClock(on);
+		dayStart = padClock(off);
+		writeNightLightConfig();
 	}
 
 	function readNightLight(): void {
@@ -94,16 +124,37 @@ Singleton {
 			nightLightQuery.running = true;
 	}
 
-	// Off reads back 6000 K.
-	function nightLightCommand(): string {
-		return nightLight ? "hyprctl hyprsunset temperature " + nightLightKelvin
+	// Single-flight hyprsunset command: slider drags coalesce to the latest value.
+	property string nightLightPending: ""
+
+	function applyNightLight(): void {
+		var cmd = nightLight ? "hyprctl hyprsunset temperature " + nightLightKelvin
 			: "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity";
+		if (nightLightApply.running) {
+			nightLightPending = cmd;
+			return;
+		}
+		nightLightApply.command = ["sh", "-c", cmd];
+		nightLightApply.running = true;
+	}
+
+	Process {
+		id: nightLightApply
+		onExited: {
+			if (root.nightLightPending !== "") {
+				var next = root.nightLightPending;
+				root.nightLightPending = "";
+				command = ["sh", "-c", next];
+				running = true;
+			}
+		}
 	}
 
 	// Until the schedule's next change.
 	function toggleNightLight(): void {
 		nightLight = !nightLight;
-		Quickshell.execDetached(["sh", "-c", nightLightCommand()]);
+		applyNightLight();
+		reloadIfNeutral();
 	}
 
 	// On at once; kept for the schedule once the slider rests.
@@ -112,15 +163,40 @@ Singleton {
 			return;
 		nightLight = true;
 		nightLightKelvin = kelvin;
-		Quickshell.execDetached(["sh", "-c", nightLightCommand()]);
+		applyNightLight();
 		nightLightSave.restart();
+	}
+
+	function reloadIfNeutral(): void {
+		if (!reloadPending || nightLight)
+			return;
+		reloadPending = false;
+		Quickshell.execDetached(["systemctl", "--user", "try-restart", "hyprsunset.service"]);
 	}
 
 	Process {
 		id: nightLightQuery
 		command: ["hyprctl", "hyprsunset", "temperature"]
 		stdout: StdioCollector {
-			onStreamFinished: root.nightLight = parseInt(this.text) < 6000
+			onStreamFinished: {
+				root.nightLight = parseInt(this.text) < 6000;
+				root.reloadIfNeutral();
+			}
+		}
+	}
+
+	Timer {
+		id: shareStart
+		interval: 1000
+		onTriggered: root.sharing = true
+	}
+
+	Timer {
+		id: shareGap
+		interval: 500
+		onTriggered: {
+			shareStart.stop();
+			root.sharing = false;
 		}
 	}
 
@@ -135,7 +211,10 @@ Singleton {
 		interval: 2000
 		repeat: true
 		triggeredOnStart: true
-		onTriggered: cameraLook.running = true
+		onTriggered: {
+			if (!cameraLook.running)
+				cameraLook.running = true;
+		}
 		onRunningChanged: {
 			if (!running) {
 				cameraLook.seen = 0;
@@ -173,68 +252,37 @@ Singleton {
 			for (const p of text().match(/profile\s*\{[^}]*\}/g) ?? []) {
 				var time = /time\s*=\s*([0-9]{1,2}:[0-9]{2})/.exec(p);
 				if (time && /identity\s*=\s*true/.test(p))
-					root.dayStart = time[1].replace(/^0(\d)/, "$1");
+					root.dayStart = root.padClock(time[1]);
 				else if (time)
-					root.nightStart = time[1].replace(/^0(\d)/, "$1");
+					root.nightStart = root.padClock(time[1]);
 			}
 		}
 	}
 
 	Timer {
-		id: reloadWhenNeutral
-		interval: 1000
-		repeat: true
-		running: root.reloadPending
-		onTriggered: {
-			if (root.nightLight)
-				return;
-			root.reloadPending = false;
-			Quickshell.execDetached(["systemctl", "--user", "try-restart", "hyprsunset.service"]);
-		}
-	}
-
-	// For the schedule only: a restart would pass through neutral, hiding the change, so
-	// hyprsunset-reload.timer restarts it before the night starts.
-	Timer {
 		id: nightLightSave
 		interval: 500
-		onTriggered: {
-			nightLightConfig.setText(nightLightConfig.text().replace(/(temperature\s*=\s*)[0-9]+/, "$1" + root.nightLightKelvin));
-			root.reloadPending = true;
-		}
+		onTriggered: root.writeNightLightConfig()
 	}
 
 	component Marker: FileView {
+		property string state: ""
 		printErrors: false
 		watchChanges: true
 		onFileChanged: reload()
-	}
-
-	Marker {
-		id: awakeMarker
-		path: root.runDir + "/awake_inhibit.pid"
-	}
-
-	Marker {
-		id: recordingMarker
-		path: root.runDir + "/recording_status"
-	}
-
-	Marker {
-		id: dictationMarker
-
-		property string state: ""
-
-		path: root.runDir + "/dictation"
 		onLoaded: state = text().trim()
 	}
 
+	Marker { id: awakeMarker; path: root.runDir + "/awake_inhibit.pid" }
+	Marker { id: recordingMarker; path: root.runDir + "/recording_status" }
+	Marker { id: dictationMarker; path: root.runDir + "/dictation" }
+	Marker { id: batteryCareMarker; path: root.runDir + "/battery_care" }
+	Marker { id: dgpuMarker; path: "/var/lib/dgpu/mode" }
+
 	Marker {
 		id: timerMarker
-
 		property real start: 0
 		property real end: 0
-
 		path: root.runDir + "/timer"
 		onLoaded: {
 			var t = text().trim().split(" ");
@@ -243,27 +291,9 @@ Singleton {
 		}
 	}
 
-	Marker {
-		id: batteryCareMarker
-
-		property string state: ""
-
-		path: root.runDir + "/battery_care"
-		onLoaded: state = text().trim()
-	}
-
-	Marker {
-		id: dgpuMarker
-
-		property string state: ""
-
-		path: "/var/lib/dgpu/mode"
-		onLoaded: state = text().trim()
-	}
-
 	// UPower keeps the charge limit across reboots; the marker is per session.
 	Component.onCompleted: {
-		Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/battery-care", "--sync"]);
+		Quickshell.execDetached([Commands.bin + "battery-care", "--sync"]);
 		readNightLight();
 	}
 
@@ -277,17 +307,15 @@ Singleton {
 		}
 	}
 
-	// Ghostty's effects follow the power source. Also once the session is up.
+	// Ghostty's effects follow the power source (Battery's fast uevent path, not slow UPower).
 	Connections {
-		target: UPower
-		function onOnBatteryChanged() {
-			effectsSync.restart();
-		}
+		target: Battery
+		function onOnBatteryChanged() { effectsSync.restart(); }
 	}
 
 	Timer {
 		id: effectsSync
 		running: true
-		onTriggered: Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/ghostty-effects"])
+		onTriggered: Quickshell.execDetached([Commands.bin + "ghostty-effects"])
 	}
 }

@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
+import "LuaStore.js" as LuaStore
 
 // Hyprland's binds and the shell's own keys, for the launcher's keys list; what is
 // changed there goes into ~/.config/hypr/keys.lua (binds.lua reads it).
@@ -21,7 +22,7 @@ Singleton {
 	property var saved: ({})
 	property string lastError: ""
 
-	readonly property string savedPath: Quickshell.env("HOME") + "/.config/hypr/keys.lua"
+	readonly property string savedPath: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/hypr/keys.lua"
 
 	readonly property var keyNames: ({
 		"comma": ",",
@@ -95,22 +96,21 @@ Singleton {
 			: key === Qt.Key_Shift ? 1 : 0;
 	}
 
+	readonly property var qtKeyNames: ({
+		[Qt.Key_Return]: "return", [Qt.Key_Enter]: "return", [Qt.Key_Space]: "space", [Qt.Key_Tab]: "Tab",
+		[Qt.Key_Backspace]: "BackSpace", [Qt.Key_Escape]: "escape", [Qt.Key_Delete]: "Delete",
+		[Qt.Key_Insert]: "Insert", [Qt.Key_Home]: "Home", [Qt.Key_End]: "End", [Qt.Key_PageUp]: "Page_Up",
+		[Qt.Key_PageDown]: "Page_Down", [Qt.Key_Print]: "print", [Qt.Key_Left]: "left", [Qt.Key_Right]: "right",
+		[Qt.Key_Up]: "up", [Qt.Key_Down]: "down"
+	})
+
 	// A Qt key as Hyprland names it, or "" for one it cannot be bound to here.
 	function keyName(key: int): string {
 		if ((key >= 0x30 && key <= 0x39) || (key >= 0x41 && key <= 0x5a))
 			return String.fromCharCode(key);
 		if (key >= Qt.Key_F1 && key <= Qt.Key_F35)
 			return "F" + (key - Qt.Key_F1 + 1);
-		var named = {
-			[Qt.Key_Return]: "return", [Qt.Key_Enter]: "return", [Qt.Key_Space]: "space", [Qt.Key_Tab]: "Tab",
-			[Qt.Key_Backspace]: "BackSpace", [Qt.Key_Escape]: "escape", [Qt.Key_Delete]: "Delete",
-			[Qt.Key_Insert]: "Insert", [Qt.Key_Home]: "Home", [Qt.Key_End]: "End", [Qt.Key_PageUp]: "Page_Up",
-			[Qt.Key_PageDown]: "Page_Down", [Qt.Key_Print]: "print", [Qt.Key_Left]: "left", [Qt.Key_Right]: "right",
-			[Qt.Key_Up]: "up", [Qt.Key_Down]: "down"
-		};
-		if (named[key])
-			return named[key];
-		return key < 0x7f ? (charNames[String.fromCharCode(key)] ?? "") : "";
+		return qtKeyNames[key] ?? (key < 0x7f ? (charNames[String.fromCharCode(key)] ?? "") : "");
 	}
 
 	function keyLabel(key: string): string {
@@ -167,11 +167,16 @@ Singleton {
 	}
 
 	function listed(): var {
-		return root.parse(root.binds).concat(root.shellEntries.filter(e => !e.special || Specials.list.length > 0)).concat(root.removedLines());
+		return root.parse(root.binds).concat(root.shellEntries.filter(e => !e.special || Prefs.specials.length > 0)).concat(root.removedLines());
 	}
 
+	property bool reloadPending: false
+
 	function reload(): void {
-		bindsProc.running = true;
+		if (bindsProc.running)
+			reloadPending = true;
+		else
+			bindsProc.running = true;
 	}
 
 	// The keys a bind is on now, by its description.
@@ -195,10 +200,7 @@ Singleton {
 	// While new keys are pressed, Hyprland's binds rest (the submap of binds.lua), at
 	// most 30 s: a shell gone meanwhile does not leave the desktop without keys.
 	function capture(on: bool): void {
-		Hypr.dispatch(on ? "function() keycapture_n = (keycapture_n or 0) + 1; local n = keycapture_n; "
-			+ "hl.dispatch(hl.dsp.submap(\"keycapture\")); hl.timer(function() if keycapture_n == n and hl.get_current_submap() == \"keycapture\" "
-			+ "then hl.dispatch(hl.dsp.submap(\"reset\")) end end, { timeout = 30000, type = \"oneshot\" }) end"
-			: "hl.dsp.submap(\"reset\")");
+		Hypr.dispatch("function() require(\"hyprland.util\").keycapture(" + (on ? "true" : "false") + ") end");
 	}
 
 	// The line on mask + key (key "" for modsOnly: its own keys), unless another bind
@@ -215,14 +217,12 @@ Singleton {
 			root.lastError = prose(chordOf(mask, keyLabel(taken.key))) + " is taken" + (what !== "" ? " by " + what : "");
 			return false;
 		}
-		var next = Object.assign({}, root.saved);
 		// `run`: a new one, whose command stays with it.
-		next[line.id] = Object.assign({}, line.run ? { run: line.run } : next[line.id]?.run ? { run: next[line.id].run } : {}, {
+		var run = line.run || root.saved[line.id]?.run;
+		change(line.id, Object.assign(run ? { run: run } : {}, {
 			mods: modifiers.filter(m => mask & m.bit).map(m => m.lua).join(" + "),
 			key: key
-		});
-		root.saved = next;
-		write();
+		}));
 		return true;
 	}
 
@@ -262,14 +262,23 @@ Singleton {
 
 	// Hyprland reads it again once it is written.
 	function write(): void {
-		var lines = Object.keys(root.saved).sort().map(k => {
+		var out = {};
+		for (const k of Object.keys(root.saved)) {
 			var e = root.saved[k];
-			var fields = e.off ? ["off = true"] : ["mods = " + Hypr.quote(e.mods)].concat(e.key ? ["key = " + Hypr.quote(e.key)] : [], e.run ? ["run = " + Hypr.quote(e.run)] : []);
-			return "\t[" + Hypr.quote(k) + "] = { " + fields.join(", ") + " },";
-		});
-		savedFile.setText("-- Written by the shell's keys list (SUPER + /): binds changed, taken off or added\n"
-			+ "-- there (hyprland/binds.lua). A line taken out goes back to the config's.\n"
-			+ "return {\n" + lines.join("\n") + (lines.length > 0 ? "\n" : "") + "}\n");
+			if (e.off) {
+				out[k] = { off: true };
+			} else {
+				var row = { mods: e.mods };
+				if (e.key)
+					row.key = e.key;
+				if (e.run)
+					row.run = e.run;
+				out[k] = row;
+			}
+		}
+		savedFile.setText(LuaStore.formatTable(
+			"-- Written by the shell's keys list (SUPER + /): binds changed, taken off or added\n"
+			+ "-- there (hyprland/binds.lua). A line taken out goes back to the config's.\n", out, false));
 	}
 
 	Component.onCompleted: reload()
@@ -285,6 +294,12 @@ Singleton {
 	Process {
 		id: bindsProc
 		command: ["hyprctl", "-j", "binds"]
+		onExited: {
+			if (root.reloadPending) {
+				root.reloadPending = false;
+				Qt.callLater(root.reload);
+			}
+		}
 		stdout: StdioCollector {
 			onStreamFinished: {
 				var binds = [];
@@ -306,17 +321,10 @@ Singleton {
 		printErrors: false
 		onSaved: Hypr.reload()
 		onLoaded: {
-			var found = {};
-			for (const line of this.text().split("\n")) {
-				var m = /^\s*\[("(?:[^"\\]|\\.)*")\]\s*=\s*\{(.*)\},?\s*$/.exec(line);
-				if (!m)
-					continue;
-				var e = { key: "" };
-				for (const f of m[2].matchAll(/(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|true)/g))
-					e[f[1]] = JSON.parse(f[2]);
-				found[JSON.parse(m[1])] = e;
-			}
-			root.saved = found;
+			var parsed = LuaStore.parseTable(this.text(), false);
+			for (const k of Object.keys(parsed))
+				parsed[k] = Object.assign({ key: "" }, parsed[k]);
+			root.saved = parsed;
 		}
 	}
 }

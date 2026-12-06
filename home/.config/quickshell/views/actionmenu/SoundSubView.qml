@@ -1,19 +1,23 @@
 import "../.."
 import "../../widgets"
-import "../../widgets/ListNav.js" as ListNav
+import "../../widgets/Input.js" as ListNav
 import "."
 import QtQuick
 import QtQuick.Layouts
 
 // Where the sound plays, which microphone listens and how loud.
-FocusScope {
+SubViewPage {
 	id: root
 
-	signal backRequested()
+	title: "Sound"
+	subtitle: Audio.muted ? "Muted" : ""
+	enabledState: !Audio.muted
+	toggleKey: "S"
+	spacing: 6
+	onToggleRequested: Audio.toggleMute()
 
 	readonly property var outputs: visible ? Audio.devices(true) : []
 	readonly property var inputs: visible ? Audio.devices(false) : []
-	// The keyboard's row: the outputs, the microphone's slider, the inputs.
 	property int navRow: 0
 	readonly property int micRow: outputs.length
 	readonly property int rowCount: outputs.length + 1 + inputs.length
@@ -27,7 +31,6 @@ FocusScope {
 			Audio.toggleInputMute();
 	}
 
-	implicitHeight: column.implicitHeight
 	onVisibleChanged: {
 		if (visible)
 			navRow = 0;
@@ -67,8 +70,9 @@ FocusScope {
 
 		required property var modelData
 		required property int index
+		property bool sink: false
 		property int row: 0
-		readonly property bool current: modelData.value === (modelData.sink ? Audio.sink?.id : Audio.source?.id)
+		readonly property bool current: modelData.value === (sink ? Audio.sink?.id : Audio.source?.id)
 
 		Layout.fillWidth: true
 		Layout.preferredHeight: Theme.rowHeightDrawer
@@ -77,13 +81,8 @@ FocusScope {
 		border.color: current ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
 		border.width: Theme.hairline
 
-		FadeHighlight {
-			selected: root.navRow === dev.row
-		}
-
-		HoverSelect {
-			onSelected: root.navRow = dev.row
-		}
+		ListHighlight { selected: root.navRow === dev.row }
+		HoverSelect { onSelected: root.navRow = dev.row }
 
 		MouseArea {
 			anchors.fill: parent
@@ -111,67 +110,39 @@ FocusScope {
 		}
 	}
 
-	ColumnLayout {
-		id: column
-		anchors.left: parent.left
-		anchors.right: parent.right
-		spacing: 6
+	Heading { text: "Output" }
 
-		SubViewHeader {
-			Layout.fillWidth: true
-			Layout.bottomMargin: 6
-			title: "Sound"
-			subtitle: Audio.muted ? "Muted" : ""
-			enabledState: !Audio.muted
-			toggleKey: "S"
-			onBackClicked: root.backRequested()
-			onToggleClicked: Audio.toggleMute()
+	Repeater {
+		model: root.outputs
+
+		DeviceRow {
+			sink: true
+			row: index
 		}
+	}
 
-		Rectangle {
-			Layout.fillWidth: true
-			Layout.preferredHeight: 1
-			Layout.bottomMargin: 6
-			color: Theme.border
-		}
+	Heading { text: "Microphone" }
 
-		Heading {
-			text: "Output"
-		}
+	SliderRow {
+		current: root.navRow === root.micRow
+		icon: Audio.inputMuted ? "mic-off" : "mic"
+		label: Audio.inputMuted ? "Muted" : Audio.inputVolume + "%"
+		ready: Audio.source?.ready ?? false
+		muted: Audio.inputMuted
+		value: Audio.inputVolume
+		iconInteractive: true
+		wheelStep: 2
+		key: "M"
+		onSelectRequested: root.navRow = root.micRow
+		onIconClicked: Audio.toggleInputMute()
+		onScrubbed: v => Audio.setInputVolume(v)
+	}
 
-		Repeater {
-			model: root.outputs.map(d => Object.assign({ sink: true }, d))
+	Repeater {
+		model: root.inputs
 
-			DeviceRow {
-				row: index
-			}
-		}
-
-		Heading {
-			text: "Microphone"
-		}
-
-		SliderRow {
-			current: root.navRow === root.micRow
-			icon: Audio.inputMuted ? "mic-off" : "mic"
-			label: Audio.inputMuted ? "Muted" : Audio.inputVolume + "%"
-			ready: Audio.source?.ready ?? false
-			muted: Audio.inputMuted
-			value: Audio.inputVolume
-			iconInteractive: true
-			wheelStep: 2
-			key: "M"
-			onSelectRequested: root.navRow = root.micRow
-			onIconClicked: Audio.toggleInputMute()
-			onScrubbed: v => Audio.setInputVolume(v)
-		}
-
-		Repeater {
-			model: root.inputs
-
-			DeviceRow {
-				row: root.micRow + 1 + index
-			}
+		DeviceRow {
+			row: root.micRow + 1 + index
 		}
 	}
 }

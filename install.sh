@@ -65,13 +65,13 @@ fi
 # questions and the long builds, which would otherwise stop and ask again.
 if [ -t 0 ]; then
     sudo -v
+    (while kill -0 "$$" 2>/dev/null; do
+        sudo -n true 2>/dev/null
+        sleep 60
+    done) &
+    sudo_keepalive=$!
+    trap 'pkill -P "$sudo_keepalive" 2>/dev/null || true; kill "$sudo_keepalive" 2>/dev/null || true' EXIT
 fi
-(while kill -0 "$$" 2>/dev/null; do
-    sudo -n true 2>/dev/null
-    sleep 60
-done) &
-sudo_keepalive=$!
-trap 'kill "$sudo_keepalive" 2>/dev/null' EXIT
 
 # Asked once, the answers kept in ~/.config/apps/apps.toml; with no terminal to
 # ask in, the standard set. apply-apps is Python, which a bare Arch may not have yet.

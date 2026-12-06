@@ -12,6 +12,7 @@
 # In the running session a special whose app changed (or is off) closes its old windows:
 # the new app opens with it. --pick also installs what a new choice needs.
 
+import configparser
 import json
 import os
 import re
@@ -24,7 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib/dotfiles"))
-from tui import BLUE, BOLD, DIM, GREEN, RED, RESET, Aborted, Screen, form, scrolled  # noqa: E402
+from tui import BLUE, BOLD, DIM, GREEN, RED, RESET, Aborted, Screen, choose, form, scrolled  # noqa: E402
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 APPS_DIR = CONFIG_DIR / "apps"
@@ -110,7 +111,7 @@ def save(choices):
         lines += ["", "[[special]]"] + [f"{k} = {toml_value(v)}" for k, v in item.items()]
     APPS_DIR.mkdir(parents=True, exist_ok=True)
     CHOICES.write_text("\n".join(lines) + "\n")
-    print(f"  \033[32m✓\033[0m Saved: {CHOICES}")
+    print(f"  {GREEN}✓{RESET} Saved: {CHOICES}")
 
 
 # --- asking ------------------------------------------------------------------
@@ -118,6 +119,14 @@ def save(choices):
 
 def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+def unique_slug(name, taken):
+    ws = name
+    while ws in taken:
+        ws += "-2"
+    taken.add(ws)
+    return ws
 
 
 # What an app of your own runs: a dotted word is a site, the rest a command.
@@ -206,7 +215,7 @@ def ask(catalog, rows, row):
                 if "add" in r:
                     lines.append(f" {mark} {title}")
                     continue
-                pad = " " * (18 - len(r["title"]))
+                pad = " " * max(2, 18 - len(r["title"]))
                 key = "   "
                 if on(r):
                     key = f"{GREEN}{r['key']}{RESET}  " if r["key"] else f"{RED}_{RESET}  "
@@ -248,33 +257,6 @@ def ask(catalog, rows, row):
                 row["key"] = letter
 
 
-# What is off, then a new one of your own. None for esc.
-def choose_addition(rows):
-    items = [r for r in rows if can_be_off(r) and not on(r)] + [{"title": "Your own app", "new": True}]
-    cursor = 0
-    width = max(len(item["title"]) for item in items) + 2
-    with Screen() as screen:
-        while True:
-            lines = [f"{BOLD}Add an app{RESET}", ""]
-            top, part = scrolled(items, cursor, max(os.get_terminal_size().lines - 5, 3))
-            for i, item in enumerate(part, top):
-                here = i == cursor
-                title = f"{BLUE}{item['title']:<{width}}{RESET}" if here else f"{item['title']:<{width}}"
-                note = ", ".join(item["options"][1:]) if "options" in item else "a site or a command"
-                lines.append(f" {BLUE + '❯' + RESET if here else ' '} {title}{DIM}{note}{RESET}")
-            lines += ["", f"{DIM}↑↓ move · enter add · esc back{RESET}"]
-            screen.draw(lines)
-            key = screen.key()
-            if key == "up":
-                cursor = (cursor - 1) % len(items)
-            elif key == "down":
-                cursor = (cursor + 1) % len(items)
-            elif key == "esc":
-                return None
-            elif key == "enter":
-                return items[cursor]
-
-
 def pick(catalog, current):
     rows = rows_of(catalog, current)
     row = rows[0]
@@ -291,37 +273,35 @@ def pick(catalog, current):
         if action == "save":
             break
         sys.stdout.write("\033[H\033[2J")
-        item = choose_addition(rows)
-        if item is None:
+        off = [r for r in rows if can_be_off(r) and not on(r)]
+        items = [(r["title"], ", ".join(r["options"][1:])) for r in off] + [("Your own app", "a site or a command")]
+        picked = choose("Add an app", items)
+        if picked is None:
             continue
-        if "new" not in item:
-            turn_on(item, rows, catalog["reserved"])
-            row = item
+        if picked < len(off):
+            turn_on(off[picked], rows, catalog["reserved"])
+            row = off[picked]
             continue
         sys.stdout.write("\033[H\033[2J")
         answers = form("Your own app", [("Name", "Claude"), ("URL or command", "claude.ai, claude-desktop")], check)
         if answers:
             taken = {c["id"] for c in catalog["category"]} | {r["own"]["name"] for r in rows if "own" in r}
-            ws = slug(answers["name"])
-            while ws in taken:
-                ws += "-2"
+            ws = unique_slug(slug(answers["name"]), taken)
             own = {"name": ws, "key": "", "title": answers["name"], "app": answers["name"], **answers["target"], "icon": ""}
             row = {"title": answers["name"], "own": own, "options": ["off", next(iter(answers["target"].values()))], "at": 1, "key": ""}
             rows.insert(len(rows) - 2, row)
     sys.stdout.write("\033[H\033[2J")
-    specials = []
+    specials, seen = [], set()
     for row in rows:
         if on(row) and "category" in row:
             c = row["category"]
-            specials.append(special(c, c["apps"][row["at"] - 1], row["key"]))
+            s = special(c, c["apps"][row["at"] - 1], row["key"])
         elif on(row):
-            specials.append(dict(row["own"], key=row["key"]))
-    # An app of your own under a category's name, with that category turned on too.
-    seen = set()
-    for s in specials:
-        while s["name"] in seen:
-            s["name"] += "-2"
-        seen.add(s["name"])
+            s = dict(row["own"], key=row["key"])
+        else:
+            continue
+        s["name"] = unique_slug(s["name"], seen)
+        specials.append(s)
     return {"browser": catalog["browsers"][rows[0]["at"]]["id"], "special": specials}
 
 
@@ -355,23 +335,31 @@ def desktop_entry(command):
         words = shlex.split(command)
     except ValueError:
         return {}
+    if not words:
+        return {}
     words[0] = words[0].rsplit("/", 1)[-1]
     data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
     for folder in (data / "applications", Path("/usr/share/applications")):
         for path in sorted(folder.glob("*.desktop")):
-            fields = {}
-            for line in path.read_text(errors="ignore").splitlines()[1:]:
-                if line.startswith("["):
-                    break
-                fields.update([line.split("=", 1)] if "=" in line else [])
+            cp = configparser.RawConfigParser(interpolation=None, strict=False, comment_prefixes=("#",), delimiters=("=",))
+            cp.optionxform = str
+            try:
+                cp.read_string(path.read_text(errors="ignore"))
+            except (OSError, configparser.Error):
+                continue
+            if not cp.has_section("Desktop Entry"):
+                continue
+            fields = cp["Desktop Entry"]
             try:
                 run = shlex.split(fields.get("Exec", ""))
             except ValueError:
                 continue
             if run and [run[0].rsplit("/", 1)[-1]] + run[1 : len(words)] == words:
                 found = {"desktop": path.stem}
-                found.update({"app_icon": fields["Icon"]} if "Icon" in fields else {})
-                found.update({"class": re.escape(fields["StartupWMClass"])} if "StartupWMClass" in fields else {})
+                if "Icon" in fields:
+                    found["app_icon"] = fields["Icon"]
+                if "StartupWMClass" in fields:
+                    found["class"] = regex_literal(fields["StartupWMClass"])
                 return found
     return {}
 
@@ -383,13 +371,13 @@ def hypr_special(s, browser):
         url = shlex.quote(s["url"])
         if browser["engine"] == "firefox":
             env = "" if browser["exec"] == "firefox" else f"env FIREFOX={shlex.quote(browser['exec'])} "
-            h["exe"] = f"{env}{BIN}/firefox-webapp {s['name']} {url}"
+            h["exe"] = f"{env}{BIN}/webapp firefox {s['name']} {url}"
             h["class"] = "webapps"
             h["title"] = ".*" + regex_literal(s.get("window_title", s["app"])) + ".*"
         else:
             # Chromium names an --app window after the URL's host: chrome-x.com__-Default.
             host = urlsplit(s["url"]).hostname or ""
-            h["exe"] = f"{BIN}/chromium-webapp {shlex.quote(browser['exec'])} {url}"
+            h["exe"] = f"{BIN}/webapp chromium {shlex.quote(browser['exec'])} {url}"
             h["class"] = ".*-" + regex_literal(host) + "_.*"
     elif "term" in s:
         h["exe"] = f"ghostty +new-window -e {s['term']}"
@@ -401,7 +389,7 @@ def hypr_special(s, browser):
 
 
 # What the shell shows of one special (Specials.qml).
-def shell_special(s):
+def shell_special(s, exe):
     out = {
         "name": s["name"],
         "app": s["app"],
@@ -410,6 +398,7 @@ def shell_special(s):
         "icon": s.get("icon", ""),
         "appIcon": s.get("app_icon", "web-browser"),
         "keywords": " ".join(dict.fromkeys([s["name"], s["title"].lower(), s["app"].lower()])),
+        "exe": exe,
     }
     if "desktop" in s:
         out["desktop"] = s["desktop"]
@@ -423,14 +412,12 @@ def shell_special(s):
 def render(catalog, choices):
     browser = by_id(catalog, choices["browser"])
     specials = [{**desktop_entry(s["exec"]), **s} if "exec" in s else s for s in choices.get("special", [])]
+    hypr_specials = {s["name"]: hypr_special(s, browser) for s in specials}
 
-    hypr = {
-        "browser": {"exec": browser["exec"]},
-        "specials": {s["name"]: hypr_special(s, browser) for s in specials},
-    }
+    hypr = {"browser": {"exec": browser["exec"]}, "specials": hypr_specials}
     lua = "".join(f"-- {line}\n" for line in HEADER.splitlines()) + "\nreturn " + lua_table(hypr, 1) + "\n"
 
-    shell = {"browser": browser["id"], "specials": [shell_special(s) for s in specials]}
+    shell = {"browser": browser["id"], "specials": [shell_special(s, hypr_specials[s["name"]]["exe"]) for s in specials]}
 
     desktop = browser["desktop"]
     handled = ["text/html", "x-scheme-handler/http", "x-scheme-handler/https", "x-scheme-handler/about", "x-scheme-handler/unknown", "application/pdf"]
@@ -444,7 +431,7 @@ def render(catalog, choices):
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
-        print(f"  \033[32m✓\033[0m Generated: {path}")
+        print(f"  {GREEN}✓{RESET} Generated: {path}")
 
 
 def sources_of(items):
@@ -470,11 +457,17 @@ def packages(pairs):
 
 # What a new choice needs and is not there yet, from pacman, Flathub and the repo's PKGBUILDs.
 def install_missing(catalog, choices):
+    reqs = list(needed(catalog, choices))
     installed = set(subprocess.run(["pacman", "-Qq"], capture_output=True, text=True).stdout.split())
-    native = [name for source, name in needed(catalog, choices) if source == "pacman" and name not in installed]
-    built = [name for source, name in needed(catalog, choices) if source == "pkgbuild" and name not in installed]
-    flat = [name for source, name in needed(catalog, choices)
-            if source == "flatpak" and subprocess.run(["flatpak", "info", name], capture_output=True).returncode != 0]
+    native = [name for source, name in reqs if source == "pacman" and name not in installed]
+    built = [name for source, name in reqs if source == "pkgbuild" and name not in installed]
+    wanted_flat = [name for source, name in reqs if source == "flatpak"]
+    have_flat = (
+        set(subprocess.run(["flatpak", "list", "--app", "--columns=application"], capture_output=True, text=True).stdout.split())
+        if wanted_flat
+        else set()
+    )
+    flat = [name for name in wanted_flat if name not in have_flat]
     if native:
         print(f"  Installing {' '.join(native)}")
         subprocess.run(["sudo", "pacman", "-S", "--needed", *native])
@@ -488,14 +481,13 @@ def install_missing(catalog, choices):
         subprocess.run(["flatpak", "install", "--user", "-y", "flathub", *flat])
 
 
-# What each special ran when apps.lua was last rendered, by name.
+# What each special ran when apps.json was last rendered, by name.
 def rendered_exes():
     try:
-        text = (APPS_DIR / "apps.lua").read_text()
-    except OSError:
+        data = json.loads((APPS_DIR / "apps.json").read_text())
+    except (OSError, ValueError):
         return {}
-    pairs = re.findall(r'\bid = ("(?:[^"\\]|\\.)*"),.*?\bexe = ("(?:[^"\\]|\\.)*"),', text, re.DOTALL)
-    return {json.loads(name): json.loads(exe) for name, exe in pairs}
+    return {s["name"]: s["exe"] for s in data.get("specials", []) if "name" in s and "exe" in s}
 
 
 # The specials whose app is not what it ran before close their old windows; the next opening
@@ -520,10 +512,14 @@ def swap(catalog, choices, before):
             break
         time.sleep(0.1)
         run = subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True)
-        left = [c["address"] for c in json.loads(run.stdout or "[]") if c["address"] in old]
+        try:
+            current_clients = json.loads(run.stdout or "[]")
+        except ValueError:
+            current_clients = []
+        left = [c["address"] for c in current_clients if c["address"] in old]
     gone = [name for name in changed if name in now]
     if gone:
-        print(f"  \033[32m✓\033[0m Swapped: {', '.join(gone)} open with the new app")
+        print(f"  {GREEN}✓{RESET} Swapped: {', '.join(gone)} open with the new app")
     if left:
         print(f"  {DIM}{len(left)} old window(s) asked to stay open: close them by hand{RESET}")
 
@@ -565,7 +561,7 @@ def main():
 
     if "--no-reload" not in args and subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
         subprocess.run(["hyprctl", "reload"], capture_output=True)
-        print("  \033[32m✓\033[0m Hyprland reloaded")
+        print(f"  {GREEN}✓{RESET} Hyprland reloaded")
         swap(catalog, choices, before)
 
 

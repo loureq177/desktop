@@ -4,19 +4,12 @@ set -euo pipefail
 source "$HOME/.local/lib/dotfiles/capture.sh"
 single_instance ocr_slurp
 
-TMP_DIR=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/ocr.XXXXXX")
-TMP_IMG="$TMP_DIR/crop.png"
-cleanup() {
-    stop_picker
-    rm -rf "$TMP_DIR"
-}
-trap cleanup EXIT
+trap stop_picker EXIT
 
 pick_region --freeze || exit 0
-grim -g "$GEOM" "$TMP_IMG" || exit 0
-[[ -s "$TMP_IMG" ]] || exit 0
+is_click "$GEOM" && exit 0
 
-TEXT=$(tesseract "$TMP_IMG" stdout -l pol+eng -c preserve_interword_spaces=1 2>/dev/null || true)
+TEXT=$(timeout 5 grim -g "$GEOM" - | tesseract stdin stdout -l pol+eng -c preserve_interword_spaces=1 2>/dev/null || true)
 TRIMMED_TEXT="$(printf '%s' "$TEXT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
 exec 200>&-
@@ -25,8 +18,8 @@ if [[ -n "$TRIMMED_TEXT" ]]; then
     printf "%s" "$TRIMMED_TEXT" | wl-copy || true
     PREVIEW="${TRIMMED_TEXT:0:100}"
     (( ${#TRIMMED_TEXT} > 100 )) && PREVIEW="${PREVIEW}..."
-    notify-send --app-name "OCR" -t 5000 "Text copied" -i "ocrfeeder" "$PREVIEW"
+    notify-send --app-name "OCR" -t 5000 "Text copied" -i "ocrfeeder" "$PREVIEW" 2>/dev/null || true
 else
     play_sound dialog-warning
-    notify-send --app-name "OCR" -t 5000 "No text found" -i "dialog-warning"
+    notify-send --app-name "OCR" -t 5000 "No text found" -i "dialog-warning" 2>/dev/null || true
 fi

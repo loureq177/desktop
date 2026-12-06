@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# webapp firefox NAME URL [args...] | webapp chromium BROWSER URL [args...]
+set -euo pipefail
+
+engine="${1:-}"
+target="${2:-}"
+url="${3:-}"
+shift 3 || true
+
+if [[ -z "$engine" || -z "$target" || -z "$url" ]]; then
+    echo "Usage: webapp firefox <app-name> <url> | webapp chromium <browser> <url>" >&2
+    exit 1
+fi
+
+write_if_changed() {
+    local dest=$1 tmp
+    tmp=$(mktemp "$(dirname "$dest")/.tmp.XXXXXX")
+    cat >"$tmp"
+    if cmp -s "$tmp" "$dest" 2>/dev/null; then
+        rm -f "$tmp"
+    else
+        mv -f "$tmp" "$dest"
+    fi
+}
+
+case "$engine" in
+firefox)
+    profile_dir="${XDG_DATA_HOME:-$HOME/.local/share}/firefox-webapps"
+    mkdir -p "$profile_dir/chrome"
+    write_if_changed "$profile_dir/chrome/userChrome.css" <<'EOF'
+/* Clean standalone PWA app window */
+#TabsToolbar,
+#nav-bar,
+#PersonalToolbar,
+#toolbar-menubar,
+#sidebar-box,
+#sidebar-main {
+    visibility: collapse !important;
+}
+EOF
+    write_if_changed "$profile_dir/user.js" <<'EOF'
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.tabs.inTitlebar", 0);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("browser.sessionstore.resume_from_crash", false);
+user_pref("dom.ipc.processCount", 2);
+user_pref("layout.css.devPixelsPerPx", "1.1");
+user_pref("permissions.default.desktop-notification", 1);
+user_pref("dom.disable_open_during_load", false);
+user_pref("permissions.default.camera", 1);
+user_pref("permissions.default.microphone", 1);
+user_pref("datareporting.healthreport.uploadEnabled", false);
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("app.shield.optoutstudies.enabled", false);
+user_pref("app.normandy.enabled", false);
+EOF
+    exec env MOZ_APP_REMOTINGNAME="webapps" "${FIREFOX:-firefox}" \
+        --profile "$profile_dir" --class="webapps" --name="$target" --new-window "$url" "$@"
+    ;;
+chromium)
+    exec "$target" --ozone-platform=wayland --no-first-run --no-default-browser-check --app="$url" "$@"
+    ;;
+*)
+    echo "webapp: unknown engine '$engine' (expected firefox or chromium)" >&2
+    exit 2
+    ;;
+esac

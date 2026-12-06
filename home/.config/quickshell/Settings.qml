@@ -3,9 +3,10 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
+import "LuaStore.js" as LuaStore
 
-// What the settings list can change: the screens (displays.lua), the look (apply-ui),
-// the shell's own (Prefs), hypridle's times (idle.conf) and Hyprland's options (settings.lua);
+// What the settings list can change: displays (displays.lua), look (apply-ui),
+// shell prefs (Prefs), hypridle timeouts (idle.conf), and Hyprland options (settings.lua);
 // kind is bool, int, float, enum, text or color.
 Singleton {
 	id: root
@@ -13,23 +14,19 @@ Singleton {
 	property var hyprOptions: []
 	property var uiValues: []
 	property var uiChoices: ({})
-	// Hyprland's options changed here, by name, each with its value as Lua:
-	// what settings.lua holds, a line edited by hand included.
+	// Hyprland's options changed here, by name, each with its value as Lua (including hand-edited lines).
 	property var saved: ({})
-	// What Hyprland said to the last change it refused, until the next one.
 	property string lastError: ""
 	readonly property bool loaded: hyprOptions.length > 0
 
-	readonly property string savedPath: Quickshell.env("HOME") + "/.config/hypr/settings.lua"
+	readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
+	readonly property string savedPath: configDir + "/hypr/settings.lua"
 
-	// The screens as Hyprland reports them (Quickshell's copy, refreshMonitors()); the mode and
-	// scale chosen here, by output.
 	readonly property var monitors: Hyprland.monitors.values.map(m => m.lastIpcObject).filter(m => m.name && m.name !== "FALLBACK")
 	property var savedDisplays: ({})
 
-	// Left out: what ui.toml decides (look.lua), changed there instead, Xwayland, which
-	// xwayland-satellite stands in for, what workspaces.lua keeps setting, debug:*, and the
-	// VRR each screen has in Displays.
+	// Left out: ui.toml-managed look.lua options, Xwayland (xwayland-satellite),
+	// workspaces.lua-managed swipe flag, debug:*, and per-monitor VRR in Displays.
 	readonly property var notHere: [
 		"general:gaps_in", "general:gaps_out", "general:border_size",
 		"general:col.active_border", "general:col.inactive_border",
@@ -38,8 +35,6 @@ Singleton {
 		"decoration:shadow:color", "xwayland:enabled", "gestures:workspace_swipe_use_r", "misc:vrr"
 	]
 
-	// The pages of the first list, their headings in order. What has no place of its own
-	// (curated, uiMeta) is in Advanced, by Hyprland's section.
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
@@ -55,7 +50,6 @@ Singleton {
 		return pages.find(p => p.key === key);
 	}
 
-	// A page's settings in its order: by heading, then as listed.
 	function pageEntries(key: string): var {
 		var subs = page(key)?.subs ?? [];
 		var rank = e => {
@@ -66,7 +60,6 @@ Singleton {
 			.sort((a, b) => rank(a.e) - rank(b.e) || a.i - b.i).map(x => x.e);
 	}
 
-	// Hyprland's options with a place and a name of their own, in their page's order.
 	readonly property var curated: ({
 		"general:layout": { section: "windows", label: "Layout", icon: "layout-grid", desc: "How new windows share the screen",
 			choices: [["dwindle", "Split in halves"], ["master", "One large, the rest stacked"], ["scrolling", "Side by side, scrolling"], ["monocle", "One at a time"]] },
@@ -75,7 +68,7 @@ Singleton {
 		"general:resize_on_border": { section: "windows", label: "Resize from the edges", icon: "maximize-2", desc: "Drag a window's border, or the gap beside it" },
 		"misc:focus_on_activate": { section: "windows", label: "Bring forward what asks for it", icon: "app-window", desc: "An app that asks to be seen (a link opened in the browser) comes to the front" },
 		"decoration:dim_inactive": { section: "appearance", sub: "Windows", label: "Dim inactive windows", icon: "contrast", desc: "All but the focused window a little darker" },
-		"decoration:dim_strength": { section: "appearance", sub: "Windows", label: "How much they dim", icon: "contrast", unit: "%", desc: "Focus dims them more while it is on" },
+		"decoration:dim_strength": { section: "appearance", sub: "Windows", label: "How much they dim", icon: "contrast", unit: "%", desc: "Focus dims them more, even with dimming off" },
 		"decoration:shadow:enabled": { section: "appearance", sub: "Effects", label: "Window shadows", icon: "square" },
 		"decoration:blur:enabled": { section: "appearance", sub: "Effects", label: "Blur", icon: "sparkles", desc: "Frosted glass behind the panels and see-through windows" },
 		"animations:enabled": { section: "appearance", sub: "Effects", label: "Animations", icon: "activity", desc: "Windows and workspaces move instead of jumping" },
@@ -106,7 +99,6 @@ Singleton {
 		render: "eye", dwindle: "layout-grid", master: "layout-grid", scrolling: "layout-grid"
 	})
 
-	// ui.toml's keys, by name: where they show and how; the ones with no `section` are in Advanced.
 	readonly property var uiMeta: ({
 		"colors.accent_blue": { section: "appearance", sub: "Colors", label: "Accent", icon: "palette", desc: "What is on or picked, and one end of the windows' border", presets: true },
 		"colors.accent_purple": { section: "appearance", sub: "Colors", label: "Second accent", icon: "palette", desc: "The other end of the windows' border", presets: true },
@@ -146,25 +138,29 @@ Singleton {
 		"colors.orange": { sub: "Theme colors", label: "Orange" }
 	})
 
-	// The theme's own colours, for the accents (apply-ui --dump).
 	readonly property var accentPresets: uiChoices.accents ?? []
 
-	// Asked at every open; ui.toml again after each change (apply-ui, the shell follows ui.json).
 	function refresh(): void {
-		describe.running = true;
+		if (!describe.running)
+			describe.running = true;
 		Hyprland.refreshMonitors();
-		uiDump.running = true;
-		wallpaperList.running = true;
-		bedtimeGet.running = true;
+		if (!uiDump.running)
+			uiDump.running = true;
+		Theme.refreshWallpapers();
+		if (!bedtimeGet.running)
+			bedtimeGet.running = true;
 	}
 
 	Component.onCompleted: refresh()
 
-	// "col.inactive_border" -> "Color inactive border", "kb_layout" -> "Keyboard layout"
 	function humanize(text: string): string {
 		var t = text.replace(/^col\./, "color ").replace(/^kb_/, "keyboard ").replace(/[._]/g, " ")
 			.replace(/\b(vrr|vfr|dpms|hdr)\b/g, w => w.toUpperCase());
 		return t.charAt(0).toUpperCase() + t.slice(1);
+	}
+
+	function groupOf(section: string, sub: string): string {
+		return page(section).label + (sub !== "" ? " › " + sub : "");
 	}
 
 	readonly property var uiEntries: uiValues.map(v => {
@@ -176,29 +172,23 @@ Singleton {
 			: meta.presets ? accentPresets.concat(accentPresets.some(p => p[0] === v.value) ? [] : [[v.value, "Custom"]]).map(p => ({ label: p[1], value: p[0], swatch: p[0] }))
 			: null;
 		return {
-			id: "ui:" + name,
-			source: "ui",
-			name: name,
-			group: page(section).label + " › " + meta.sub,
-			section: section,
-			sub: meta.sub,
-			label: meta.label,
-			unit: meta.unit,
-			desc: meta.desc ?? "",
+			id: "ui:" + name, source: "ui", name: name, section: section, sub: meta.sub,
+			group: groupOf(section, meta.sub), label: meta.label, unit: meta.unit, desc: meta.desc ?? "",
 			kind: choices ? "enum" : v.kind === "str" ? "text" : v.kind,
 			stepless: choices !== null && !meta.sizes,
-			value: v.value,
-			before: v.before,
-			min: meta.min ?? null,
-			max: meta.max ?? null,
-			step: meta.step ?? 1,
-			choices: choices,
-			// "f0883e" or "#f0883e" as a colour of one's own.
+			value: v.value, before: v.before,
+			min: meta.min ?? null, max: meta.max ?? null, step: meta.step ?? 1, choices: choices,
 			custom: meta.presets ? t => /^#?[0-9a-f]{6}$/i.test(t.trim()) ? "#" + t.trim().replace("#", "").toLowerCase() : undefined : null,
-			customLabel: v => "Custom " + v,
+			customLabel: val => "Custom " + val,
 			customHint: meta.presets ? "or type one: #f0883e" : "",
 			presets: !!meta.presets,
-			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : meta.sub === "Lock screen" ? "lock" : "app-window")
+			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : meta.sub === "Lock screen" ? "lock" : "app-window"),
+			isChanged: () => v.before !== undefined && v.before !== null,
+			reset: () => uiApply.run(["--reset=" + name]),
+			apply: val => {
+				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name ? Object.assign({}, x, { value: val, before: x.before ?? v.value }) : x);
+				uiApply.run(["--set=" + name + "=" + String(val)]);
+			}
 		};
 	})
 
@@ -207,19 +197,15 @@ Singleton {
 		var last = parts.pop();
 		var cur = curated[o.name];
 		var section = cur?.section ?? "advanced";
-		// Advanced is in Hyprland's sections: "Input › Touchpad".
 		var sub = cur ? (cur.sub ?? "") : parts.map(humanize).join(" › ");
 		var number = typeof o.default === "number";
-		// Hyprland's empty string is "[[EMPTY]]".
 		var current = o.current === "[[EMPTY]]" ? "" : o.current;
 		var choices = cur?.choices ? cur.choices.concat(cur.choices.some(c => c[0] === current) ? [] : [[current, String(current)]]).map(c => ({ label: c[1], value: c[0] }))
 			: number && Array.isArray(o.map) && o.map.length > 0
 			? o.map.map(m => ({ label: Object.keys(m)[0], value: m[Object.keys(m)[0]] })).sort((a, b) => a.value - b.value)
 			: null;
-		// A fraction somewhere, or a range no wider than one (an opacity).
 		var float = number && ([o.default, o.current, o.min, o.max].some(n => typeof n === "number" && !Number.isInteger(n))
 			|| (typeof o.min === "number" && typeof o.max === "number" && o.max - o.min <= 1));
-		// The layout by its name, from XKB's list.
 		if (o.name === "input:kb_layout" && root.layouts.length > 0)
 			choices = (root.layouts.some(l => l.value === o.current) ? [] : [{ label: String(o.current), value: o.current }]).concat(root.layouts);
 		var kind = typeof o.default === "boolean" ? "bool"
@@ -227,29 +213,21 @@ Singleton {
 			: number ? (float ? "float" : "int")
 			: /^col\.|color/.test(last) ? "color" : "text";
 		return {
-			id: "hyprland:" + o.name,
-			source: "hyprland",
-			name: o.name,
-			group: page(section).label + (sub !== "" ? " › " + sub : ""),
-			section: section,
-			sub: sub,
-			order: cur ? Object.keys(curated).indexOf(o.name) : 1000 + order,
-			stepless: o.name === "input:kb_layout",
-			label: cur?.label ?? humanize(last),
-			unit: cur?.unit,
+			id: "hyprland:" + o.name, source: "hyprland", name: o.name, section: section, sub: sub,
+			group: groupOf(section, sub), order: cur ? Object.keys(curated).indexOf(o.name) : 1000 + order,
+			stepless: o.name === "input:kb_layout", label: cur?.label ?? humanize(last), unit: cur?.unit,
 			desc: cur?.desc ?? (o.description ? o.description.charAt(0).toUpperCase() + o.description.slice(1) : ""),
-			kind: kind,
-			value: current,
-			defaultValue: o.default,
+			kind: kind, value: current, defaultValue: o.default,
 			min: cur?.min !== undefined ? cur.min : (typeof o.min === "number" ? o.min : null),
 			max: cur?.max !== undefined ? cur.max : (typeof o.max === "number" ? o.max : null),
 			step: cur?.step !== undefined ? cur.step : (float ? (o.max - o.min > 10 ? 0.5 : 0.05) : 1),
-			choices: choices,
-			icon: cur?.icon ?? hyprIcons[parts[0]] ?? "code"
+			choices: choices, icon: cur?.icon ?? hyprIcons[parts[0]] ?? "code",
+			isChanged: () => root.saved[o.name] !== undefined,
+			reset: () => root.resetHyprOption(o.name),
+			apply: val => root.setHyprOption(o.name, kind === "color" ? hyprColorInput(String(val)) : val)
 		};
 	}).sort((a, b) => a.order - b.order)
 
-	// Known by description where there is one: connector names change per plug and boot.
 	function displayOutput(m: var): string {
 		return m.description ? "desc:" + m.description : m.name;
 	}
@@ -268,12 +246,10 @@ Singleton {
 		return m.width + "x" + m.height + "@" + m.refreshRate.toFixed(2);
 	}
 
-	// A laptop's own panel.
 	function builtIn(m: var): bool {
 		return /^(eDP|LVDS|DSI)/.test(m.name);
 	}
 
-	// A screen as people call it: the laptop's own, else its maker and model.
 	function displayName(m: var): string {
 		if (builtIn(m))
 			return "Built-in display";
@@ -281,79 +257,74 @@ Singleton {
 		return named || m.description || m.name;
 	}
 
+	// Separated from displayEntries so brightness key/slider ticks do not recompute scales(m).
+	readonly property var brightnessEntry: Brightness.percent < 0 ? [] : [{
+		id: "display:brightness", source: "display", keywords: "monitors screens backlight",
+		name: "Brightness", section: "displays", sub: "Built-in display", group: "Displays › Built-in display",
+		label: "Brightness", desc: "The built-in display's backlight",
+		kind: "int", unit: "%", value: Brightness.percent, min: 0, max: 100, step: 5, icon: "sun",
+		apply: v => Brightness.setPercent(v)
+	}]
+
+	function displayChanged(output: string, fields: var): bool {
+		var list = output ? [root.savedDisplays[output] ?? {}] : Object.values(root.savedDisplays);
+		return list.some(d => fields.some(f => d[f] !== undefined));
+	}
+
+	function resetDisplayFields(output: string, fields: var): void {
+		var outputs = output ? [output] : Object.keys(root.savedDisplays).filter(k => fields.some(f => root.savedDisplays[k][f] !== undefined));
+		var kept = Object.assign({}, root.savedDisplays);
+		for (const o of outputs) {
+			var d = Object.assign({}, kept[o]);
+			fields.forEach(k => delete d[k]);
+			if (Object.keys(d).length === 0)
+				delete kept[o];
+			else
+				kept[o] = d;
+		}
+		root.savedDisplays = kept;
+		root.pendingForget = root.pendingForget.concat(outputs);
+		writeDisplays();
+	}
+
 	readonly property var displayEntries: {
-		var brightness = m => Brightness.percent < 0 || !builtIn(m) ? [] : [{
-			id: "display:brightness",
-			source: "display",
-			keywords: "monitors screens backlight",
-			name: "Brightness",
-			group: "Displays › " + displayName(m),
-			section: "displays",
-			sub: displayName(m),
-			label: "Brightness",
-			desc: "The built-in display's backlight",
-			kind: "int",
-			unit: "%",
-			value: Brightness.percent,
-			min: 0,
-			max: 100,
-			step: 5,
-			icon: "sun",
-			apply: v => Brightness.setPercent(v)
-		}];
 		var activeMonitors = root.monitors.filter(m => m.x > -10000);
 		var hasSavedPos = Object.values(root.savedDisplays).some(d => d.position !== undefined);
 		var arrangementEntry = activeMonitors.length > 1 || hasSavedPos ? [{
-			id: "display:arrangement",
-			source: "display",
-			name: "Arrangement",
-			group: "Displays",
-			section: "displays",
-			sub: "",
-			label: "Arrangement",
-			desc: "Where the screens stand to each other",
-			keywords: "monitors screens layout position arrange",
-			kind: "arrange",
-			fields: ["position"],
+			id: "display:arrangement", source: "display", name: "Arrangement", section: "displays", sub: "",
+			group: "Displays", label: "Arrangement", desc: "Where the screens stand to each other",
+			keywords: "monitors screens layout position arrange", kind: "arrange", icon: "layout-grid",
 			value: activeMonitors.slice().sort((a, b) => a.x - b.x || a.y - b.y).map(m => displayName(m)).join(" · "),
-			icon: "layout-grid"
+			isChanged: () => root.displayChanged("", ["position"]),
+			reset: () => root.resetDisplayFields("", ["position"])
 		}] : [];
-		// The backlight with its panel off (lid closed) last, under the panel's name.
 		return root.monitors.reduce((list, m) => {
 			var output = displayOutput(m);
+			var validScales = root.scales(m);
+			var snapScale = v => validScales.find(s => Math.abs(s - v) < 0.001) ?? v;
 			var modes = (m.availableModes ?? []).map(s => s.replace(/Hz$/, ""));
 			if (!modes.includes(currentMode(m)))
 				modes.unshift(currentMode(m));
-			var common = {
-				source: "display",
-				keywords: "monitors screens",
-				output: output,
-				group: "Displays › " + displayName(m),
-				section: "displays",
-				sub: displayName(m),
-				desc: m.name + (m.description ? " · " + m.description : ""),
-				kind: "enum",
-				stepless: true,
-				fields: ["mode", "scale"]
-			};
+			var sub = displayName(m);
 			var saved = root.savedDisplays[output] ?? {};
-			return list.concat(brightness(m), [
-				Object.assign({}, common, {
-					id: "display:" + m.name + ":mode",
-					name: m.name + " mode",
-					label: "Resolution and refresh",
-					value: currentMode(m),
+			var item = (extra, fields) => Object.assign({
+				source: "display", keywords: "monitors screens", output: output, section: "displays", sub: sub,
+				group: "Displays › " + sub, desc: m.name + (m.description ? " · " + m.description : ""),
+				kind: "enum", stepless: true,
+				isChanged: () => root.displayChanged(output, fields),
+				reset: () => root.resetDisplayFields(output, fields)
+			}, extra);
+			return list.concat([
+				item({
+					id: "display:" + m.name + ":mode", name: m.name + " mode", label: "Resolution and refresh",
+					value: currentMode(m), icon: "monitor",
 					choices: modes.map(s => ({ label: s.replace("x", "×").replace("@", " · ").replace(/\.00$/, "") + " Hz", value: s })),
-					icon: "monitor",
-					apply: v => root.setDisplay(m, { mode: v, scale: root.scales(m).find(s => Math.abs(s - m.scale) < 0.001) ?? m.scale })
-				}),
-				Object.assign({}, common, {
-					id: "display:" + m.name + ":scale",
-					name: m.name + " scale",
-					label: "Scale",
-					value: m.scale,
-					choices: root.scales(m).map(v => Math.abs(v - m.scale) < 0.001 ? m.scale : v).concat([m.scale]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
-					// "130" or "1.3": the nearest one Hyprland takes, else it warns.
+					apply: v => root.setDisplay(m, { mode: v, scale: snapScale(m.scale) })
+				}, ["mode", "scale"]),
+				item({
+					id: "display:" + m.name + ":scale", name: m.name + " scale", label: "Scale",
+					value: m.scale, icon: "sliders-horizontal",
+					choices: validScales.map(v => Math.abs(v - m.scale) < 0.001 ? m.scale : v).concat([m.scale]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
 					customLabel: v => Math.round(v * 100) + "%",
 					customHint: "or type one: 130%",
 					custom: t => {
@@ -361,45 +332,35 @@ Singleton {
 						if (t.trim() === "" || isNaN(n) || n <= 0)
 							return undefined;
 						n = n >= 10 ? n / 100 : n;
-						return root.scales(m).reduce((best, v) => Math.abs(v - n) < Math.abs(best - n) ? v : best, 1);
+						return validScales.reduce((best, v) => Math.abs(v - n) < Math.abs(best - n) ? v : best, 1);
 					},
-					icon: "sliders-horizontal",
-					apply: v => root.setDisplay(m, { mode: currentMode(m), scale: root.scales(m).find(s => Math.abs(s - v) < 0.001) ?? v })
-				}),
-				Object.assign({}, common, {
-					id: "display:" + m.name + ":rotation",
-					name: m.name + " rotation",
-					label: "Rotation",
-					keywords: "monitors screens orientation portrait transform",
-					value: m.transform,
+					apply: v => root.setDisplay(m, { mode: currentMode(m), scale: snapScale(v) })
+				}, ["mode", "scale"]),
+				item({
+					id: "display:" + m.name + ":rotation", name: m.name + " rotation", label: "Rotation",
+					keywords: "monitors screens orientation portrait transform", value: m.transform, icon: "rotate-cw",
 					choices: (m.transform < 4 ? [] : [{ label: "Flipped", value: m.transform }]).concat([["Normal", 0], ["90°", 1], ["180°", 2], ["270°", 3]].map(([label, v]) => ({ label: label, value: v }))),
-					icon: "rotate-cw",
-					fields: ["transform"],
 					apply: v => root.setDisplay(m, { transform: v })
-				}),
-				Object.assign({}, common, {
-					id: "display:" + m.name + ":vrr",
-					name: m.name + " variable refresh rate",
-					label: "Variable refresh rate",
+				}, ["transform"]),
+				item({
+					id: "display:" + m.name + ":vrr", name: m.name + " variable refresh rate", label: "Variable refresh rate",
 					keywords: "monitors screens vrr adaptive sync freesync g-sync",
-					// Hyprland reports only whether it is on now.
-					value: saved.vrr ?? (m.vrr ? 1 : 0),
+					value: saved.vrr ?? (m.vrr ? 1 : 0), icon: "activity",
 					choices: [{ label: "Off", value: 0 }, { label: "On", value: 1 }, { label: "In fullscreen", value: 2 }],
-					icon: "activity",
-					fields: ["vrr"],
 					apply: v => root.setDisplay(m, { vrr: v })
-				})
+				}, ["vrr"])
 			]);
-		}, arrangementEntry).concat(root.monitors.some(m => builtIn(m)) ? [] : brightness({ name: "eDP" }));
+		}, arrangementEntry);
 	}
 
 	readonly property var prefEntries: {
 		var entry = (key, sub, label, desc, icon, extra) => Object.assign({
 			id: "pref:" + key, source: "pref", key: key, name: label, section: "desktop", sub: sub, group: "Desktop › " + sub,
-			label: label, desc: desc, kind: "bool", value: Prefs.values[key], icon: icon, apply: v => Prefs.set(key, v)
+			label: label, desc: desc, kind: "bool", value: Prefs.values[key], icon: icon,
+			apply: v => Prefs.set(key, v), isChanged: () => Prefs.changed(key), reset: () => Prefs.reset(key)
 		}, extra ?? {});
 		return [
-			entry("batteryPercent", "Top bar", "Battery percentage", "Inside the battery, not only on hover", "battery-medium"),
+			entry("batteryPercent", "Top bar", "Battery percentage", "Beside the battery, not only on hover", "battery-medium"),
 			entry("weather", "Top bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
 			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
 			entry("clockWeekday", "Clock", "Day of the week", "Before the date: Wed 4 Nov", "calendar", { keywords: "date" }),
@@ -408,92 +369,66 @@ Singleton {
 		];
 	}
 
-	// A time of day as the clock shows it: "06:00".
-	function clockLabel(hhmm: string): string {
-		var [h, m] = hhmm.split(":").map(Number);
-		return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
-	}
-
 	function halfHours(from: int, to: int): var {
 		var out = [];
 		for (var t = from * 2; t <= to * 2; t++)
-			out.push(Math.floor(t / 2) + ":" + (t % 2 ? "30" : "00"));
+			out.push(String(Math.floor(t / 2)).padStart(2, "0") + ":" + (t % 2 ? "30" : "00"));
 		return out;
 	}
 
-	// The night light's schedule (hyprsunset.conf), bedtime, and the apps hidden from the launcher.
 	readonly property var desktopEntries: {
-		var night = (key, label, icon, times, value, apply) => ({
+		var night = (key, label, icon, times, value, defVal, apply, resetFn) => ({
 			id: "nightlight:" + key, source: "nightlight", key: key, name: label, section: "desktop", sub: "Night light",
 			group: "Desktop › Night light", label: label, icon: icon, kind: "enum", value: value, keywords: "night light schedule blue light",
 			desc: "On its own each day; the switch in Actions overrides it until the next change",
-			choices: times.concat(times.includes(value) ? [] : [value]).map(t => ({ label: clockLabel(t), value: t })),
-			apply: apply
+			choices: times.concat(times.includes(value) ? [] : [value]).map(t => ({ label: t, value: t })),
+			apply: apply, isChanged: () => value !== defVal, reset: resetFn
 		});
 		return [
-			night("on", "Turns on at", "sunset", halfHours(16, 23), Modes.nightStart, v => Modes.setSchedule(v, Modes.dayStart)),
-			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, v => Modes.setSchedule(Modes.nightStart, v))
-		].concat(bedtimeEntries, [
-			{
-				id: "apps:hidden", source: "apps", name: "Hidden apps", section: "desktop", sub: "Launcher", group: "Desktop › Launcher",
-				label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",
-				valueText: HiddenApps.list.length === 0 ? "None" : HiddenApps.list.length + " hidden",
-				desc: "Delete twice on an app in the launcher hides it; pick one here to show it again",
-				choices: HiddenApps.list.map(a => ({ label: a.name, value: a.id })),
-				apply: v => HiddenApps.unhide(v)
-			}
-		]);
+			night("on", "Turns on at", "sunset", halfHours(16, 23), Modes.nightStart, Modes.defaultNightStart,
+				v => Modes.setSchedule(v, Modes.dayStart), () => Modes.setSchedule(Modes.defaultNightStart, Modes.dayStart)),
+			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, Modes.defaultDayStart,
+				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart))
+		].concat(bedtimeEntries, [{
+			id: "apps:hidden", source: "apps", name: "Hidden apps", section: "desktop", sub: "Launcher", group: "Desktop › Launcher",
+			label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",
+			valueText: Prefs.hiddenApps.length === 0 ? "None" : Prefs.hiddenApps.length + " hidden",
+			desc: "Delete twice on an app in the launcher hides it; pick one here to show it again",
+			choices: Prefs.hiddenApps.map(a => ({ label: a.name, value: a.id })),
+			apply: v => Prefs.unhideApp(v)
+		}]);
 	}
 
-	// FreshArchLinux's `bedtime`, where it is installed: { at: "21:30", def: "21:30" }.
+	// Machine-local `bedtime` helper, when installed: { at: "21:30", def: "21:30" }.
 	property var bedtime: null
-	readonly property string bedtimeBin: Quickshell.env("HOME") + "/.local/bin/bedtime"
+	readonly property string bedtimeBin: Commands.bin + "bedtime"
 
-	readonly property var bedtimeEntries: !bedtime ? [] : [{
-		id: "bedtime", source: "bedtime", name: "Wi-Fi off at", section: "desktop", sub: "Bedtime", group: "Desktop › Bedtime",
-		label: "Wi-Fi off at", icon: "moon", kind: "enum", value: bedtime.at, keywords: "bedtime curfew night sleep wifi",
-		desc: "Each night until 7:00, with a warning 15 minutes before",
-		choices: halfHours(20, 23).concat(halfHours(20, 23).includes(bedtime.at) ? [] : [bedtime.at]).map(t => ({ label: clockLabel(t), value: t })),
-		apply: v => setBedtime(v)
-	}]
+	readonly property var bedtimeEntries: {
+		if (!bedtime)
+			return [];
+		var times = halfHours(20, 23);
+		return [{
+			id: "bedtime", source: "bedtime", name: "Wi-Fi off at", section: "desktop", sub: "Bedtime", group: "Desktop › Bedtime",
+			label: "Wi-Fi off at", icon: "moon", kind: "enum", value: bedtime.at, keywords: "bedtime curfew night sleep wifi",
+			desc: "Each night until 07:00, with a warning 15 minutes before",
+			choices: times.concat(times.includes(bedtime.at) ? [] : [bedtime.at]).map(t => ({ label: t, value: t })),
+			apply: v => setBedtime(v), isChanged: () => bedtime.at !== bedtime.def, reset: () => setBedtime(bedtime.def)
+		}];
+	}
 
 	function setBedtime(at: string): void {
 		root.bedtime = Object.assign({}, root.bedtime, { at: at });
-		bedtimeSet.command = [root.bedtimeBin, "set", at];
-		bedtimeSet.running = true;
+		bedtimeSet.run(["set", at]);
 	}
 
-	Process {
-		id: bedtimeGet
-		// Not every machine has it.
-		command: ["sh", "-c", "[ -x \"$0\" ] && exec \"$0\" get", root.bedtimeBin]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var [at, def] = this.text.trim().split("\n");
-				// "07:00" as the clock shows it: "7:00".
-				var bare = t => t.replace(/^0(\d)/, "$1");
-				root.bedtime = at && def ? { at: bare(at), def: bare(def) } : null;
-			}
-		}
-	}
-
-	Process {
-		id: bedtimeSet
-		onExited: bedtimeGet.running = true
-	}
-
-	// The pictures `wallpaper` picks from, by path.
-	property var wallpapers: []
-
-	readonly property var wallpaperEntries: wallpapers.length === 0 ? [] : [{
+	readonly property var wallpaperEntries: Theme.wallpapers.length === 0 ? [] : [{
 		id: "wallpaper", source: "wallpaper", name: "Wallpaper", section: "appearance", sub: "Wallpaper", group: "Appearance › Wallpaper",
-		label: "Wallpaper", icon: "image", kind: "enum", value: Wallpaper.path, keywords: "background picture",
+		label: "Wallpaper", icon: "image", kind: "enum", value: Theme.wallpaperPath, keywords: "background picture",
 		desc: "Your own go in ~/Pictures/Wallpapers",
-		choices: wallpapers.map(p => ({ label: p.split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_]/g, " "), value: p, thumb: "file://" + p })),
-		apply: v => Quickshell.execDetached([Quickshell.env("HOME") + "/.local/bin/wallpaper", "set", v])
+		choices: Theme.wallpapers.map(p => ({ label: p.split("/").pop().replace(/\.[^.]+$/, "").replace(/[-_]/g, " "), value: p, thumb: "file://" + p })),
+		apply: v => Theme.setWallpaper(v)
 	}]
 
-	// hypridle's times, in seconds: hypridle.conf's, and idle.conf's over them.
 	property var idleDefaults: ({})
 	property var idleSaved: ({})
 
@@ -514,7 +449,7 @@ Singleton {
 			label: label, desc: "Without input; Keep awake in Actions holds it off", keywords: "timeout suspend lock screen saver",
 			kind: "enum", value: value, icon: icon,
 			choices: times.concat(times.includes(value) ? [] : [value]).sort((a, b) => a - b).map(t => ({ label: duration(t), value: t })),
-			apply: v => root.setIdle(key, v)
+			apply: v => root.setIdle(key, v), isChanged: () => root.idleSaved[key] !== undefined, reset: () => root.setIdle(key, root.idleDefaults[key])
 		};
 	}).concat(Modes.batteryCareSupported ? [{
 		id: "power:batterycare", source: "power", name: "Battery care", section: "idle", sub: "Battery", group: "Idle & sleep › Battery",
@@ -523,9 +458,8 @@ Singleton {
 		apply: () => Commands.script("battery-care")
 	}] : [])
 
-	readonly property var entries: displayEntries.concat(wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
+	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
-	// The value as the list shows it.
 	function display(e: var): string {
 		if (e.valueText !== undefined)
 			return e.valueText;
@@ -533,7 +467,6 @@ Singleton {
 			return e.value ? "On" : "Off";
 		if (e.kind === "enum")
 			return String((e.choices ?? []).find(c => c.value === e.value)?.label ?? e.value);
-		// A share as a percent; a unit after the number ("12 px", "1×", "20/s").
 		if (e.unit === "%" && (e.kind === "int" || e.kind === "float"))
 			return Math.round(Number(e.value) * (e.max !== null && e.max <= 1 ? 100 : 1)) + "%";
 		if (e.unit && (e.kind === "int" || e.kind === "float"))
@@ -542,18 +475,14 @@ Singleton {
 			return String(Number(Number(e.value).toFixed(3)));
 		if (e.kind === "color" && e.source === "hyprland")
 			return hyprColorInput(String(e.value));
-		// Hyprland's empty string is "[[EMPTY]]".
 		return ["", "[[EMPTY]]"].includes(String(e.value)) ? (e.emptyLabel ?? "None") : String(e.value);
 	}
 
-	// Hyprland reports a colour as AARRGGBB (and an angle, for a gradient);
-	// it takes it back as rgba(RRGGBBAA).
 	function hyprColorInput(reported: string): string {
 		var m = /^([0-9a-f]{2})([0-9a-f]{6})\b/i.exec(reported.trim());
 		return m ? "rgba(" + m[2] + m[1] + ")" : reported;
 	}
 
-	// The colour of a colour entry, for its swatch, or "".
 	function swatch(e: var): string {
 		if (e.presets)
 			return String(e.value);
@@ -564,31 +493,13 @@ Singleton {
 		if (e.source === "hyprland" && m)
 			return "#" + m[1] + m[2];
 		var rgba = /^rgba\(([0-9a-f]{6})([0-9a-f]{2})\)$/i.exec(v);
-		if (rgba)
-			return "#" + rgba[2] + rgba[1];
-		return /^#[0-9a-f]{6}$/i.test(v) ? v : "";
+		return rgba ? "#" + rgba[2] + rgba[1] : /^#[0-9a-f]{6}$/i.test(v) ? v : "";
 	}
 
-	// Set here, over the config: settings.lua, displays.lua, prefs.json or idle.conf; for ui.toml
-	// and the night light's times, unlike what they were before (apply-ui keeps that).
 	function changed(e: var): bool {
-		if (e.source === "display" && e.fields)
-			return (e.output ? [root.savedDisplays[e.output] ?? {}] : Object.values(root.savedDisplays)).some(d => e.fields.some(f => d[f] !== undefined));
-		if (e.source === "pref")
-			return Prefs.changed(e.key);
-		if (e.source === "idle")
-			return root.idleSaved[e.key] !== undefined;
-		if (e.source === "ui")
-			return e.before !== undefined && e.before !== null;
-		if (e.source === "bedtime")
-			return e.value !== root.bedtime.def;
-		if (e.source === "nightlight")
-			return e.value !== (e.key === "on" ? Modes.defaultNightStart : Modes.defaultDayStart);
-		return e.source === "hyprland" && root.saved[e.name] !== undefined;
+		return e.isChanged ? e.isChanged() : false;
 	}
 
-	// The value typed for entry `e`, as the kind it is, or undefined. Switches and
-	// choices are not typed.
 	function parse(e: var, text: string): var {
 		var t = text.trim();
 		if (e.kind !== "int" && e.kind !== "float")
@@ -609,11 +520,12 @@ Singleton {
 		return e.kind === "float" ? Number(n.toFixed(4)) : n;
 	}
 
-	// One step of a number, a switch or a list of choices: `delta` -1 or 1.
 	function stepped(e: var, delta: int): var {
 		if (e.kind === "bool")
 			return delta > 0;
 		if (e.kind === "enum") {
+			if (!e.choices || e.choices.length === 0)
+				return undefined;
 			var i = e.choices.findIndex(c => c.value === e.value);
 			return e.choices[Math.max(0, Math.min(e.choices.length - 1, i + delta))].value;
 		}
@@ -622,55 +534,19 @@ Singleton {
 		return undefined;
 	}
 
-
-	// Out of settings.lua, back to what the config has: Hyprland reads it again.
-	function reset(e: var): void {
-		if (!changed(e))
+	function set(e: var, value: var): void {
+		root.lastError = "";
+		if (value === undefined || String(value) === String(e.value))
 			return;
-		if (e.source === "display") {
-			var outputs = e.output ? [e.output] : Object.keys(root.savedDisplays).filter(k => e.fields.some(f => root.savedDisplays[k][f] !== undefined));
-			var kept = Object.assign({}, root.savedDisplays);
-			for (const o of outputs) {
-				var d = Object.assign({}, kept[o]);
-				e.fields.forEach(k => delete d[k]);
-				if (Object.keys(d).length === 0)
-					delete kept[o];
-				else
-					kept[o] = d;
-			}
-			root.savedDisplays = kept;
-			displayForget.outputs = outputs;
-			writeDisplays();
-			return;
-		}
-		if (e.source === "pref") {
-			Prefs.reset(e.key);
-			return;
-		}
-		if (e.source === "idle") {
-			setIdle(e.key, root.idleDefaults[e.key]);
-			return;
-		}
-		if (e.source === "ui") {
-			uiRun(["--reset=" + e.name]);
-			return;
-		}
-		if (e.source === "bedtime") {
-			setBedtime(root.bedtime.def);
-			return;
-		}
-		if (e.source === "nightlight") {
-			Modes.setSchedule(e.key === "on" ? Modes.defaultNightStart : Modes.nightStart, e.key === "off" ? Modes.defaultDayStart : Modes.dayStart);
-			return;
-		}
-		var next = Object.assign({}, root.saved);
-		delete next[e.name];
-		root.saved = next;
-		reloadWhenSaved = true;
-		write();
+		if (e.apply)
+			e.apply(value);
 	}
 
-	// Everything set here back to the config's.
+	function reset(e: var): void {
+		if (changed(e) && e.reset)
+			e.reset();
+	}
+
 	function resetAll(): void {
 		if (Object.keys(root.saved).length > 0) {
 			root.saved = {};
@@ -680,7 +556,7 @@ Singleton {
 		var outputs = Object.keys(root.savedDisplays);
 		if (outputs.length > 0) {
 			root.savedDisplays = {};
-			displayForget.outputs = outputs;
+			root.pendingForget = root.pendingForget.concat(outputs);
 			writeDisplays();
 		}
 		Prefs.resetAll();
@@ -689,45 +565,65 @@ Singleton {
 			writeIdle();
 		}
 		if (uiEntries.some(e => changed(e)))
-			uiRun(["--reset-all"]);
+			uiApply.run(["--reset-all"]);
 		if (Modes.nightStart !== Modes.defaultNightStart || Modes.dayStart !== Modes.defaultDayStart)
 			Modes.setSchedule(Modes.defaultNightStart, Modes.defaultDayStart);
 		if (root.bedtime && root.bedtime.at !== root.bedtime.def)
 			setBedtime(root.bedtime.def);
 	}
 
-	// apply-ui with `args`, one at a time: a held arrow's last step wins, then ui.toml is read again.
-	property var uiPending: null
+	// Single-flight Process that coalesces overlapping calls to the latest args.
+	component CoalescedProc: Process {
+		property string executable: ""
+		property var pending: null
+		signal settled(int code)
 
-	function uiRun(args: var): void {
-		if (uiApply.running) {
-			uiPending = args;
-			return;
+		function run(args: var): void {
+			if (running) {
+				pending = args;
+				return;
+			}
+			command = [executable].concat(args);
+			running = true;
 		}
-		uiApply.command = [Quickshell.env("HOME") + "/.local/bin/apply-ui"].concat(args);
-		uiApply.running = true;
+
+		onExited: code => {
+			if (pending) {
+				var next = pending;
+				pending = null;
+				run(next);
+			} else {
+				settled(code);
+			}
+		}
 	}
 
-	Process {
+	CoalescedProc {
 		id: uiApply
+		executable: Commands.bin + "apply-ui"
 		stderr: StdioCollector {
 			onStreamFinished: {
 				if (this.text.trim() !== "")
 					root.lastError = this.text.trim().split("\n").pop();
 			}
 		}
-		onExited: {
-			if (root.uiPending) {
-				var next = root.uiPending;
-				root.uiPending = null;
-				root.uiRun(next);
-			} else {
+		onSettled: code => {
+			if (code !== 0)
+				uiDump.answer = undefined;
+			if (!uiDump.running)
 				uiDump.running = true;
-			}
 		}
 	}
 
-	// Only a time unlike hypridle.conf's is kept.
+	CoalescedProc {
+		id: bedtimeSet
+		executable: root.bedtimeBin
+		onSettled: {
+			if (!bedtimeGet.running)
+				bedtimeGet.running = true;
+		}
+	}
+
 	function setIdle(key: string, seconds: int): void {
 		var next = Object.assign({}, root.idleSaved);
 		if (seconds === root.idleDefaults[key])
@@ -744,88 +640,65 @@ Singleton {
 			+ Object.keys(root.idleSaved).sort().map(k => "$" + k + " = " + root.idleSaved[k] + "\n").join(""));
 	}
 
-	// The file is written off the GUI thread: Hyprland reads it once it is.
 	property bool reloadWhenSaved: false
+	property var pendingForget: []
 
-	// Into settings.lua once Hyprland takes it.
-	function set(e: var, value: var): void {
-		root.lastError = "";
-		if (value === undefined || String(value) === String(e.value))
-			return;
-		if (e.apply) {
-			e.apply(value);
-		} else if (e.source === "ui") {
-			// Shown at once, as Hyprland's are.
-			root.uiValues = root.uiValues.map(v => v.section + "." + v.key === e.name ? Object.assign({}, v, { value: value, before: v.before ?? e.value }) : v);
-			uiRun(["--set=" + e.name + "=" + String(value)]);
-		} else {
-			if (e.kind === "color")
-				value = hyprColorInput(String(value));
-			// Shown at once, so that the next step (a held arrow) goes on
-			// from it; Hyprland's answer puts it right.
-			root.hyprOptions = root.hyprOptions.map(o => o.name === e.name ? Object.assign({}, o, { current: value }) : o);
-			queue.push({ option: e.name, value: value });
-			pump();
-		}
-	}
-
-	// One change at a time, in the order made.
-	property var queue: []
-
-	function pump(): void {
-		if (apply.running || queue.length === 0)
-			return;
-		var next = queue.shift();
-		apply.option = next.option;
-		apply.value = next.value;
-		apply.command = ["hyprctl", "dispatch", "function() hl.config(" + luaTree(next.option, luaValue(next.value)) + ") end"];
-		apply.running = true;
-	}
-
-	function luaValue(v: var): string {
-		return typeof v === "boolean" ? String(v) : typeof v === "number" ? String(v) : Hypr.quote(String(v));
-	}
-
-	// "decoration:blur:passes" -> { ["decoration"] = { ["blur"] = { ["passes"] = v } } }
 	function luaTree(name: string, value: string): string {
-		return name.split(/[:.]/).reverse().reduce((inner, part) => "{ [" + Hypr.quote(part) + "] = " + inner + " }", value);
+		return name.split(/[:.]/).reverse().reduce((inner, part) => "{ [" + LuaStore.quote(part) + "] = " + inner + " }", value);
 	}
 
-	// The screen's rule as it stands, with `change` ({ mode, scale, position, transform, vrr }) over it.
+	function setHyprOption(name: string, value: var): void {
+		root.hyprOptions = root.hyprOptions.map(o => o.name === name ? Object.assign({}, o, { current: value }) : o);
+		var lit = LuaStore.literal(value);
+		Hypr.evalLua("hl.config(" + luaTree(name, lit) + ")", said => {
+			if (said === "ok") {
+				var next = Object.assign({}, root.saved);
+				next[name] = lit;
+				root.saved = next;
+				root.write();
+			} else {
+				root.lastError = said.replace(/^error: .*?:1: /, "");
+				describe.answer = undefined;
+			}
+			if (Hypr.evalQueue.length === 0 && !describe.running)
+				describe.running = true;
+		});
+	}
+
+	function resetHyprOption(name: string): void {
+		var next = Object.assign({}, root.saved);
+		delete next[name];
+		root.saved = next;
+		reloadWhenSaved = true;
+		write();
+	}
+
 	function monitorCall(m: var, change: var): string {
+		var out = displayOutput(m);
 		var f = Object.assign({ mode: currentMode(m), position: m.x + "x" + m.y, scale: m.scale, transform: m.transform },
-			root.savedDisplays[displayOutput(m)]?.vrr !== undefined ? { vrr: root.savedDisplays[displayOutput(m)].vrr } : {}, change);
-		return "hl.monitor({ output = " + Hypr.quote(displayOutput(m)) + ", mode = " + Hypr.quote(f.mode) + ", position = " + Hypr.quote(f.position)
+			root.savedDisplays[out]?.vrr !== undefined ? { vrr: root.savedDisplays[out].vrr } : {}, change);
+		return "hl.monitor({ output = " + LuaStore.quote(out) + ", mode = " + LuaStore.quote(f.mode) + ", position = " + LuaStore.quote(f.position)
 			+ ", scale = " + f.scale + ", transform = " + f.transform + (f.vrr !== undefined ? ", vrr = " + f.vrr : "") + " })";
 	}
 
-	// The screen where it is, with `change` over it; kept once Hyprland took it.
 	function setDisplay(m: var, change: var): void {
-		displayApply.output = displayOutput(m);
-		displayApply.change = change;
-		displayApply.command = ["hyprctl", "dispatch", "function() " + monitorCall(m, change) + " end"];
-		displayApply.running = true;
+		var out = displayOutput(m);
+		Hypr.evalLua(monitorCall(m, change), said => {
+			if (said === "ok") {
+				var next = Object.assign({}, root.savedDisplays);
+				next[out] = Object.assign({}, next[out], change);
+				root.savedDisplays = next;
+				root.writeDisplays();
+			} else {
+				root.lastError = said.replace(/^error: .*?:1: /, "");
+			}
+			monitorsAfter.restart();
+		});
 	}
 
-	// The screens where the arrangement put them, `places` as { output: "XxY" }; kept once
-	// Hyprland took them all.
 	function arrange(places: var): void {
 		var calls = root.monitors.filter(m => places[displayOutput(m)] !== undefined).map(m => monitorCall(m, { position: places[displayOutput(m)] }));
-		arrangeApply.places = places;
-		arrangeApply.command = ["hyprctl", "dispatch", "function() " + calls.join(" ") + " end"];
-		arrangeApply.running = true;
-	}
-
-	Process {
-		id: arrangeApply
-		property var places: ({})
-
-		stdout: StdioCollector {
-			id: arrangeOut
-		}
-
-		onExited: {
-			var said = arrangeOut.text.trim();
+		Hypr.evalLua(calls.join(" "), said => {
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
 				for (const o of Object.keys(places))
@@ -836,39 +709,32 @@ Singleton {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 			}
 			monitorsAfter.restart();
-		}
+		});
 	}
 
 	function writeDisplays(): void {
-		var lines = Object.keys(root.savedDisplays).sort().map(k => {
-			var d = root.savedDisplays[k];
-			var fields = [];
-			if (d.mode !== undefined)
-				fields.push("mode = " + Hypr.quote(d.mode));
-			if (d.scale !== undefined)
-				fields.push("scale = " + d.scale);
-			if (d.position !== undefined)
-				fields.push("position = " + Hypr.quote(d.position));
-			if (d.transform !== undefined)
-				fields.push("transform = " + d.transform);
-			if (d.vrr !== undefined)
-				fields.push("vrr = " + d.vrr);
-			return "\t[" + Hypr.quote(k) + "] = { " + fields.join(", ") + " },";
-		});
-		displaysFile.setText("-- Written by the shell's settings (SUPER + S): each screen's mode, scale, place, rotation\n"
-			+ "-- and VRR (hyprland/monitors.lua). A line taken out goes back to the config's.\n"
-			+ "return {\n" + lines.join("\n") + (lines.length > 0 ? "\n" : "") + "}\n");
+		displaysFile.setText(LuaStore.formatTable(
+			"-- Written by the shell's settings (SUPER + S): each screen's mode, scale, place, rotation\n"
+			+ "-- and VRR (hyprland/monitors.lua). A line taken out goes back to the config's.\n", root.savedDisplays, false));
 	}
 
 	function write(): void {
-		var lines = Object.keys(root.saved).sort().map(k => "\t[" + Hypr.quote(k) + "] = " + root.saved[k] + ",");
-		savedFile.setText("-- Written by the shell's settings (SUPER + S): Hyprland's options changed\n"
-			+ "-- there (hyprland/settings.lua). A line taken out goes back to the config's.\n"
-			+ "return {\n" + lines.join("\n") + (lines.length > 0 ? "\n" : "") + "}\n");
+		savedFile.setText(LuaStore.formatTable(
+			"-- Written by the shell's settings (SUPER + S): Hyprland's options changed\n"
+			+ "-- there (hyprland/settings.lua). A line taken out goes back to the config's.\n", root.saved, true));
 	}
 
-	// Asked at every open: the same answer leaves the entries alone, or the list's rows
-	// would all be made again as the panel opens.
+	Process {
+		id: bedtimeGet
+		command: ["sh", "-c", "[ -x \"$0\" ] && exec \"$0\" get", root.bedtimeBin]
+		stdout: StdioCollector {
+			onStreamFinished: {
+				var [at, def] = this.text.trim().split("\n");
+				root.bedtime = at && def ? { at: Modes.padClock(at), def: Modes.padClock(def) } : null;
+			}
+		}
+	}
+
 	Process {
 		id: describe
 		property var answer
@@ -890,7 +756,7 @@ Singleton {
 	Process {
 		id: uiDump
 		property var answer
-		command: [Quickshell.env("HOME") + "/.local/bin/apply-ui", "--dump"]
+		command: [Commands.bin + "apply-ui", "--dump"]
 		stdout: StdioCollector {
 			onStreamFinished: {
 				if (this.text === uiDump.answer)
@@ -907,50 +773,6 @@ Singleton {
 		}
 	}
 
-	Process {
-		id: wallpaperList
-		command: [Quickshell.env("HOME") + "/.local/bin/wallpaper", "list"]
-		stdout: StdioCollector {
-			onStreamFinished: root.wallpapers = this.text.split("\n").filter(l => l !== "")
-		}
-	}
-
-	Process {
-		id: displayApply
-
-		property string output: ""
-		property var change: ({})
-
-		stdout: StdioCollector {
-			id: displayOut
-		}
-
-		onExited: {
-			var said = displayOut.text.trim();
-			if (said === "ok") {
-				var next = Object.assign({}, root.savedDisplays);
-				next[output] = Object.assign({}, next[output], change);
-				root.savedDisplays = next;
-				root.writeDisplays();
-			} else {
-				root.lastError = said.replace(/^error: .*?:1: /, "");
-			}
-			monitorsAfter.restart();
-		}
-	}
-
-	// Once displays.lua no longer has it.
-	Process {
-		id: displayForget
-		property var outputs: []
-		command: ["hyprctl", "dispatch", "function() local m = require(\"hyprland.monitors\") " + outputs.map(o => "m.forget(" + Hypr.quote(o) + ")").join(" ") + " end"]
-		onExited: {
-			outputs = [];
-			monitorsAfter.restart();
-		}
-	}
-
-	// Hyprland applies a rule on its next refresh.
 	Timer {
 		id: monitorsAfter
 		interval: 300
@@ -959,67 +781,19 @@ Singleton {
 
 	FileView {
 		id: displaysFile
-		path: Quickshell.env("HOME") + "/.config/hypr/displays.lua"
+		path: root.configDir + "/hypr/displays.lua"
 		blockLoading: true
 		printErrors: false
 		onSaved: {
-			if (displayForget.outputs.length > 0)
-				displayForget.running = true;
+			if (root.pendingForget.length === 0)
+				return;
+			var outputs = root.pendingForget;
+			root.pendingForget = [];
+			Hypr.evalLua("local m = require(\"hyprland.monitors\") " + outputs.map(o => "m.forget(" + LuaStore.quote(o) + ")").join(" "), () => monitorsAfter.restart());
 		}
-		onLoaded: {
-			var found = {};
-			for (const line of this.text().split("\n")) {
-				var m = /^\s*\["([^"]+)"\]\s*=\s*\{(.*)\},\s*$/.exec(line);
-				if (!m)
-					continue;
-				var d = {};
-				var mode = /mode = "([^"]+)"/.exec(m[2]), scale = /scale = ([0-9.]+)/.exec(m[2]), position = /position = "(-?\d+x-?\d+)"/.exec(m[2]);
-				if (mode)
-					d.mode = mode[1];
-				if (scale)
-					d.scale = Number(scale[1]);
-				if (position)
-					d.position = position[1];
-				var transform = /transform = (\d)/.exec(m[2]), vrr = /vrr = (\d)/.exec(m[2]);
-				if (transform)
-					d.transform = Number(transform[1]);
-				if (vrr)
-					d.vrr = Number(vrr[1]);
-				found[m[1]] = d;
-			}
-			root.savedDisplays = found;
-		}
+		onLoaded: root.savedDisplays = LuaStore.parseTable(this.text(), false)
 	}
 
-	// Kept only once Hyprland took it.
-	Process {
-		id: apply
-
-		property string option: ""
-		property var value
-
-		stdout: StdioCollector {
-			id: applyOut
-		}
-
-		onExited: {
-			var said = applyOut.text.trim();
-			if (said === "ok") {
-				var next = Object.assign({}, root.saved);
-				next[apply.option] = root.luaValue(apply.value);
-				root.saved = next;
-				root.write();
-			} else {
-				root.lastError = said.replace(/^error: .*?:1: /, "");
-			}
-			if (root.queue.length > 0)
-				Qt.callLater(root.pump);
-			else
-				describe.running = true;
-		}
-	}
-
-	// Each line as write() makes it: ["name"] = value,
 	FileView {
 		id: savedFile
 		path: root.savedPath
@@ -1028,21 +802,12 @@ Singleton {
 		onSaved: {
 			if (root.reloadWhenSaved) {
 				root.reloadWhenSaved = false;
-				Hypr.reload(() => describe.running = true);
+				Hypr.reload(() => { if (!describe.running) describe.running = true; });
 			}
 		}
-		onLoaded: {
-			var found = {};
-			for (const line of this.text().split("\n")) {
-				var m = /^\s*\["([^"]+)"\]\s*=\s*(.+?),\s*$/.exec(line);
-				if (m)
-					found[m[1]] = m[2];
-			}
-			root.saved = found;
-		}
+		onLoaded: root.saved = LuaStore.parseTable(this.text(), true)
 	}
 
-	// `$name = seconds` lines: hypridle.conf's first, idle.conf's over them.
 	function idleTimes(text: string): var {
 		var found = {};
 		for (const line of text.split("\n")) {
@@ -1054,7 +819,7 @@ Singleton {
 	}
 
 	FileView {
-		path: Quickshell.env("HOME") + "/.config/hypr/hypridle.conf"
+		path: root.configDir + "/hypr/hypridle.conf"
 		blockLoading: true
 		printErrors: false
 		onLoaded: root.idleDefaults = root.idleTimes(this.text())
@@ -1062,20 +827,18 @@ Singleton {
 
 	FileView {
 		id: idleFile
-		path: Quickshell.env("HOME") + "/.config/hypr/idle.conf"
+		path: root.configDir + "/hypr/idle.conf"
 		blockLoading: true
 		printErrors: false
 		onLoaded: root.idleSaved = root.idleTimes(this.text())
-		onSaved: idleRestart.running = true
+		onSaved: { if (!idleRestart.running) idleRestart.running = true; }
 	}
 
-	// hypridle reads its config once.
 	Process {
 		id: idleRestart
 		command: ["systemctl", "--user", "try-restart", "hypridle.service"]
 	}
 
-	// XKB's layouts by name: { label: "Polish", value: "pl" }.
 	property var layouts: []
 
 	FileView {

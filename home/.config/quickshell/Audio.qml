@@ -1,5 +1,6 @@
 pragma Singleton
 import Quickshell
+import Quickshell.Hyprland
 import Quickshell.Services.Pipewire
 import QtQuick
 
@@ -24,6 +25,26 @@ Singleton {
 	// How loud the microphone is while dictating, 0..1: from a quiet room (-30 dB) to -6 dB.
 	// Quickshell's peak is the sample's cube root, 0.32 and 0.8 here.
 	readonly property real micLevel: Math.max(0, Math.min(1, (micPeak.peak - 0.32) / 0.48))
+
+	// A key pressed past 0 or 100: the OSD bounces that way.
+	signal atLimit(int direction)
+
+	function playClick(): void {
+		if (!root.muted)
+			Quickshell.execDetached(["pw-play", "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"]);
+	}
+
+	function step(delta: int): void {
+		if (!sink?.audio)
+			return;
+		var edge = (delta > 0 && volume >= 100) || (delta < 0 && volume <= 0);
+		if (edge) {
+			atLimit(Math.sign(delta));
+			return;
+		}
+		sink.audio.volume = Math.max(0, Math.min(100, volume + delta)) / 100;
+		playClick();
+	}
 
 	function setVolume(percent: real): void {
 		if (!sink?.audio)
@@ -104,13 +125,38 @@ Singleton {
 		enabled: Modes.dictation === "recording"
 	}
 
-	// One click once a drag settles; the keys click each step themselves (binds.lua).
+	// One click once a drag settles; the keys click each step via step().
 	Timer {
 		id: volumeSound
 		interval: 120
-		onTriggered: {
-			if (!root.muted)
-				Quickshell.execDetached(["pw-play", "/usr/share/sounds/freedesktop/stereo/audio-volume-change.oga"]);
+		onTriggered: root.playClick()
+	}
+
+	// What the media keys press (binds.lua): zero process forks on repeat.
+	Variants {
+		model: [
+			{ name: "volume-up", delta: 2 },
+			{ name: "volume-down", delta: -2 },
+			{ name: "volume-up-fine", delta: 1 },
+			{ name: "volume-down-fine", delta: -1 },
+			{ name: "volume-mute", mute: "sink" },
+			{ name: "mic-mute", mute: "source" }
+		]
+
+		GlobalShortcut {
+			required property var modelData
+			appid: "shell"
+			name: modelData.name
+			onPressed: {
+				if (modelData.mute === "sink") {
+					root.toggleMute();
+				} else if (modelData.mute === "source") {
+					root.toggleInputMute();
+					root.playClick();
+				} else {
+					root.step(modelData.delta);
+				}
+			}
 		}
 	}
 }

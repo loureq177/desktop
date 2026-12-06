@@ -33,7 +33,7 @@ task_detail() {
 
 # Microseconds since the epoch, without a fork.
 _task_now() {
-    printf '%s' "${EPOCHREALTIME/./}"
+    printf '%s' "${EPOCHREALTIME/[.,]/}"
 }
 
 # The status file comes last: once it is there, the step is done.
@@ -173,11 +173,19 @@ _tasks_heading() {
     printf '%s%s %s%s%s  %s%s%s\n' "$_T_CL" "$bullet" "$_C_BOLD" "$title" "$_C_NC" "$_C_DIM" "$tail" "$_C_NC"
 }
 
+_tasks_abort() {
+    local p
+    for p in "${_TASK_PIDS[@]}"; do
+        pkill -P "$p" 2>/dev/null || true
+        kill "$p" 2>/dev/null || true
+    done
+}
+
 _tasks_draw() {
     local title=$1 started=$2 width=$3 n=${#_TASK_LABELS[@]} frame=0 finished i cols
     cols=$(tput cols 2>/dev/null || echo 80)
     printf '\e[?25l'
-    trap 'printf "\e[?25h"; kill "${_TASK_PIDS[@]}" 2>/dev/null; exit 130' INT TERM
+    trap 'printf "\e[?25h"; _tasks_abort; exit 130' INT TERM
     while :; do
         finished=0
         for ((i = 0; i < n; i++)); do
@@ -263,6 +271,16 @@ tasks_brief() {
     _log_info "$1"
     for i in "${!labels[@]}"; do
         printf '    %-*s  %s\n' "$width" "${labels[i]}" "$(_task_paint "${texts[i]}" "")"
+    done
+}
+
+# tasks_attention ITEM...: "Needs you" warning block at the end of a run; nothing when empty.
+tasks_attention() {
+    (($#)) || return 0
+    _log_info "Needs you"
+    local item
+    for item in "$@"; do
+        _log_warn "$item"
     done
 }
 

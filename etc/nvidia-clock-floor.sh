@@ -1,6 +1,7 @@
 #!/bin/sh
 # Keeps NVIDIA above its lowest state while it drives an external screen: from there
 # it takes longer to speed up than a short animation lasts, which drops its frames.
+set -eu
 command -v nvidia-smi >/dev/null 2>&1 || exit 0
 state=/run/nvidia-clock-floor
 floor_gr=600
@@ -10,10 +11,11 @@ sleep 1
 
 card=""
 for connector in /sys/class/drm/card*-*; do
+    [ -e "$connector" ] || continue
     name=${connector##*/}
-    [ "$(cat "/sys/class/drm/${name%%-*}/device/vendor" 2>/dev/null)" = 0x10de ] || continue
+    [ "$(cat "/sys/class/drm/${name%%-*}/device/vendor" 2>/dev/null || true)" = 0x10de ] || continue
     case ${name#*-} in eDP* | LVDS* | DSI*) continue ;; esac
-    [ "$(cat "$connector/status" 2>/dev/null)" = connected ] && card=${name%%-*}
+    [ "$(cat "$connector/status" 2>/dev/null || true)" = connected ] && card=${name%%-*}
 done
 
 if [ -n "$card" ]; then
@@ -23,7 +25,9 @@ if [ -n "$card" ]; then
         tries=$((tries + 1))
         sleep 1
     done
-    max_gr=$(nvidia-smi --query-gpu=clocks.max.gr --format=csv,noheader,nounits)
+    fuser -s "/dev/dri/$card" 2>/dev/null || exit 0
+    max_gr=$(nvidia-smi --query-gpu=clocks.max.gr --format=csv,noheader,nounits | head -n 1 || true)
+    [ -n "$max_gr" ] || exit 0
     nvidia-smi -lgc "$floor_gr,$max_gr" >/dev/null
     touch "$state"
 elif [ -e "$state" ]; then

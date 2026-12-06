@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
 
+import contextlib
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+_TTY = sys.stdout.isatty()
+_GREEN = "\033[32m" if _TTY else ""
+_BLUE = "\033[34m" if _TTY else ""
+_RESET = "\033[0m" if _TTY else ""
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 # What each value set with --set was before the first change: the settings' "Changed" and Undo.
@@ -27,7 +34,7 @@ TEMPLATES = {
     "gtk4.css": "gtk-4.0/gtk.css",
 }
 
-COMMENT = {".lua": "--", ".js": "//"}
+COMMENT = {".lua": "--"}
 
 
 def header(source, suffix):
@@ -54,44 +61,52 @@ def render(template, values):
 
 def write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
-    print(f"  \033[32m✓\033[0m Generated: {path}")
+    # Write atomically so watchers (e.g. Quickshell's Theme.qml on ui.json) never see a truncated file;
+    # resolve symlinks first so stow links stay intact instead of being replaced by regular files.
+    target = path.resolve() if path.is_symlink() else path
+    tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+    tmp.write_text(content)
+    os.replace(tmp, target)
+    print(f"  {_GREEN}✓{_RESET} Generated: {path}")
 
 
 # GTK and the portals read these from dconf. Hyprland sets them again at every
 # start (--gtk): dconf needs the session bus, which install.sh may not have.
 def apply_gtk(cfg):
-    gsettings = {
-        "cursor-theme": cfg["theme"]["cursor"],
-        "icon-theme": cfg["theme"]["icon"],
-        "font-name": cfg["font"]["ui"],
-        "gtk-theme": cfg["theme"]["gtk"],
-        "monospace-font-name": f"{cfg['font']['mono']} 12",
-        "color-scheme": "prefer-dark",
-        "font-antialiasing": "rgba",
-        "font-rgba-order": "rgb",
-    }
-    for key, value in gsettings.items():
-        subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", key, value], capture_output=True)
-
     # The file chooser opens in the folder the program runs in (home, for
     # the portal), not in Recent, and lists folders first, dotfiles included.
-    file_chooser = {
-        "startup-mode": "cwd",
-        "sort-directories-first": "true",
-        "show-hidden": "true",
+    file_chooser = {"startup-mode": "cwd", "sort-directories-first": True, "show-hidden": True}
+    sections = {
+        "org/gnome/desktop/interface": {
+            "cursor-theme": cfg["theme"]["cursor"],
+            "icon-theme": cfg["theme"]["icon"],
+            "font-name": cfg["font"]["ui"],
+            "gtk-theme": cfg["theme"]["gtk"],
+            "monospace-font-name": f"{cfg['font']['mono']} 12",
+            "color-scheme": "prefer-dark",
+            "font-antialiasing": "rgba",
+            "font-rgba-order": "rgb",
+        },
+        "org/gtk/settings/file-chooser": file_chooser,
+        "org/gtk/gtk4/settings/file-chooser": file_chooser,
     }
-    for schema in ("org.gtk.Settings.FileChooser", "org.gtk.gtk4.Settings.FileChooser"):
-        for key, value in file_chooser.items():
-            subprocess.run(["gsettings", "set", schema, key, value], capture_output=True)
+    blob = "\n".join(
+        f"[{path}]\n" + "\n".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in keys.items())
+        for path, keys in sections.items()
+    ) + "\n"
+    subprocess.run(["dconf", "load", "/"], input=blob, text=True, capture_output=True)
 
 
-def rgb(color):
-    return tuple(int(color[i : i + 2], 16) for i in (1, 3, 5))
+def load_ui():
+    with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
+        return tomllib.load(f)
 
 
-def mix(a, b, t):
-    return tuple(x + (y - x) * t for x, y in zip(a, b))
+def mix_hex(a, b, t):
+    ca = tuple(int(a[i : i + 2], 16) for i in (1, 3, 5))
+    cb = tuple(int(b[i : i + 2], 16) for i in (1, 3, 5))
+    r, g, bl = (round(x + (y - x) * t) for x, y in zip(ca, cb, strict=True))
+    return f"#{r:02x}{g:02x}{bl:02x}"
 
 
 def load_before():
@@ -109,6 +124,17 @@ def save_before(before):
 # --set section.key=value: changes that one line of ui.toml, keeping its comments and
 # the value's kind; refused when it would not parse or the key is not there. The value
 # it had first is kept in BEFORE_FILE, until it is set back to it.
+def _replace_toml_key(lines, section, key, value):
+    current = None
+    for i, line in enumerate(lines):
+        hdr = re.match(r"\s*\[([^\]]+)\]", line)
+        if hdr:
+            current = hdr.group(1).strip()
+        elif current == section and re.match(rf"\s*{re.escape(key)}\s*=", line):
+            lines[i] = re.sub(r"=.*", lambda _: f"= {value}", line.rstrip("\n"), count=1) + "\n"
+            break
+
+
 def set_value(assignment, remember=True):
     path = CONFIG_DIR / "ui" / "ui.toml"
     name, _, raw = assignment.partition("=")
@@ -121,19 +147,17 @@ def set_value(assignment, remember=True):
     if isinstance(old, bool):
         value = "true" if raw.strip().lower() in ("true", "1", "on", "yes") else "false"
     elif isinstance(old, (int, float)):
-        number = float(raw)
+        try:
+            number = float(raw)
+        except ValueError:
+            sys.exit(f"apply-ui: invalid number for {name}: {raw!r}")
+        if not math.isfinite(number):
+            sys.exit(f"apply-ui: non-finite number for {name}: {raw!r}")
         value = str(int(number)) if isinstance(old, int) else repr(number)
     else:
         value = json.dumps(raw)
     lines = text.splitlines(keepends=True)
-    current = None
-    for i, line in enumerate(lines):
-        header = re.match(r"\s*\[([^\]]+)\]", line)
-        if header:
-            current = header.group(1).strip()
-        elif current == section and re.match(rf"\s*{re.escape(key)}\s*=", line):
-            lines[i] = re.sub(r"=.*", f"= {value}", line.rstrip("\n"), count=1) + "\n"
-            break
+    _replace_toml_key(lines, section, key, value)
     new = "".join(lines)
     now = tomllib.loads(new)[section][key]
     path.write_text(new)
@@ -167,16 +191,20 @@ def apply_theme(cfg, was):
     except (OSError, KeyError):
         set_value(f"theme.name={was}", remember=False)
         sys.exit(f"apply-ui: no colours in themes/{name}.toml")
+    path = CONFIG_DIR / "ui" / "ui.toml"
+    lines = path.read_text().splitlines(keepends=True)
     for key, value in palette.items():
-        set_value(f"colors.{key}={value}", remember=False)
+        _replace_toml_key(lines, "colors", key, json.dumps(value))
+    new = "".join(lines)
+    tomllib.loads(new)
+    path.write_text(new)
     save_before({k: v for k, v in load_before().items() if not k.startswith("colors.")})
 
 
 # --dump: what the shell's settings list of ui.toml, as JSON: every value
 # with its kind, and what the themes and fonts can be, from what is installed.
 def dump():
-    with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
-        cfg = tomllib.load(f)
+    cfg = load_ui()
     before = load_before()
     values = []
     for section, table in cfg.items():
@@ -201,10 +229,8 @@ def dump():
 
     themes = {}
     for path in sorted(THEMES_DIR.glob("*.toml")):
-        try:
+        with contextlib.suppress(OSError, ValueError):
             themes[path.stem] = load_theme(path.stem)
-        except (OSError, ValueError):
-            pass
     # The theme's own colours for the accents, each once.
     palette = themes.get(cfg["theme"]["name"], {}).get("colors", {})
     accents = {}
@@ -233,13 +259,20 @@ def dump():
 
 
 def main():
-    if "--dump" in sys.argv:
+    args = sys.argv[1:]
+    for arg in args:
+        if arg in ("-h", "--help"):
+            print("usage: apply-ui [--dump] [--gtk] [--no-reload] [--set=section.key=value] [--reset=section.key] [--reset-all]")
+            return
+        if arg not in ("--dump", "--gtk", "--no-reload", "--reset-all") and not arg.startswith(("--set=", "--reset=")):
+            sys.exit(f"apply-ui: unknown option: {arg}")
+
+    if "--dump" in args:
         dump()
         return
 
-    with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
-        was = tomllib.load(f)["theme"]["name"]
-    for arg in sys.argv[1:]:
+    was = load_ui()["theme"]["name"]
+    for arg in args:
         if arg.startswith("--set="):
             set_value(arg[len("--set="):])
         elif arg.startswith("--reset="):
@@ -247,27 +280,24 @@ def main():
         elif arg == "--reset-all":
             reset(list(load_before()))
 
-    with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
-        cfg = tomllib.load(f)
+    cfg = load_ui()
     if cfg["theme"]["name"] != was:
         apply_theme(cfg, was)
-        with open(CONFIG_DIR / "ui" / "ui.toml", "rb") as f:
-            cfg = tomllib.load(f)
+        cfg = load_ui()
 
-    if "--gtk" in sys.argv:
+    if "--gtk" in args:
         apply_gtk(cfg)
         return
 
     values = {f"{section}_{key}": v for section, table in cfg.items() for key, v in table.items()}
     values |= cfg["colors"]
-    # The terminal's selection: the accent over the background.
     c = cfg["colors"]
-    values["selection"] = "#%02x%02x%02x" % tuple(round(x) for x in mix(rgb(c["bg_main"]), rgb(c["accent_blue"]), 0.3))
-    # The middle of the accents' gradient, for what takes one colour.
-    values["accent_mid"] = "#%02x%02x%02x" % tuple(round(c) for c in mix(rgb(cfg["colors"]["accent_blue"]), rgb(cfg["colors"]["accent_purple"]), 0.5))
+    # The terminal's selection (accent over background) and the accents' midpoint.
+    values["selection"] = mix_hex(c["bg_main"], c["accent_blue"], 0.3)
+    values["accent_mid"] = mix_hex(c["accent_blue"], c["accent_purple"], 0.5)
     # "Adwaita Sans 12" as Qt reads a font: "Adwaita Sans,12".
     family, _, size = cfg["font"]["ui"].rpartition(" ")
-    values["font_ui_qt"] = f"{family},{size}"
+    values["font_ui_qt"] = f"{family},{size}" if family else size
     # The shell's smaller corners (Theme.qml): two thirds of a window's, then 0.6 of that.
     element = max(6, round(cfg["rounding"]["window"] * 2 / 3))
     values["rounding_element"] = element
@@ -281,22 +311,22 @@ def main():
     for path, content in outputs.items():
         write(path, content)
 
-    if "--no-reload" in sys.argv:
+    if "--no-reload" in args:
         return
 
-    print("\033[34m[INFO]\033[0m Reloading running UI components...")
+    print(f"{_BLUE}[INFO]{_RESET} Reloading running UI components...")
     if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
         subprocess.run(["hyprctl", "reload"], capture_output=True)
         # The cursor's theme is read once, as Hyprland starts.
         subprocess.run(["hyprctl", "setcursor", cfg["theme"]["cursor"], str(cfg["font"]["size_cursor"])], capture_output=True)
-        print("  \033[32m✓\033[0m Hyprland reloaded")
+        print(f"  {_GREEN}✓{_RESET} Hyprland reloaded")
 
     # Ghostty reads its config again on SIGUSR2.
     if subprocess.run(["pkill", "-USR2", "-x", "ghostty"], capture_output=True).returncode == 0:
-        print("  \033[32m✓\033[0m Ghostty reloaded")
+        print(f"  {_GREEN}✓{_RESET} Ghostty reloaded")
 
     apply_gtk(cfg)
-    print("  \033[32m✓\033[0m GNOME/GTK settings updated")
+    print(f"  {_GREEN}✓{_RESET} GNOME/GTK settings updated")
 
 
 if __name__ == "__main__":

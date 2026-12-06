@@ -17,10 +17,9 @@ Singleton {
 	property double dndUntil: 0
 	// Seconds left of a Focus that ends on its own, the bar's countdown.
 	property int focusLeft: 0
-	readonly property real focusFraction: dndUntil > dndFrom ? focusLeft * 1000 / (dndUntil - dndFrom) : 0
-	// A shared screen holds them back too: the people watching don't read them.
-	property bool sharing: false
-	readonly property bool quiet: dnd || sharing
+	// Focus or screen share holds toasts back so people watching don't read them.
+	readonly property bool quiet: dnd || Modes.sharing
+	readonly property bool focusWallpaper: dnd && Prefs.values.focusWallpaper
 	onDndChanged: {
 		focusSave.restart();
 		if (!dnd) {
@@ -30,17 +29,13 @@ Singleton {
 		dimOthers(dnd && Prefs.values.focusDim);
 	}
 
-	// The windows not in use darker while Focus is on; Hyprland's own strength back after.
+	// The windows not in use darker while Focus is on, though dimming is off; Hyprland's own back after.
 	function dimOthers(on: bool): void {
-		Hypr.dispatch(on
-			? "function() _G.focusDimWas = _G.focusDimWas or hl.get_config(\"decoration.dim_strength\") hl.config({ decoration = { dim_strength = 0.4 } }) end"
-			: "function() if _G.focusDimWas then hl.config({ decoration = { dim_strength = _G.focusDimWas } }) _G.focusDimWas = nil end end");
+		Hypr.dispatch("function() require(\"hyprland.util\").focus_dim(" + (on ? "true" : "false") + ") end");
 	}
-	// Focus outlives a reload and a restart of the shell: kept in the state dir, read back
-	// as the shell starts, unless its own time has run out.
+	// Focus outlives a reload and a restart of the shell: kept in the state dir (created by quickshell.service).
 	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
 	function saveFocus(): void {
-		Quickshell.execDetached(["mkdir", "-p", root.stateDir]);
 		focusFile.setText(JSON.stringify({ dnd: root.dnd, from: root.dndFrom, until: root.dndUntil }));
 	}
 	onDndUntilChanged: focusSave.restart()
@@ -73,7 +68,6 @@ Singleton {
 				image: r.image.startsWith("image://") ? "" : r.image
 			});
 		}
-		Quickshell.execDetached(["mkdir", "-p", root.stateDir]);
 		historyFile.setText(JSON.stringify(rows));
 	}
 	function restoreHistory(): void {
@@ -131,10 +125,13 @@ Singleton {
 		}
 	}
 	// The ones already up go too; the center keeps them.
-	onSharingChanged: {
-		for (var i = toasts.count - 1; sharing && i >= 0; i--) {
-			if (toasts.get(i).urgency !== NotificationUrgency.Critical)
-				toasts.remove(i);
+	Connections {
+		target: Modes
+		function onSharingChanged() {
+			for (var i = root.toasts.count - 1; Modes.sharing && i >= 0; i--) {
+				if (root.toasts.get(i).urgency !== NotificationUrgency.Critical)
+					root.toasts.remove(i);
+			}
 		}
 	}
 
@@ -151,7 +148,11 @@ Singleton {
 		return Qt.formatDateTime(new Date(ms), "hh:mm");
 	}
 
-	readonly property ListModel history: ListModel {}
+	// Bumped on every history mutation (including in-place replacements and moves).
+	property int historyRev: 0
+	readonly property ListModel history: ListModel {
+		onCountChanged: root.historyRev++
+	}
 	readonly property ListModel toasts: ListModel {}
 	readonly property int historyLimit: 100
 	readonly property int maxToasts: 4
@@ -170,7 +171,7 @@ Singleton {
 		if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(first))
 			return null;
 		var parts = first.split(".");
-		return Specials.list.find(sp => {
+		return Prefs.specials.find(sp => {
 			if (!sp.app)
 				return false;
 			var token = sp.app.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -286,7 +287,7 @@ Singleton {
 		if (now - root.lastSoundAt < 250)
 			return;
 		root.lastSoundAt = now;
-		Quickshell.execDetached(["paplay", "/usr/share/sounds/freedesktop/stereo/message.oga"]);
+		Quickshell.execDetached(["pw-play", "/usr/share/sounds/freedesktop/stereo/message.oga"]);
 	}
 
 	// The toasts from `from` on sink away under the newer ones.
@@ -340,6 +341,7 @@ Singleton {
 				root.history.insert(0, root.row(n));
 			}
 			root.regroup();
+			root.historyRev++;
 			historySave.restart();
 			root.showToast(n);
 		}
@@ -363,11 +365,9 @@ Singleton {
 
 	// An app's icon by its special, desktop entry or name, else the icon it named; "" for none.
 	function appIconFor(desktopEntry: string, appName: string, appIcon: string): string {
-		var sp = appName !== "" ? Specials.list.find(s => s.app === appName) : null;
+		var sp = appName !== "" ? Prefs.specials.find(s => s.app === appName) : null;
 		if (sp?.appIcon) {
-			if (sp.appIcon.startsWith("icons/"))
-				return "file://" + Quickshell.shellDir + "/" + sp.appIcon;
-			var spPath = Quickshell.iconPath(sp.appIcon, true);
+			var spPath = Commands.iconSource(sp.appIcon);
 			if (spPath !== "")
 				return spPath;
 		}
@@ -382,14 +382,6 @@ Singleton {
 			if (root.history.get(i).appName === appName)
 				root.dismiss(root.history.get(i).nid);
 		}
-	}
-
-	function firstOf(appName: string): var {
-		for (var i = 0; i < root.history.count; i++) {
-			if (root.history.get(i).appName === appName)
-				return root.history.get(i);
-		}
-		return null;
 	}
 
 	function countOf(appName: string): int {
@@ -433,7 +425,7 @@ Singleton {
 		if (action)
 			action.invoke();
 		// After the browser's own activation: arriving together, they left the special closed.
-		var sp = entry ? Specials.list.find(s => s.app === entry.appName) : null;
+		var sp = entry ? Prefs.specials.find(s => s.app === entry.appName) : null;
 		if (sp) {
 			specialAfterAction.name = sp.name;
 			specialAfterAction.restart();
@@ -482,31 +474,12 @@ Singleton {
 			root.activate(nid);
 	}
 
-	// A screenshot is a capture too, over in a moment: a share is one that lasts a second.
-	// Hyprland ends and restarts a share whose screen stands still: a gap under half a second is none.
-	readonly property bool capturing: Modes.screencasts > 0 && !Modes.listingWindows
-	onCapturingChanged: {
-		if (!capturing) {
-			shareGap.restart();
-		} else {
-			shareGap.stop();
-			if (!sharing && !shareStart.running)
-				shareStart.start();
-		}
-	}
-
-	Timer {
-		id: shareStart
-		interval: 1000
-		onTriggered: root.sharing = true
-	}
-
-	Timer {
-		id: shareGap
-		interval: 500
-		onTriggered: {
-			shareStart.stop();
-			root.sharing = false;
+	// Opening any panel dismisses transient toasts.
+	Connections {
+		target: Panels
+		function onActiveChanged() {
+			if (Panels.active !== "")
+				root.toasts.clear();
 		}
 	}
 
@@ -574,6 +547,7 @@ Singleton {
 			if (at >= 0) {
 				root.history.set(at, root.row(n, root.history.get(at).time));
 				delete root.restoredIds[id];
+				root.historyRev++;
 			} else {
 				root.removeFrom(root.history, id);
 				root.history.insert(0, root.row(n));

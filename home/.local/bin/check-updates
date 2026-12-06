@@ -10,15 +10,14 @@ if (( rc != 0 && rc != 2 )); then
 fi
 official_count=$(grep -c . <<<"$official_list" || true)
 pacnew_count=$(pacdiff -o 2>/dev/null | grep -c . || true)
-total=$official_count
 
 if [[ -t 1 ]]; then
     echo "Updates check completed: $official_count packages, $pacnew_count .pacnew"
 fi
 
-if (( total > 0 || pacnew_count > 0 )); then
-    if (( total > 0 )); then
-        summary="Available updates ($total)"
+if (( official_count > 0 || pacnew_count > 0 )); then
+    if (( official_count > 0 )); then
+        summary="Available updates ($official_count)"
         body="Packages: $official_count"
         (( pacnew_count > 0 )) && body=$(printf '%s\n.pacnew files: %s' "$body" "$pacnew_count")
     else
@@ -31,6 +30,6 @@ if (( total > 0 || pacnew_count > 0 )); then
         "$summary" "$body" 2>/dev/null || true)
     if [[ "$action" == default || "$action" == update ]]; then
         # The window stays on the shell after it, as if typed there.
-        ghostty +new-window -e sh -c "$HOME/.local/bin/sysupdate"'; exec "$SHELL"'
+        ghostty +new-window -e sh -c '"$1"; exec "$SHELL"' _ "$(dirname "$0")/sysupdate"
     fi
 fi

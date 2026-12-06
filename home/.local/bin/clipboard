@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Clipboard & paste helper for Quickshell (ClipboardPane, EmojiPane) and dictation."""
+
+import contextlib
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+TERMINALS = ("ghostty", "kitty", "foot", "Alacritty", "wezterm")
+
+
+def snippets(thumb_dir: Path, specs: list[str]) -> dict[str, dict]:
+    thumb_dir.mkdir(parents=True, exist_ok=True)
+    out: dict[str, dict] = {}
+    for spec in specs:
+        is_image = spec.startswith("i")
+        entry_id = spec[1:] if is_image else spec
+        res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+        if res.returncode != 0:
+            out[entry_id] = {"text": "", "lines": 0, "chars": 0}
+            continue
+        if is_image:
+            (thumb_dir / entry_id).write_bytes(res.stdout)
+            out[entry_id] = {"image": True}
+        else:
+            text = res.stdout.decode("utf-8", errors="replace")
+            out[entry_id] = {
+                "text": text[:1200],
+                "lines": text.count("\n") + (1 if text and not text.endswith("\n") else 0),
+                "chars": len(text),
+            }
+    return out
+
+
+def delete_id(entry_id: str) -> None:
+    subprocess.run(["cliphist", "delete"], input=f"{entry_id}\n", text=True, check=False)
+
+
+def insert(entry_id: str, mime: str = "") -> int:
+    if entry_id == "-":
+        data = sys.stdin.buffer.read()
+    else:
+        res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+        if res.returncode != 0:
+            return 0
+        data = res.stdout
+    cmd = ["wl-copy", "--type", mime] if mime else ["wl-copy"]
+    if subprocess.run(cmd, input=data).returncode != 0:
+        return 0
+    time.sleep(0.05)
+    # Terminals paste the primary selection on Shift+Insert, the clipboard on Ctrl+Shift+V.
+    win = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True)
+    cls = ""
+    with contextlib.suppress(ValueError):
+        cls = json.loads(win.stdout).get("class", "")
+    paste = (
+        ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
+        if any(t in cls for t in TERMINALS)
+        else ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
+    )
+    subprocess.run(paste, stderr=subprocess.DEVNULL, check=False)
+    return 0
+
+
+def type_text(text: str) -> int:
+    if not text:
+        return 0
+    # Copied first so it survives a window that takes no typing.
+    subprocess.run(["wl-copy", "--", text], stderr=subprocess.DEVNULL, check=False)
+    time.sleep(0.05)
+    subprocess.run(["wtype", "--", text], stderr=subprocess.DEVNULL, check=False)
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        sys.exit("usage: clipboard snippets|decode|replace|delete|insert|type ...")
+    cmd, args = sys.argv[1], sys.argv[2:]
+    if cmd == "snippets" and args:
+        print(json.dumps(snippets(Path(args[0]), args[1:])))
+    elif cmd == "decode" and len(args) == 2:
+        res = subprocess.run(["cliphist", "decode", args[0]], capture_output=True)
+        if res.returncode != 0:
+            return res.returncode
+        Path(args[1]).write_bytes(res.stdout)
+    elif cmd == "replace" and len(args) == 1:
+        res = subprocess.run(["cliphist", "-max-items", "100", "store"], input=sys.stdin.buffer.read())
+        if res.returncode != 0:
+            return res.returncode
+        delete_id(args[0])
+    elif cmd == "delete" and len(args) == 1:
+        delete_id(args[0])
+    elif cmd == "insert" and len(args) in (1, 2):
+        return insert(args[0], args[1] if len(args) == 2 else "")
+    elif cmd == "type" and len(args) == 1:
+        return type_text(args[0])
+    else:
+        sys.exit(f"clipboard: invalid arguments: {sys.argv[1:]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

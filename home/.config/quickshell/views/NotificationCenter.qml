@@ -12,8 +12,8 @@ Drawer {
 	name: "notifications"
 	// Down to the screen's bottom, as far above it as the toasts sit below the windows' top.
 	tall: true
-	// The list and Clear all under it; the drawer's most is the rest.
-	contentHeight: list.showing ? list.contentHeight + column.spacing + clearAll.implicitHeight : 140
+	// The list; the drawer's most is the rest.
+	contentHeight: list.showing ? list.contentHeight : 140
 
 	onOpened: {
 		list.currentIndex = 0;
@@ -65,16 +65,22 @@ Drawer {
 			}
 			spacing: 8
 			model: Notifications.history
-			onActivated: index => win.activate(Notifications.history.get(index).nid)
+			onActivated: index => {
+				var item = Notifications.history.get(index);
+				if (item)
+					win.activate(item.nid);
+			}
 
 			Keys.onPressed: event => {
 				if (event.isAutoRepeat || count === 0)
 					return;
-				if (event.key === Qt.Key_X && (event.modifiers & Qt.ShiftModifier)) {
+				if (event.key === Qt.Key_C) {
 					Notifications.clear();
 					event.accepted = true;
 				} else if (event.key === Qt.Key_X || event.key === Qt.Key_Delete) {
-					Notifications.dismiss(Notifications.history.get(currentIndex).nid);
+					var item = currentIndex >= 0 ? Notifications.history.get(currentIndex) : null;
+					if (item)
+						Notifications.dismiss(item.nid);
 					event.accepted = true;
 				} else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Space) {
 					if (currentItem?.expandable)
@@ -92,7 +98,6 @@ Drawer {
 				required property string appName
 				required property string summary
 				required property string body
-				required property int urgency
 				required property string image
 				required property string appIcon
 				required property string desktopEntry
@@ -133,7 +138,7 @@ Drawer {
 				// Kept as it was while the row is on its way out.
 				Binding on heads {
 					when: row.index >= 0
-					value: { Notifications.history.count; return row.index === 0 || Notifications.history.get(row.index - 1)?.appName !== row.appName; }
+					value: Notifications.historyRev >= 0 && (row.index === 0 || Notifications.history.get(row.index - 1)?.appName !== row.appName)
 					restoreMode: Binding.RestoreNone
 				}
 
@@ -170,7 +175,7 @@ Drawer {
 				Item {
 					id: group
 					readonly property string section: row.appName
-					readonly property int count: { Notifications.history.count; return Notifications.countOf(section); }
+					readonly property int count: Notifications.historyRev >= 0 ? Notifications.countOf(section) : 0
 
 					visible: row.headShown
 					width: parent.width
@@ -194,8 +199,7 @@ Drawer {
 						spacing: 8
 
 						IconImage {
-							readonly property var first: { Notifications.history.count; return Notifications.firstOf(group.section); }
-							readonly property string path: first ? Notifications.appIconFor(first.desktopEntry, first.appName, first.appIcon) : ""
+							readonly property string path: Notifications.appIconFor(row.desktopEntry, row.appName, row.appIcon)
 							visible: path !== ""
 							implicitSize: 16
 							source: path
@@ -213,6 +217,17 @@ Drawer {
 							elide: Text.ElideRight
 						}
 
+						// In the first heading: one click or C, no asking.
+						TextButton {
+							visible: row.index === 0
+							Layout.rightMargin: 12
+							implicitHeight: Theme.controlHeightSmall
+							icon: "list-x"
+							text: "Clear all"
+							key: "C"
+							onClicked: Notifications.clear()
+						}
+
 						StyledText {
 							visible: group.count > 1
 							text: group.count
@@ -221,9 +236,12 @@ Drawer {
 							color: Theme.textMuted
 						}
 
-						CloseButton {
+						IconButton {
 							implicitWidth: Theme.controlHeightSmall
 							implicitHeight: Theme.controlHeightSmall
+							icon: "x"
+							iconSize: 14
+							outlined: false
 							onClicked: Notifications.dismissApp(group.section)
 						}
 					}
@@ -255,16 +273,6 @@ Drawer {
 				}
 			}
 
-		}
-
-		// Under the list, at the right; one click, no asking.
-		TextButton {
-			id: clearAll
-			visible: list.showing
-			Layout.alignment: Qt.AlignRight
-			icon: "list-x"
-			text: "Clear all"
-			onClicked: Notifications.clear()
 		}
 
 		Item {
