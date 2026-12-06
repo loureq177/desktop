@@ -83,6 +83,35 @@ class TestClipboard(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_decode_to_and_replace_id_and_stdin_insert(self):
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "preview"
+            calls: list[tuple[list[str], object]] = []
+
+            def fake_run(cmd, **kwargs):
+                calls.append((cmd, kwargs.get("input")))
+                if cmd[:2] == ["cliphist", "decode"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"hello world", stderr=b"")
+                if cmd[:2] == ["hyprctl", "activewindow"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout='{"class": "firefox"}', stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run), mock.patch.object(
+                self.ch.time, "sleep"
+            ):
+                self.assertEqual(self.ch.decode_to("42", dest), 0)
+                self.assertEqual(dest.read_bytes(), b"hello world")
+
+                self.assertEqual(self.ch.replace_id("42", b"edited"), 0)
+                self.assertIn((["cliphist", "-max-items", "100", "store"], b"edited"), calls)
+                self.assertIn((["cliphist", "delete"], "42\n"), calls)
+
+                fake_stdin = mock.Mock()
+                fake_stdin.buffer = mock.Mock(read=mock.Mock(return_value=b"pasted"))
+                with mock.patch.object(self.ch.sys, "stdin", fake_stdin):
+                    self.assertEqual(self.ch.insert("-"), 0)
+                self.assertIn((["wl-copy"], b"pasted"), calls)
+
 
 class TestApplyUi(unittest.TestCase):
     def setUp(self):

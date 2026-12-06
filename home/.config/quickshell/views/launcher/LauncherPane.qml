@@ -46,6 +46,9 @@ Item {
 	function resetValue(): void {
 	}
 
+	function editValue(): void {
+	}
+
 	function removeValue(): void {
 	}
 
