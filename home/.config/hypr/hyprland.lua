@@ -102,7 +102,7 @@ end)
 hl.on("hyprland.start", function()
 	env("DISPLAY", ":0")
 	local cmds = {
-		"hyprlock --config ~/.config/hypr/hyprlock-boot.conf",
+		"hyprlock",
 		"sh -c 'dbus-update-activation-environment --systemd "
 			.. table.concat(exported, " ")
 			.. "; systemctl --user reset-failed; systemctl --user restart hyprland-session.target'",

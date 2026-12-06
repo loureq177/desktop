@@ -159,12 +159,16 @@ class TestApplyUi(unittest.TestCase):
         self.assertEqual(switched["theme"]["name"], "gruvbox")
         ui_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
         self.assertEqual(ui_json["theme"]["name"], "gruvbox")
+        nvim_lua = (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8")
+        self.assertIn('local theme = "gruvbox"', nvim_lua)
 
         r2 = self.run_apply_ui("--no-reload", "--reset-all")
         self.assertEqual(r2.returncode, 0, r2.stderr)
         with (self.cfg / "ui/ui.toml").open("rb") as f:
             restored = tomllib.load(f)
         self.assertEqual(restored["theme"]["name"], "github")
+        nvim_lua = (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8")
+        self.assertIn('local theme = "github"', nvim_lua)
         before_path = self.state / "ui/before.json"
         if before_path.exists():
             self.assertEqual(json.loads(before_path.read_text(encoding="utf-8")), {})
@@ -247,6 +251,47 @@ class TestApplyApps(unittest.TestCase):
                 os.environ.pop("XDG_DATA_HOME", None)
             else:
                 os.environ["XDG_DATA_HOME"] = old_data
+
+
+class TestBtAgent(unittest.TestCase):
+    def test_rejects_pairing_when_adapter_not_pairable_and_locks_adapter(self):
+        try:
+            bt = load_module("bt_agent_unit", BIN_DIR / "bt-agent")
+        except ImportError:
+            self.skipTest("requires python-dbus and python-gobject")
+
+        set_calls: list[tuple[str, str, object]] = []
+
+        class FakeProps:
+            def __init__(self, values):
+                self.values = values
+
+            def Get(self, iface, prop):
+                return self.values[(iface, prop)]
+
+            def Set(self, iface, prop, val):
+                set_calls.append((iface, prop, val))
+                self.values[(iface, prop)] = val
+
+        adapter = FakeProps({("org.bluez.Adapter1", "Pairable"): False})
+        bt.lock_adapter(adapter)
+        self.assertIn(("org.bluez.Adapter1", "Discoverable", False), set_calls)
+        self.assertIn(("org.bluez.Adapter1", "Pairable", False), set_calls)
+
+        class FakeBus:
+            def __init__(self, pairable: bool):
+                self.objects = {
+                    "/org/bluez/hci0/dev_AA": FakeProps({("org.bluez.Device1", "Adapter"): "/org/bluez/hci0"}),
+                    "/org/bluez/hci0": FakeProps({("org.bluez.Adapter1", "Pairable"): pairable}),
+                }
+
+            def get_object(self, _service, path):
+                return self.objects[path]
+
+        with mock.patch.object(bt.dbus, "Interface", side_effect=lambda obj, _iface: obj):
+            with self.assertRaises(bt.Rejected):
+                bt.check_pairable(FakeBus(False), "/org/bluez/hci0/dev_AA")
+            bt.check_pairable(FakeBus(True), "/org/bluez/hci0/dev_AA")
 
 
 if __name__ == "__main__":

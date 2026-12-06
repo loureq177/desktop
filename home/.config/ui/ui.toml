@@ -20,7 +20,7 @@ active = 1.0
 inactive = 1.0
 dim_special = 0.40
 
-# The blurred desktop behind the lock screen (hyprlock).
+# The blurred wallpaper behind the lock screen (hyprlock).
 [lock]
 brightness = 0.55
 vibrancy = 0.2
