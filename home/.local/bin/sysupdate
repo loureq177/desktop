@@ -55,8 +55,10 @@ update_firmware() {
 
 update_zsh() {
     local zinit="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
-    [[ -d "$zinit" ]] || return 0
-    setsid -w zsh -ic "zinit self-update && zinit update --parallel"
+    [[ -f "$zinit/zinit.zsh" ]] || return 0
+    # Non-interactive (-fc): an interactive shell (-ic) leaves zinit's parallel jobs in its job
+    # table and exits 1 with "warning: N jobs SIGHUPed".
+    zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit"
 }
 
 check_pacnew() {

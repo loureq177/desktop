@@ -20,8 +20,8 @@ jobs:
       - name: Install tools
         run: |
           pacman -Syu --noconfirm --needed \
-            git diffutils bats parallel shellcheck nodejs lua stow python ruff \
-            pacman-contrib qt6-declarative qt6-shadertools hyprland ghostty
+            git diffutils bats parallel shellcheck nodejs lua lua-language-server stow python ruff \
+            pacman-contrib qt6-declarative qt6-shadertools quickshell hyprland ghostty
           useradd -m tester
 
       - uses: actions/checkout@v4
