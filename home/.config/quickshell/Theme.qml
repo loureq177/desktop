@@ -129,14 +129,12 @@ Singleton {
 	readonly property color tileBorder: alpha(textMain, 0.08)
 	readonly property color tileBorderHover: alpha(textMain, 0.18)
 
-	// Frosted glass, as Ghostty is (arch.conf), over Hyprland's blur.
+	// Frosted glass, matching Ghostty (arch.conf), over Hyprland's blur.
 	function glass(c) {
-		return alpha(c, 0.68);
+		return alpha(c, 0.78);
 	}
-	// Apart by lightness, as an edge or a shadow is lost on a dark desktop: what floats (panels,
-	// toasts, menus) a step lighter than any window, what lies on it a step lighter again.
-	readonly property color surface: glass(Qt.tint(bgCard, alpha(textMain, 0.06)))
-	readonly property color surfaceHover: glass(Qt.tint(bgHover, alpha(textMain, 0.06)))
+	readonly property color surface: glass(bgMain)
+	readonly property color surfaceHover: glass(bgCard)
 	readonly property color raised: alpha(textMain, 0.05)
 
 	// Hover, selection and fades; movement (cards, lists, scrolling).

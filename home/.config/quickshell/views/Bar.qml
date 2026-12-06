@@ -937,15 +937,37 @@ PanelWindow {
 					color: Modes.awake ? Theme.accentBlue : System.online ? Theme.textMain : Theme.textDim
 				}
 
-				// The number slides out beside it while Actions is open, or always with the setting.
+				// The charging bolt and percentage slide out beside the battery.
 				Row {
 					anchors.verticalCenter: parent.verticalCenter
+
+					Item {
+						id: chargeBolt
+						property real revealed: Battery.present && Battery.plugged ? 1 : 0
+						anchors.verticalCenter: parent.verticalCenter
+						width: (boltIcon.width + 4) * revealed
+						height: boltIcon.height
+						visible: revealed > 0
+						opacity: revealed
+						clip: true
+
+						Behavior on revealed {
+							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+						}
+
+						LineIcon {
+							id: boltIcon
+							name: "zap"
+							size: 14
+							color: batteryIcon.color
+						}
+					}
 
 					BatteryIcon {
 						id: batteryIcon
 						anchors.verticalCenter: parent.verticalCenter
-						// One colour at a time: the charger, running low, then keep awake.
-						color: Modes.awake && !Battery.plugged && !Battery.low ? Theme.accentBlue : Battery.color
+						// Low battery takes precedence; otherwise Keep awake tints it blue even while charging.
+						color: Modes.awake && !Battery.low ? Theme.accentBlue : Battery.color
 					}
 
 					Item {

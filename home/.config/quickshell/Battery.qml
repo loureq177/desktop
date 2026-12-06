@@ -26,8 +26,7 @@ Singleton {
 	readonly property bool plugged: charging || full || status === "Not charging"
 	readonly property bool critical: !plugged && percent <= 10
 	readonly property bool low: !plugged && percent <= 30
-	readonly property color color: plugged ? Theme.accentGreen
-		: critical ? Theme.critical
+	readonly property color color: critical ? Theme.critical
 		: low ? Theme.warning
 		: Theme.textMain
 

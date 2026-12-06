@@ -558,7 +558,7 @@ SelectList {
 				}
 			}
 
-			// Multi-color theme preview strip (Theme switcher and Settings › Theme).
+			// Multi-color theme preview strip (Settings › Theme).
 			Row {
 				visible: Array.isArray(row.modelData.palette) && row.modelData.palette.length > 0
 				spacing: 4

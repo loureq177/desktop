@@ -25,7 +25,7 @@ compromise on functionality.
   calendar, change music...): configured in `~/.config/apps/apps.toml` and
   rendered with `apply-apps` (browser too)
 - **Quickshell**:
-    - Launcher (apps, `/commands`, theme switcher, clipboard, emoji, keys): the
+    - Launcher (apps, `/commands`, clipboard, emoji, keys): the
       most used first; typing also finds every command, settings and files in
       your home folder, by name with fd; `Delete` twice hides an app
     - Power menu under `SUPER + Escape`: lock, suspend, log out, reboot, power
@@ -36,11 +36,11 @@ compromise on functionality.
     - Memory on the bar above 70%
     - Tray: the apps running in the background (Discord, Steam)
 - **Hyprlock**: password
-- **Theme switcher** under `SUPER + CTRL + T` (or `/Theme` in the launcher):
-  instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
+- **Theme switcher** in Settings (`SUPER + S` › Theme, or search "Theme" in the
+  launcher): instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
   Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)
   with matching wallpapers via `apply-ui`: the shell, Hyprland, the lock
-  screen, Ghostty, GTK and Qt programs (qt6ct)
+  screen, Ghostty, Neovim, GTK and Qt programs (qt6ct)
 - Screenshots with edits, screen recording with mic and camera!!, OCR
 - **Dictation** with Parakeet under `SUPER + D`, Polish and English mixed
 - Battery care, awake-mode, night-light, Focus: notifications held for a time
@@ -99,9 +99,8 @@ built here, `.files`, the links into `~`, the theme and the session's units).
 | Keys             | Action        |
 | ---------------- | ------------- |
 | `SUPER + /`      | All keys      |
-| `SUPER + Space`    | Launcher      |
-| `SUPER + CTRL + T` | Theme         |
-| `SUPER + A`        | Actions       |
+| `SUPER + Space`  | Launcher      |
+| `SUPER + A`      | Actions       |
 | `SUPER + N`      | Notifications |
 | `SUPER + S`      | Settings      |
 | `SUPER + Escape` | Power menu    |

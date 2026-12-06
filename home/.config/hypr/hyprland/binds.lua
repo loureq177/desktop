@@ -47,7 +47,6 @@ end
 do
 	-- The launcher's other lists, each straight to it.
 	local bind = section("Launcher")
-	bind("SUPER + CTRL + T", "Theme", panel("launcher-theme"))
 	bind("SUPER + S", "Settings", panel("launcher-settings"))
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
@@ -95,7 +94,7 @@ do
 	bind("SUPER + SHIFT + Q", "Kill window", panel("kill-window"))
 	bind("SUPER + F", "Toggle fullscreen", hl.dsp.window.fullscreen())
 	bind("SUPER + T", "Toggle window split", hl.dsp.layout("togglesplit"))
-	bind("SUPER + M", "Toggle floating", hl.dsp.window.float({ action = "toggle" }))
+	bind("SUPER + M", "Toggle floating", workspaces.toggle_floating)
 end
 
 do

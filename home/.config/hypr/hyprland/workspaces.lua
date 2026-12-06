@@ -305,6 +305,76 @@ function M.send_nth(n)
 	end
 end
 
+-- Keeps a floating window within its monitor's usable window space (screen minus bar,
+-- outer gaps, and borders), shrinking and nudging it back in if needed.
+local function clamp_floating(w, fallback_monitor)
+	if w == nil or not w.floating or w.pinned or (w.fullscreen or 0) > 0 then
+		return
+	end
+	local m = w.monitor or fallback_monitor
+	if m == nil or type(w.size) ~= "table" or type(w.at) ~= "table" then
+		return
+	end
+	local mw, mh = util.logical_size(m)
+	local r = type(m.reserved) == "table" and m.reserved or {}
+	local g = hl.get_config("general.gaps_out")
+	local b = tonumber(hl.get_config("general.border_size")) or 0
+	local gt = type(g) == "table" and (g.top or 0) or (tonumber(g) or 0)
+	local gr = type(g) == "table" and (g.right or 0) or (tonumber(g) or 0)
+	local gb = type(g) == "table" and (g.bottom or 0) or (tonumber(g) or 0)
+	local gl = type(g) == "table" and (g.left or 0) or (tonumber(g) or 0)
+	local min_x = math.floor(m.x + (r.left or 0) + gl + b)
+	local min_y = math.floor(m.y + (r.top or 0) + gt + b)
+	local max_w = math.max(100, math.floor(mw - (r.left or 0) - (r.right or 0) - gl - gr - 2 * b))
+	local max_h = math.max(100, math.floor(mh - (r.top or 0) - (r.bottom or 0) - gt - gb - 2 * b))
+	local nw = math.min(w.size.x, max_w)
+	local nh = math.min(w.size.y, max_h)
+	if nw < w.size.x or nh < w.size.y then
+		hl.dispatch(hl.dsp.window.resize({ x = nw, y = nh, relative = false, window = w }))
+	end
+	local nx = math.max(min_x, math.min(w.at.x, min_x + max_w - nw))
+	local ny = math.max(min_y, math.min(w.at.y, min_y + max_h - nh))
+	if nx ~= w.at.x or ny ~= w.at.y then
+		hl.dispatch(hl.dsp.window.move({ x = nx, y = ny, relative = false, window = w }))
+	end
+end
+
+-- Floats every window on the active workspace if any is tiled, otherwise tiles them all back.
+function M.toggle_floating()
+	local ws = hl.get_active_special_workspace() or hl.get_active_workspace()
+	if ws == nil then
+		return
+	end
+	local wins, any_tiled = {}, false
+	for _, w in ipairs(hl.get_windows({ workspace = ws, mapped = true })) do
+		if not w.hidden and not w.pinned then
+			table.insert(wins, w)
+			if not w.floating then
+				any_tiled = true
+			end
+		end
+	end
+	if wins[1] == nil then
+		return
+	end
+	local action = any_tiled and "set" or "unset"
+	for _, w in ipairs(wins) do
+		hl.dispatch(hl.dsp.window.float({ action = action, window = w }))
+	end
+	if any_tiled then
+		for _, w in ipairs(wins) do
+			local live = w.address and hl.get_window("address:" .. w.address) or w
+			clamp_floating(live, ws.monitor)
+		end
+	end
+end
+
+hl.on("window.update_state", function(w, changes)
+	if w ~= nil and changes ~= nil and changes.float and w.floating then
+		clamp_floating(w, w.workspace and w.workspace.monitor)
+	end
+end)
+
 -- Takes `win` to the workspace beside its own on the same monitor, past the monitor's
 -- end to a new one; alone there, a new one would be the same place: it stays.
 local function carry(win, dir)

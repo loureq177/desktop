@@ -40,7 +40,7 @@ end
 
 local noop = function() end
 local mock_monitors = {
-	{ id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, active_workspace = { id = 1, name = "1" }, focused = true, disabled = false },
+	{ id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, active_workspace = { id = 1, name = "1" }, focused = true, disabled = false },
 }
 local mock_workspaces = {
 	{ id = 1, name = "1", monitor = mock_monitors[1], windows = 1, has_fullscreen = false },
@@ -110,6 +110,7 @@ _G.hl = {
 	get_active_workspace = function() return mock_workspaces[1] end,
 	get_active_special_workspace = function() return nil end,
 	get_windows = function() return {} end,
+	get_window = function() return nil end,
 	get_active_window = function() return nil end,
 	get_cursor_pos = function() return { x = 100, y = 100 } end,
 	get_current_submap = function() return "" end,
@@ -139,6 +140,62 @@ _G.hl.get_cursor_pos = function() return nil end
 util.refresh_pointer()
 util.focus_dim(true)
 util.focus_dim(false)
+
+-- Check workspaces.toggle_floating floats all non-pinned windows on the active workspace
+-- and clamps oversized floating windows to the usable area below the bar.
+do
+	local ws_mod = require("hyprland.workspaces")
+	local mock_wins = {
+		{ address = "0x1", workspace = mock_workspaces[1], monitor = mock_monitors[1], mapped = true, hidden = false, pinned = false, floating = false, fullscreen = 0, at = { x = 0, y = 0 }, size = { x = 2200, y = 1200 } },
+		{ address = "0x2", workspace = mock_workspaces[1], monitor = mock_monitors[1], mapped = true, hidden = false, pinned = false, floating = false, fullscreen = 0, at = { x = 50, y = 50 }, size = { x = 800, y = 600 } },
+		{ address = "0x3", workspace = mock_workspaces[1], monitor = mock_monitors[1], mapped = true, hidden = false, pinned = true, floating = true, fullscreen = 0, at = { x = 10, y = 10 }, size = { x = 300, y = 200 } },
+	}
+	local prev_get_windows, prev_get_window, prev_get_config, prev_dispatch = _G.hl.get_windows, _G.hl.get_window, _G.hl.get_config, _G.hl.dispatch
+	local floated, resized, moved = {}, {}, {}
+	_G.hl.get_windows = function() return mock_wins end
+	_G.hl.get_window = function(sel)
+		for _, w in ipairs(mock_wins) do
+			if sel == "address:" .. w.address then return w end
+		end
+		return nil
+	end
+	_G.hl.get_config = function(key)
+		if key == "general.gaps_out" then return { top = 4, right = 0, bottom = 0, left = 0 } end
+		if key == "general.border_size" then return 2 end
+		return false
+	end
+	_G.hl.dispatch = function(cmd)
+		if type(cmd) == "table" and type(cmd.args[1]) == "table" then
+			local a = cmd.args[1]
+			if cmd.kind == "window.float" and a.window then
+				a.window.floating = (a.action == "set")
+				floated[a.window.address] = a.action
+			elseif cmd.kind == "window.resize" and a.window then
+				a.window.size = { x = a.x, y = a.y }
+				resized[a.window.address] = { x = a.x, y = a.y }
+			elseif cmd.kind == "window.move" and a.window then
+				a.window.at = { x = a.x, y = a.y }
+				moved[a.window.address] = { x = a.x, y = a.y }
+			end
+		end
+	end
+	ws_mod.toggle_floating()
+	if floated["0x1"] ~= "set" or floated["0x2"] ~= "set" or floated["0x3"] ~= nil then
+		die("toggle_floating did not float all non-pinned windows")
+	end
+	if not resized["0x1"] or resized["0x1"].x ~= 1916 or resized["0x1"].y ~= 1042 then
+		die("toggle_floating did not clamp oversized floating window to usable area below bar")
+	end
+	if not moved["0x1"] or moved["0x1"].x ~= 2 or moved["0x1"].y ~= 36 then
+		die("toggle_floating did not keep floating window below bar")
+	end
+	floated = {}
+	ws_mod.toggle_floating()
+	if floated["0x1"] ~= "unset" or floated["0x2"] ~= "unset" or floated["0x3"] ~= nil then
+		die("second toggle_floating did not tile all non-pinned windows back")
+	end
+	_G.hl.get_windows, _G.hl.get_window, _G.hl.get_config, _G.hl.dispatch = prev_get_windows, prev_get_window, prev_get_config, prev_dispatch
+end
 
 -- Invariant 1: No duplicate keybinds (same submap + mods + key + flags).
 local findings, seen_binds = {}, {}

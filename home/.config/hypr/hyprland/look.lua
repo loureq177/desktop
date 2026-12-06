@@ -145,6 +145,18 @@ hl.window_rule({
 	idle_inhibit = "fullscreen",
 })
 
+-- Floating windows stay within the usable space below the bar (Bar.qml exclusiveZone 30,
+-- gaps_out.top adds 4, borders on both sides).
+hl.window_rule({
+	name = "max-floating-size",
+	match = { float = true, fullscreen = false },
+	max_size = string.format(
+		"monitor_w-%d monitor_h-%d",
+		2 * ui.spacing.gaps_out + 2 * ui.border.size,
+		34 + 2 * ui.spacing.gaps_out + 2 * ui.border.size
+	),
+})
+
 hl.window_rule({
 	name = "picture-in-picture",
 	match = { title = "^(Picture-in-Picture)$" },

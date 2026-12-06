@@ -112,20 +112,20 @@ Singleton {
 		"font.family": { section: "appearance", sub: "Text", label: "Shell font", icon: "type", desc: "The bar, the panels and the lock screen" },
 		"font.mono": { section: "appearance", sub: "Text", label: "Monospace font", icon: "type", desc: "Terminals and numbers on the bar" },
 		"font.ui": { section: "appearance", sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
-		"theme.name": { section: "appearance", sub: "Colors", label: "Theme", icon: "palette", desc: "The desktop's colours, apps and terminal too" },
+		"theme.name": { section: "appearance", sub: "Colors", label: "Theme", icon: "palette", keywords: "colors palette appearance style", desc: "The desktop's colours, apps, terminal and Neovim too" },
 		"theme.cursor": { section: "appearance", sub: "Pointer", label: "Cursor theme", icon: "mouse-pointer-2" },
 		"font.size_cursor": { section: "appearance", sub: "Pointer", label: "Cursor size", icon: "mouse-pointer-2", sizes: [16, 20, 24, 32, 40, 48, 64] },
 		"theme.icon": { section: "appearance", sub: "Apps", label: "Icon theme", icon: "palette" },
 		"theme.gtk": { section: "appearance", sub: "Apps", label: "App theme", icon: "app-window", desc: "How GTK apps look" },
 		"rounding.power": { sub: "Windows", label: "Corner shape", min: 1, max: 10, step: 0.5, desc: "2 is a circle's arc, higher is squarer, as on a phone" },
 		"opacity.active": { sub: "Windows", label: "Active window opacity", min: 0.5, max: 1, step: 0.05, unit: "%" },
-		"lock.brightness": { sub: "Lock screen", label: "Background brightness", min: 0, max: 1, step: 0.05, unit: "%", desc: "The blurred desktop behind the clock" },
+		"lock.brightness": { sub: "Lock screen", label: "Background brightness", min: 0, max: 1, step: 0.05, unit: "%", desc: "The blurred wallpaper behind the clock" },
 		"lock.vibrancy": { sub: "Lock screen", label: "Background vibrancy", min: 0, max: 1, step: 0.05, unit: "%" },
 		"colors.bg_main": { sub: "Theme colors", label: "Background" },
 		"colors.bg_card": { sub: "Theme colors", label: "Panels" },
 		"colors.bg_hover": { sub: "Theme colors", label: "Hover" },
 		"colors.border": { sub: "Theme colors", label: "Borders" },
-		"colors.accent_green": { sub: "Theme colors", label: "Success", desc: "Charging, a running app, a result" },
+		"colors.accent_green": { sub: "Theme colors", label: "Success", desc: "A running app, a result" },
 		"colors.warning": { sub: "Theme colors", label: "Warning", desc: "Focus, the night light, low battery" },
 		"colors.critical": { sub: "Theme colors", label: "Error" },
 		"colors.text_main": { sub: "Theme colors", label: "Text" },
@@ -163,17 +163,31 @@ Singleton {
 		return page(section).label + (sub !== "" ? " › " + sub : "");
 	}
 
+	function wallpaperThumb(stem: string): string {
+		if (!stem)
+			return "";
+		var found = Theme.wallpapers.find(p => p.replace(/^.*\//, "").replace(/\.[^.]*$/, "") === stem);
+		return found ? "file://" + found.split("/").map(encodeURIComponent).join("/") : "";
+	}
+
 	readonly property var uiEntries: uiValues.map(v => {
 		var name = v.section + "." + v.key;
 		var meta = uiMeta[name] ?? { sub: humanize(v.section), label: humanize(v.key) };
 		var section = meta.section ?? "advanced";
-		var choices = uiChoices[name] ? uiChoices[name].map(c => typeof c === "object" ? c : { label: c, value: c })
+		var choices = uiChoices[name] ? uiChoices[name].map(c => {
+				if (typeof c !== "object")
+					return { label: c, value: c };
+				if (name === "theme.name")
+					return { label: c.label, value: c.value, thumb: root.wallpaperThumb(c.wallpaper ?? ""), palette: c.palette };
+				return c;
+			})
 			: meta.sizes ? meta.sizes.concat(meta.sizes.includes(v.value) ? [] : [v.value]).sort((a, b) => a - b).map(n => ({ label: n + " px", value: n }))
 			: meta.presets ? accentPresets.concat(accentPresets.some(p => p[0] === v.value) ? [] : [[v.value, "Custom"]]).map(p => ({ label: p[1], value: p[0], swatch: p[0] }))
 			: null;
 		return {
 			id: "ui:" + name, source: "ui", name: name, section: section, sub: meta.sub,
 			group: groupOf(section, meta.sub), label: meta.label, unit: meta.unit, desc: meta.desc ?? "",
+			keywords: meta.keywords ?? "",
 			kind: choices ? "enum" : v.kind === "str" ? "text" : v.kind,
 			stepless: choices !== null && !meta.sizes,
 			value: v.value, before: v.before,
@@ -532,11 +546,6 @@ Singleton {
 		if (e.kind === "int" || e.kind === "float")
 			return clamp(e, Number(e.value) + delta * e.step);
 		return undefined;
-	}
-
-	function applyTheme(name: string): void {
-		lastError = "";
-		uiApply.run(["--set=theme.name=" + name]);
 	}
 
 	function set(e: var, value: var): void {

@@ -19,17 +19,20 @@ LauncherPane {
 	property int browseIndex: 0
 
 	readonly property string q: query.trim()
+	// Live theme switcher inside Settings: list rows with wallpaper thumbnail + palette dots.
+	readonly property bool pickingTheme: mode === "choose" && editing?.name === "theme.name"
 	// Choices that are pictures (wallpapers): big tiles, three to a row.
-	readonly property bool pictures: mode === "choose" && editing.choices.some(c => c.thumb)
+	readonly property bool pictures: mode === "choose" && editing.choices.some(c => c.thumb && !c.palette)
 	readonly property var current: mode === "browse" ? (list.items[list.currentIndex]?.setting ?? null) : editing
 	// Hidden, not made: each volume or brightness step makes Settings.entries again.
 	readonly property var changedEntries: visible ? Settings.entries.filter(e => Settings.changed(e)) : []
 	readonly property string sectionLabel: section === "changed" ? "Changed settings" : Settings.page(section)?.label ?? ""
 
-	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : "pencil"
+	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : pickingTheme ? "palette" : "pencil"
 	grid: mode !== "type"
 	editable: mode !== "arrange"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
+		: pickingTheme ? "Switch theme…"
 		: mode === "choose" ? "Pick " + editing.label.toLowerCase() + (editing.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "A value for " + editing.label.toLowerCase() + range(editing)
 		: !Settings.loaded ? "Loading settings…"
@@ -213,12 +216,16 @@ LauncherPane {
 		}
 		mode = e.kind === "enum" ? "choose" : "type";
 		list.currentIndex = 0;
-		// Pictures open on the one set now.
-		var now = e.kind === "enum" ? e.choices.findIndex(c => c.thumb && c.value === e.value) : -1;
+		// Pictures and themes open on the one set now.
+		var now = e.kind === "enum" ? e.choices.findIndex(c => (c.thumb || c.palette) && c.value === e.value) : -1;
 		if (now > 0)
 			Qt.callLater(() => {
-				list.currentIndex = Math.floor(now / list.tilesPerRow);
-				list.tileIndex = now % list.tilesPerRow;
+				if (pane.pictures) {
+					list.currentIndex = Math.floor(now / list.tilesPerRow);
+					list.tileIndex = now % list.tilesPerRow;
+				} else {
+					list.currentIndex = now;
+				}
 			});
 		Settings.lastError = "";
 		pane.queryRequested(mode === "type" ? (e.kind === "color" && e.source === "hyprland" ? Settings.hyprColorInput(String(e.value)) : String(e.value)) : "");
@@ -227,8 +234,12 @@ LauncherPane {
 	}
 
 	function pick(value: var): void {
-		Settings.set(editing, value);
-		leave();
+		var live = Settings.entries.find(e => e.id === editing?.id) ?? editing;
+		Settings.set(live, value);
+		if (pickingTheme)
+			editing = Object.assign({}, live, { value: value });
+		else
+			leave();
 	}
 
 	function leave(): void {
@@ -318,23 +329,30 @@ LauncherPane {
 			if (!pane.visible)
 				return null;
 			if (pane.mode === "choose") {
-				var typed = pane.editing.custom ? pane.editing.custom(pane.q) : undefined;
-				var made = v => ({ label: pane.editing.customLabel ? pane.editing.customLabel(v) : String(v), value: v, swatch: pane.editing.presets || pane.editing.custom && typeof v === "string" ? v : undefined });
-				var choices = pane.editing.choices.concat(typed !== undefined && !pane.editing.choices.some(c => c.value === typed) ? [made(typed)] : []);
-				var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000 : Search.matchScore([[String(c.label), 0]], pane.q));
-				var picks = ranked.map(c => ({
-					label: String(c.label),
-					// The one set now: a check, or a word where a picture takes the icon's place.
-					subtitle: (c.thumb || c.swatch) && c.value === pane.editing.value ? "Now" : "",
-					lineIcon: c.thumb || c.swatch ? "" : c.value === pane.editing.value ? "check" : "",
-					thumb: c.thumb,
-					swatch: c.swatch,
-					palette: c.palette,
-					run: () => {
-						pane.pick(c.value);
-						return false;
-					}
-				}));
+				var liveEditing = Settings.entries.find(e => e.id === pane.editing?.id) ?? pane.editing;
+				var activeVal = pane.pickingTheme ? Theme.ui.theme.name : liveEditing.value;
+				var typed = liveEditing.custom ? liveEditing.custom(pane.q) : undefined;
+				var made = v => ({ label: liveEditing.customLabel ? liveEditing.customLabel(v) : String(v), value: v, swatch: liveEditing.presets || liveEditing.custom && typeof v === "string" ? v : undefined });
+				var choices = liveEditing.choices.concat(typed !== undefined && !liveEditing.choices.some(c => c.value === typed) ? [made(typed)] : []);
+				var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000
+					: Search.matchScore(pane.pickingTheme ? [[String(c.label), 0], [String(c.value), 4]] : [[String(c.label), 0]], pane.q));
+				var picks = ranked.map(c => {
+					var active = c.value === activeVal;
+					return {
+						label: String(c.label),
+						// Themes highlight like the switcher; pictures/swatches say "Now"; plain choices show a check.
+						subtitle: active ? (pane.pickingTheme ? "Active" : (c.thumb || c.swatch ? "Now" : "")) : "",
+						accent: pane.pickingTheme && active,
+						lineIcon: pane.pickingTheme ? (active ? "check" : "palette") : (c.thumb || c.swatch ? "" : active ? "check" : ""),
+						thumb: c.thumb,
+						swatch: c.swatch,
+						palette: c.palette,
+						run: () => {
+							pane.pick(c.value);
+							return false;
+						}
+					};
+				});
 				if (!pane.pictures)
 					return picks;
 				var lines = [];
