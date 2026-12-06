@@ -33,15 +33,6 @@ local native = {
 	nord = "nord",
 }
 
-local function set_transparent()
-	for _, group in ipairs({ "Normal", "NormalNC", "SignColumn", "EndOfBuffer" }) do
-		local cur = vim.api.nvim_get_hl(0, { name = group, link = false })
-		cur.bg = nil
-		cur.ctermbg = nil
-		vim.api.nvim_set_hl(0, group, cur)
-	end
-end
-
 local function apply_palette()
 	vim.cmd("highlight clear")
 	if vim.fn.exists("syntax_on") == 1 then
@@ -55,19 +46,20 @@ local function apply_palette()
 		vim.api.nvim_set_hl(0, group, spec)
 	end
 
-	-- Editor UI
-	hi("Normal", { fg = c.text })
-	hi("NormalNC", { fg = c.text })
-	hi("NormalFloat", { fg = c.text, bg = c.bg_card })
-	hi("FloatBorder", { fg = c.border, bg = c.bg_card })
-	hi("FloatTitle", { fg = c.accent, bg = c.bg_card, bold = true })
+	-- Editor UI (Ghostty's background-opacity-cells handles glass uniformly)
+	hi("Normal", { fg = c.text, bg = c.bg_main })
+	hi("NormalNC", { fg = c.text, bg = c.bg_main })
+	hi("NormalSB", { fg = c.text, bg = c.bg_deep })
+	hi("NormalFloat", { fg = c.text, bg = c.bg_deep })
+	hi("FloatBorder", { fg = c.border, bg = c.bg_deep })
+	hi("FloatTitle", { fg = c.accent, bg = c.bg_deep, bold = true })
 	hi("CursorLine", { bg = c.bg_card })
 	hi("CursorColumn", { bg = c.bg_card })
 	hi("ColorColumn", { bg = c.bg_card })
 	hi("CursorLineNr", { fg = c.accent, bold = true })
 	hi("LineNr", { fg = c.muted })
-	hi("SignColumn", { fg = c.muted })
-	hi("EndOfBuffer", { fg = c.muted })
+	hi("SignColumn", { fg = c.muted, bg = c.bg_main })
+	hi("EndOfBuffer", { fg = c.muted, bg = c.bg_main })
 	hi("Visual", { bg = c.selection })
 	hi("Search", { fg = c.bg_main, bg = c.warning })
 	hi("IncSearch", { fg = c.bg_main, bg = c.accent, bold = true })
@@ -85,7 +77,7 @@ local function apply_palette()
 	hi("WinSeparator", { fg = c.border })
 	hi("VertSplit", { fg = c.border })
 	hi("Folded", { fg = c.dim, bg = c.bg_card })
-	hi("FoldColumn", { fg = c.muted })
+	hi("FoldColumn", { fg = c.muted, bg = c.bg_main })
 	hi("NonText", { fg = c.muted })
 	hi("Whitespace", { fg = c.muted })
 	hi("SpecialKey", { fg = c.muted })
@@ -205,11 +197,13 @@ local function apply_palette()
 	hi("WhichKey", { fg = c.accent })
 	hi("WhichKeyGroup", { fg = c.pink })
 	hi("WhichKeyDesc", { fg = c.text })
-	hi("NeoTreeNormal", { fg = c.text })
-	hi("NeoTreeNormalNC", { fg = c.text })
+	hi("NeoTreeNormal", { fg = c.text, bg = c.bg_deep })
+	hi("NeoTreeNormalNC", { fg = c.text, bg = c.bg_deep })
+	hi("NeoTreeEndOfBuffer", { fg = c.bg_deep, bg = c.bg_deep })
 	hi("NeoTreeDirectoryName", { fg = c.accent })
 	hi("NeoTreeDirectoryIcon", { fg = c.accent })
-	hi("TelescopeBorder", { fg = c.border, bg = c.bg_card })
+	hi("TelescopeNormal", { fg = c.text, bg = c.bg_deep })
+	hi("TelescopeBorder", { fg = c.border, bg = c.bg_deep })
 
 	-- Terminal ANSI palette
 	local term = {
@@ -224,11 +218,7 @@ local function apply_palette()
 end
 
 local cs = native[theme]
-if cs and (vim.g.colors_name == cs or pcall(vim.cmd.colorscheme, cs)) then
-	if theme ~= "github" then
-		set_transparent()
-	end
-else
+if not (cs and (vim.g.colors_name == cs or pcall(vim.cmd.colorscheme, cs))) then
 	apply_palette()
 end
 
