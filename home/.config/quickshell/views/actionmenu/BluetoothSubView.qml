@@ -61,6 +61,8 @@ DeviceList {
 			|| (pendingStatus.indexOf("Pairing") === 0 && target.saved)
 			|| (pendingStatus === "Connecting…" && target.connected)
 			|| (pendingStatus === "Disconnecting…" && !target.connected)) {
+			if (pendingStatus.indexOf("Pairing") === 0 && btAdapter)
+				btAdapter.pairable = false;
 			clearPending();
 		}
 	}
@@ -105,8 +107,11 @@ DeviceList {
 			btAdapter.discovering = looking;
 	}
 	Component.onDestruction: {
-		if (looking && btAdapter)
-			btAdapter.discovering = false;
+		if (btAdapter) {
+			if (looking)
+				btAdapter.discovering = false;
+			btAdapter.pairable = false;
+		}
 	}
 	onRadioToggled: System.toggleBt()
 	onPromptKeyPressed: event => {
@@ -117,8 +122,12 @@ DeviceList {
 	}
 	onRenameRequested: item => openRename(item)
 	onVisibleChanged: {
-		if (!visible && prompting)
-			closeRename();
+		if (!visible) {
+			if (prompting)
+				closeRename();
+			if (btAdapter && pendingStatus.indexOf("Pairing") !== 0)
+				btAdapter.pairable = false;
+		}
 	}
 	onActivated: item => {
 		if (item.saved) {
@@ -126,7 +135,7 @@ DeviceList {
 			item.device.connect();
 		} else {
 			startPending(item.key, "Pairing… confirm on device");
-			// Bonding needs it; bt-agent keeps it closed otherwise, BlueZ closes it after a minute.
+			// Bonding needs it; bt-agent keeps it closed otherwise and closes it as soon as paired.
 			if (btAdapter)
 				btAdapter.pairable = true;
 			item.device.pair();

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # BlueZ pairing agent: Quickshell has none, so pairing from the panel failed ("No agent available").
-# Accepts every pairing, so the adapter is pairable only for a minute: the shell opens it to pair.
+# Only accepts pairing while the adapter is explicitly pairable, keeps Discoverable off, closes
+# Pairable as soon as a device finishes pairing, and locks down newly added adapters after resume.
+
+import sys
 
 import dbus
 import dbus.mainloop.glib
@@ -9,11 +12,30 @@ from gi.repository import GLib
 
 AGENT = "org.bluez.Agent1"
 PATH = "/dotfiles/bt_agent"
-PAIRABLE_SECONDS = 60
+PAIRABLE_SECONDS = 30
 
 
 class Rejected(dbus.DBusException):
     _dbus_error_name = "org.bluez.Error.Rejected"
+
+
+def lock_adapter(props):
+    props.Set("org.bluez.Adapter1", "Discoverable", False)
+    props.Set("org.bluez.Adapter1", "PairableTimeout", dbus.UInt32(PAIRABLE_SECONDS))
+    props.Set("org.bluez.Adapter1", "Pairable", False)
+
+
+def adapter_pairable(bus, device_path):
+    dev_props = dbus.Interface(bus.get_object("org.bluez", device_path), "org.freedesktop.DBus.Properties")
+    adapter_path = dev_props.Get("org.bluez.Device1", "Adapter")
+    adapter_props = dbus.Interface(bus.get_object("org.bluez", adapter_path), "org.freedesktop.DBus.Properties")
+    return bool(adapter_props.Get("org.bluez.Adapter1", "Pairable"))
+
+
+def check_pairable(bus, device_path):
+    if not adapter_pairable(bus, device_path):
+        print(f"bt-agent: rejected pairing for {device_path} (adapter not pairable)", file=sys.stderr, flush=True)
+        raise Rejected("adapter not pairable")
 
 
 class Agent(dbus.service.Object):
@@ -23,17 +45,18 @@ class Agent(dbus.service.Object):
 
     @dbus.service.method(AGENT, in_signature="o", out_signature="")
     def RequestAuthorization(self, device):
-        pass
+        check_pairable(self.connection, device)
 
     @dbus.service.method(AGENT, in_signature="ou", out_signature="")
     def RequestConfirmation(self, device, passkey):
-        pass
+        check_pairable(self.connection, device)
 
     # A profile connection from a device not marked trusted: only paired ones.
     @dbus.service.method(AGENT, in_signature="os", out_signature="")
     def AuthorizeService(self, device, uuid):
         props = dbus.Interface(self.connection.get_object("org.bluez", device), "org.freedesktop.DBus.Properties")
         if not props.Get("org.bluez.Device1", "Paired"):
+            print(f"bt-agent: rejected service {uuid} for unpaired {device}", file=sys.stderr, flush=True)
             raise Rejected("not paired")
 
     @dbus.service.method(AGENT, in_signature="", out_signature="")
@@ -46,8 +69,39 @@ def main():
     bus = dbus.SystemBus()
     Agent(bus, PATH)
 
+    def lock_path(path):
+        props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+        lock_adapter(props)
+
+    # Lock down any adapter re-created after suspend/resume or USB reset.
+    def on_interfaces_added(path, ifaces):
+        if "org.bluez.Adapter1" in ifaces:
+            lock_path(path)
+
+    # Close the pairing window the moment a device finishes pairing.
+    def on_device_changed(interface, changed, _invalidated, path=None):
+        if interface != "org.bluez.Device1" or not changed.get("Paired") or not path:
+            return
+        dev_props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+        adapter_path = dev_props.Get("org.bluez.Device1", "Adapter")
+        lock_path(adapter_path)
+
+    bus.add_signal_receiver(
+        on_interfaces_added,
+        bus_name="org.bluez",
+        dbus_interface="org.freedesktop.DBus.ObjectManager",
+        signal_name="InterfacesAdded",
+    )
+    bus.add_signal_receiver(
+        on_device_changed,
+        bus_name="org.bluez",
+        dbus_interface="org.freedesktop.DBus.Properties",
+        signal_name="PropertiesChanged",
+        path_keyword="path",
+    )
+
     # Registers again whenever bluetoothd (re)starts. BlueZ makes adapters pairable
-    # when an agent registers; the timeout closes them again, now and after each pairing.
+    # when an agent registers; lock_adapter closes them again right away.
     def on_owner(owner):
         if not owner:
             return
@@ -57,9 +111,7 @@ def main():
         objects = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
         for path, ifaces in objects.GetManagedObjects().items():
             if "org.bluez.Adapter1" in ifaces:
-                props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
-                props.Set("org.bluez.Adapter1", "PairableTimeout", dbus.UInt32(PAIRABLE_SECONDS))
-                props.Set("org.bluez.Adapter1", "Pairable", False)
+                lock_path(path)
 
     bus.watch_name_owner("org.bluez", on_owner)
     GLib.MainLoop().run()
