@@ -61,8 +61,6 @@ libnotify
 pacman-contrib
 python-dbus
 python-gobject
-rclone
-fuse3
 qrencode
 reflector
 satty

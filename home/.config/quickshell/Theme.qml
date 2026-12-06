@@ -33,7 +33,8 @@ Singleton {
 	readonly property string shadow: ui.colors.shadow
 	readonly property string bgDeep: ui.colors.bg_deep ?? ui.colors.shadow
 
-	readonly property color backdropColor: alpha(shadow, ui.opacity.dim_special)
+	readonly property color scrimColor: "#000000"
+	readonly property color backdropColor: alpha(scrimColor, ui.opacity.dim_special)
 
 	readonly property int wallpaperGrow: 900
 	readonly property int wallpaperFeather: 120

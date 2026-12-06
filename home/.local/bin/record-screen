@@ -77,7 +77,7 @@ encoder_args() {
         fi
         for node in "$dev"/drm/renderD*; do
             node="/dev/dri/${node##*/}"
-            if [[ -c "$node" ]] && vainfo --display drm --device "$node" 2>/dev/null | grep -q "VAProfileH264.*EncSlice"; then
+            if [[ -c "$node" ]] && grep -q "VAProfileH264.*EncSlice" < <(vainfo --display drm --device "$node" 2>/dev/null); then
                 echo "-c h264_vaapi -d $node"
                 return
             fi
@@ -90,7 +90,7 @@ webcam_device() {
     local dev
     for dev in /dev/video*; do
         [[ -c "$dev" ]] || continue
-        if v4l2-ctl -d "$dev" --list-formats 2>/dev/null | grep -q "^\s*\["; then
+        if grep -q "^\s*\[" < <(v4l2-ctl -d "$dev" --list-formats 2>/dev/null); then
             echo "$dev"
             return
         fi

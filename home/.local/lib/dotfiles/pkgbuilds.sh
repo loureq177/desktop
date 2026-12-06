@@ -29,7 +29,7 @@ pkgbuild_install() {
     local name=$1 version=${2:-} dir=${XDG_CACHE_HOME:-$HOME/.cache}/pkgbuilds/${1:?}
     rm -rf "$dir"
     mkdir -p "$dir"
-    cp -rL "$PKGBUILDS_DIR/$name/." "$dir/" || return 1
+    cp -RL "$PKGBUILDS_DIR/$name/." "$dir/" || return 1
     if [[ -n "$version" ]] && ! grep -qx "pkgver=$version" "$dir/PKGBUILD"; then
         sed -i "s/^pkgver=.*/pkgver=$version/" "$dir/PKGBUILD"
         (cd "$dir" && updpkgsums) || return 1

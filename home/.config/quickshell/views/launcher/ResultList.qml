@@ -15,8 +15,6 @@ SelectList {
 	property var items: []
 	property string emptyText: ""
 	property string emptyIcon: "search"
-	// The chord of the row being edited, as it is pressed: no new list per key.
-	property string editingChord: ""
 	// The row asking for a second press, by its armId, and what it says: no new list.
 	property string armedId: ""
 	property string armedText: ""
@@ -127,7 +125,6 @@ SelectList {
 		id: capsRoot
 		property string chord: ""
 		property bool highlighted: false
-		property bool changed: false
 		readonly property var parts: chord.split(/( \/ |, )/).reduce((out, p) => out.concat(p === " / " || p === ", "
 			? [{ text: p.trim(), cap: false }]
 			: p.split(" + ").map(k => ({ text: k, cap: true }))), [])
@@ -156,7 +153,7 @@ SelectList {
 					mono: true
 					font.pixelSize: Theme.fontSizeTiny
 					font.bold: true
-					color: capsRoot.changed ? Theme.accentBlue : capsRoot.highlighted ? Theme.textMain : Theme.textDim
+					color: capsRoot.highlighted ? Theme.textMain : Theme.textDim
 					text: parent.modelData.text
 				}
 				StyledText {
@@ -497,7 +494,7 @@ SelectList {
 
 				LineIcon {
 					anchors.centerIn: parent
-					name: row.modelData.icon ? "" : (row.modelData.lineIcon ?? "")
+					name: row.modelData.icon || row.modelData.thumb ? "" : (row.modelData.lineIcon ?? "")
 					size: 22
 					color: row.tint
 				}
@@ -536,7 +533,7 @@ SelectList {
 				readonly property string desc: !row.selected ? "" : typeof row.modelData.desc === "function" ? row.modelData.desc() : (row.modelData.desc ?? "")
 				Layout.fillWidth: true
 				font.pixelSize: Theme.fontSizeSmall
-				color: row.armed || row.armedOutside ? Theme.warning : row.modelData.editing ? Theme.accentBlue : Theme.textDim
+				color: row.armed || row.armedOutside ? Theme.warning : Theme.textDim
 				elide: Text.ElideRight
 				text: row.armedOutside ? list.armedText
 					: row.armed && confirm.byPointer ? "Click again to " + row.modelData.confirm
@@ -561,6 +558,25 @@ SelectList {
 				}
 			}
 
+			// Multi-color theme preview strip (Theme switcher and Settings › Theme).
+			Row {
+				visible: Array.isArray(row.modelData.palette) && row.modelData.palette.length > 0
+				spacing: 4
+
+				Repeater {
+					model: row.modelData.palette ?? []
+					delegate: Rectangle {
+						required property string modelData
+						width: 14
+						height: 14
+						radius: 7
+						color: modelData
+						border.color: Theme.tileBorderHover
+						border.width: 1
+					}
+				}
+			}
+
 			StyledText {
 				visible: row.modelData.chevron === true
 				text: "›"
@@ -569,9 +585,8 @@ SelectList {
 			}
 
 			KeyCaps {
-				chord: row.modelData.editing ? list.editingChord : (row.modelData.chord ?? "")
+				chord: row.modelData.chord ?? ""
 				highlighted: row.selected
-				changed: row.modelData.changed ?? false
 			}
 		}
 	}

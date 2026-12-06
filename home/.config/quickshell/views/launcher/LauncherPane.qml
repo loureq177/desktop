@@ -46,9 +46,6 @@ Item {
 	function resetValue(): void {
 	}
 
-	function editValue(): void {
-	}
-
 	function removeValue(): void {
 	}
 
@@ -60,9 +57,5 @@ Item {
 	}
 
 	function closed(): void {
-	}
-
-	// Called once the launcher window finishes closing (progress === 0).
-	function afterClose(): void {
 	}
 }

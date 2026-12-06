@@ -124,11 +124,10 @@ rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/ggml-parakeet-tdt-0.6b-v3-q
 
 systemctl --user daemon-reload 2>/dev/null || true
 # Every unit of this repo that can be enabled, and only those: other
-# units in ~/.config/systemd/user are somebody else's business. Templates (cloud-drive@)
-# are enabled per instance by their scripts.
+# units in ~/.config/systemd/user are somebody else's business.
 while IFS= read -r unit; do
     enable_user_unit "$(basename "$unit")"
-done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket} 2>/dev/null | grep -v '@\.' | sort)
+done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket} 2>/dev/null | sort)
 # Shipped by their packages, configured here; the session starts them.
 systemctl --user enable hypridle.service 2>/dev/null || _log_warn "Failed to enable hypridle.service."
 systemctl --user enable app-com.mitchellh.ghostty.service 2>/dev/null || _log_warn "Failed to enable Ghostty's service."

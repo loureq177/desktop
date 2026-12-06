@@ -23,7 +23,7 @@ hyprsunset.conf
 config.local
 *.local
 home/.config/hypr/wallpapers/*
-!home/.config/hypr/wallpapers/hyprland.webp
+!home/.config/hypr/wallpapers/*.webp
 
 !**/.local/
 

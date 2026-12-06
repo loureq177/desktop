@@ -1,0 +1,23 @@
+# Tokyo Night (Storm/Night blend).
+name = "Tokyo Night"
+wallpaper = "neutron-star"
+accent = "blue"
+
+[colors]
+bg_main = "#1a1b26"
+bg_card = "#24283b"
+bg_hover = "#292e42"
+border = "#414868"
+accent_blue = "#7aa2f7"
+accent_purple = "#bb9af7"
+accent_green = "#9ece6a"
+teal = "#73daca"
+pink = "#f7768e"
+orange = "#ff9e64"
+warning = "#e0af68"
+critical = "#f7768e"
+text_main = "#c0caf5"
+text_dim = "#9aa5ce"
+text_muted = "#565f89"
+shadow = "#15161e"
+bg_deep = "#15161e"

@@ -1,5 +1,7 @@
 # Gruvbox dark, medium contrast.
 name = "Gruvbox"
+wallpaper = "gruvbox"
+accent = "orange"
 
 [colors]
 bg_main = "#282828"

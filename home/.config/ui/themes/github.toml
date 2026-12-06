@@ -1,5 +1,7 @@
 # GitHub's Primer dark colours: apply-ui copies them into ui.toml's [colors].
 name = "GitHub"
+wallpaper = "hyprland"
+accent = "blue"
 
 [colors]
 bg_main = "#0d1117"

@@ -15,33 +15,32 @@ https://github.com/user-attachments/assets/d2909d79-4228-4f4d-b8bc-892f29cc3b61
 
 ## Features
 
-This desktop is minimalistic (~23k LOC, ~15k of them the shell), but it doesn't
+This desktop is minimalistic (~20k LOC, ~13k of them the shell), but it doesn't
 compromise on functionality.
 
 ### Sane defaults
 
 - **Hyprland:** Tiling windows, your apps on special workspaces under
   `SUPER + SHIFT + key` (quickly respond to a message, save a task, check the
-  calendar, change music...): optional, picked while installing, again with
-  `apply-apps --pick`, which installs a new pick and swaps it in at once,
-  browser too
+  calendar, change music...): configured in `~/.config/apps/apps.toml` and
+  rendered with `apply-apps` (browser too)
 - **Quickshell**:
-    - Launcher (apps, `/commands`, clipboard, emoji, keys): the most used first;
-      typing also finds every command, settings and files in your home folder,
-      by name with fd; `Delete` twice hides an app
+    - Launcher (apps, `/commands`, theme switcher, clipboard, emoji, keys): the
+      most used first; typing also finds every command, settings and files in
+      your home folder, by name with fd; `Delete` twice hides an app
     - Power menu under `SUPER + Escape`: lock, suspend, log out, reboot, power
       off; with NVIDIA beside another GPU, reboot without it (a faster boot,
       kept until switched back) or with it
     - Actions, notifications, OSD
-    - Open windows under `SUPER + O`: a list of the launcher, every window with
-      a live picture, on any workspace; also a right-click on the launcher's
-      icon
     - Weather module, for where the network is or a town set in Settings
     - Memory on the bar above 70%
     - Tray: the apps running in the background (Discord, Steam)
 - **Hyprlock**: password
-- **Github theme**: `~/.config/ui/ui.toml`, change it with `apply-ui`: the
-  shell, Hyprland, the lock screen, GTK and Qt programs (qt6ct)
+- **Theme switcher** under `SUPER + CTRL + T` (or `/Theme` in the launcher):
+  instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
+  Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)
+  with matching wallpapers via `apply-ui`: the shell, Hyprland, the lock
+  screen, Ghostty, GTK and Qt programs (qt6ct)
 - Screenshots with edits, screen recording with mic and camera!!, OCR
 - **Dictation** with Parakeet under `SUPER + D`, Polish and English mixed
 - Battery care, awake-mode, night-light, Focus: notifications held for a time
@@ -54,18 +53,8 @@ compromise on functionality.
   undone in one place
 - **LocalSend** for files to and from the phone: started from the launcher, in
   the tray while it runs
-- **Cloud drives** as folders: `/Add cloud drive` in the launcher (or
-  `cloud-drive add`) picks Google Drive, OneDrive, Dropbox or pCloud, signs in
-  in the browser and mounts it at `~/Cloud` (any rclone backend:
-  `cloud-drive add NAME TYPE`); files come down as they are opened, saves go up
-  in seconds, changes from the phone show within half a minute. Google Drive
-  needs a client of your own (rclone's shared one stops working in 2026): made
-  once in the Google Cloud console, `cloud-drive` lists the steps;
-  `cloud-drive client NAME` moves an older remote onto it
-- **Keys** under `SUPER + /`: every bind, Enter gives it new keys, Delete twice
-  removes it, the first row adds a new one (kept in `~/.config/hypr/keys.lua`),
-  Ctrl+R gives the config's back
-- `sysupdate` and `sysclean` scripts, their steps run at once
+- **Keys** under `SUPER + /`: searchable cheatsheet of every bind and shell key
+- `sysupdate` and `sysclean` scripts for system maintenance
 - A notification when the system runs out of RAM and kills an app
 - Wallpaper switcher with grow animation (a picker in Settings)
 
@@ -88,15 +77,9 @@ git clone https://github.com/loureq177/desktop.git ~/Projects/desktop && ~/Proje
 ```
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
-password, once, and one screen of choices: your browser (Firefox, Zen, Chromium
-or Helium, which also runs the web apps; Zen and Helium are built from their
-makers' releases once picked) and the apps on special workspaces, each with its
-key, starting from the standard set (calendar, mail, messages, music, files,
-notes; the activity monitor is always there). `+ Add an app` offers the rest
-(AI, social, video, maps, code, work chat, meetings...) or your own, a site or a
-program. The answers stay in `~/.config/apps/apps.toml`; `install.sh --defaults`
-skips the questions. Last, a cloud drive as a folder, if you want one: signed in
-to at the desktop's first start, when the browser is there.
+password, once. The browser and special-workspace apps start from the standard
+set in `~/.config/apps/apps.toml` (customize it anytime and run `apply-apps`;
+`install.sh --defaults` skips the confirmation prompt).
 
 The installer changes the system: packages (official, flatpak, and a few built
 from their makers' own releases in `home/.local/share/pkgbuilds`, never from the
@@ -116,8 +99,9 @@ built here, `.files`, the links into `~`, the theme and the session's units).
 | Keys             | Action        |
 | ---------------- | ------------- |
 | `SUPER + /`      | All keys      |
-| `SUPER + Space`  | Launcher      |
-| `SUPER + A`      | Actions       |
+| `SUPER + Space`    | Launcher      |
+| `SUPER + CTRL + T` | Theme         |
+| `SUPER + A`        | Actions       |
 | `SUPER + N`      | Notifications |
 | `SUPER + S`      | Settings      |
 | `SUPER + Escape` | Power menu    |

@@ -76,8 +76,12 @@ def apply_gtk(cfg):
     # The file chooser opens in the folder the program runs in (home, for
     # the portal), not in Recent, and lists folders first, dotfiles included.
     file_chooser = {"startup-mode": "cwd", "sort-directories-first": True, "show-hidden": True}
+    accent = "blue"
+    with contextlib.suppress(OSError, ValueError):
+        accent = load_theme(cfg["theme"]["name"]).get("accent", "blue")
     sections = {
         "org/gnome/desktop/interface": {
+            "accent-color": accent,
             "cursor-theme": cfg["theme"]["cursor"],
             "icon-theme": cfg["theme"]["icon"],
             "font-name": cfg["font"]["ui"],
@@ -183,6 +187,21 @@ def load_theme(name):
         return tomllib.load(f)
 
 
+def apply_wallpaper(stem):
+    if not stem:
+        return
+    wall_dir = Path(os.environ.get("WALL_DIR", Path.home() / "Pictures/Wallpapers"))
+    sys_dir = CONFIG_DIR / "hypr/wallpapers"
+    wallpaper_bin = Path(__file__).resolve().with_name("wallpaper")
+    for folder in (wall_dir, sys_dir):
+        for ext in (".webp", ".png", ".jpg", ".jpeg"):
+            candidate = folder / f"{stem}{ext}"
+            if candidate.is_file():
+                subprocess.run([str(wallpaper_bin), "set", str(candidate)], capture_output=True)
+                print(f"  {_GREEN}✓{_RESET} Wallpaper: {candidate.name}")
+                return
+
+
 # The theme's colours into [colors], each as the theme has it (no Undo to an older one).
 def apply_theme(cfg, was):
     name = cfg["theme"]["name"]
@@ -248,7 +267,17 @@ def dump():
         "theme.cursor": sorted(cursors - {"default"}),
         "theme.gtk": sorted(gtk),
         "theme.name": [
-            {"label": t.get("name", stem), "value": stem, "swatch": t.get("colors", {}).get("accent_blue", "")}
+            {
+                "label": t.get("name", stem),
+                "value": stem,
+                "swatch": t.get("colors", {}).get("accent_blue", ""),
+                "wallpaper": t.get("wallpaper", ""),
+                "palette": [
+                    t["colors"][k]
+                    for k in ("bg_main", "bg_card", "accent_blue", "accent_purple", "accent_green", "warning", "critical")
+                    if k in t.get("colors", {})
+                ],
+            }
             for stem, t in themes.items()
         ],
         "accents": [[color, label] for color, label in accents.items()],
@@ -281,7 +310,8 @@ def main():
             reset(list(load_before()))
 
     cfg = load_ui()
-    if cfg["theme"]["name"] != was:
+    theme_switched = cfg["theme"]["name"] != was
+    if theme_switched:
         apply_theme(cfg, was)
         cfg = load_ui()
 
@@ -324,6 +354,10 @@ def main():
     # Ghostty reads its config again on SIGUSR2.
     if subprocess.run(["pkill", "-USR2", "-x", "ghostty"], capture_output=True).returncode == 0:
         print(f"  {_GREEN}✓{_RESET} Ghostty reloaded")
+
+    if theme_switched:
+        with contextlib.suppress(OSError, ValueError):
+            apply_wallpaper(load_theme(cfg["theme"]["name"]).get("wallpaper", ""))
 
     apply_gtk(cfg)
     print(f"  {_GREEN}✓{_RESET} GNOME/GTK settings updated")

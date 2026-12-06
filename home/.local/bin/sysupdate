@@ -2,508 +2,144 @@
 set -euo pipefail
 
 source "$HOME/.local/lib/dotfiles/common.sh"
-
-STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysupdate"
-mkdir -p "$STATE"
-# All that the steps printed, for when the lines here are not enough.
-TASKS_LOG="$STATE/last.log"
-: >"$TASKS_LOG"
-source "$HOME/.local/lib/dotfiles/tasks.sh"
 source "$HOME/.local/lib/dotfiles/pkgbuilds.sh"
 
-# queue LABEL TOOL FUNCTION: a step, when TOOL is installed. The steps run at once
-# (tasks.sh); a failing one does not stop the others.
-queue() {
-    command -v "$2" >/dev/null 2>&1 || return 0
-    task "$1" "$3"
-}
+PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
+FAILED=0
+ATTENTION=()
 
 notify() {
     command -v notify-send >/dev/null 2>&1 || return 0
     notify-send --app-name="System update" --icon="$1" --urgency="$2" "$3" "$4" || true
 }
 
-# What needs a look once it is all done, said again at the end.
-attention=()
-
-# "a, b and c".
-listing() {
-    local out="" i=0 x
-    for x in "$@"; do
-        i=$((i + 1))
-        if ((i == 1)); then
-            out=$x
-        elif ((i == $#)); then
-            out+=" and $x"
-        else
-            out+=", $x"
-        fi
-    done
-    printf '%s' "$out"
-}
-
-# changed N: a step updated N things, summed up in the last line.
-changed() {
-    printf '%s\n' "$1" >>"$TASKS_DIR/changed"
-}
-
-# Lines "name<TAB>what" under the section, as the package list shows them: names
-# aligned, the rest dimmed.
-detail_rows() {
-    local -a names=() rest=()
-    local name what width=0 i
-    while IFS=$'\t' read -r name what; do
-        names+=("$name")
-        rest+=("$what")
-        ((${#name} > width)) && width=${#name}
-    done
-    for i in "${!names[@]}"; do
-        task_detail "$(printf '    %-*s  %s%s%s' "$width" "${names[i]}" "$_C_DIM" "${rest[i]}" "$_C_NC")"
-    done
-}
-
-# --- System packages ---------------------------------------------------------
-
-# pacman's stages as the step's changing line (it prints a line per stage without a tty),
-# keeping only warnings, errors and failing hooks.
-pacman_stages() {
-    local line stage="Syncing databases" shown="" hooks=0 count="" done_ops=0
-    task_status "$stage"
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        case $line in
-        "" | "no new news" | " there is nothing to do" | ":: Synchronizing package databases..." | ":: Starting full system upgrade..." | \
-            "resolving dependencies..." | "looking for conflicting packages..." | "checking dependencies..." | \
-            ":: Proceed with installation? [Y/n]"* | " "*" is up to date" | \
-            "Total Installed Size:"* | "Net Upgrade Size:"*) ;;
-        " "*" downloading...")
-            [[ -n "$count" ]] && stage="Downloading $count packages${PACMAN_SIZE:+, $PACMAN_SIZE}"
-            ;;
-        # Without a terminal pacman prints no line per package: this is the whole download.
-        ":: Retrieving packages...")
-            stage="Downloading${count:+ $count packages}${PACMAN_SIZE:+, $PACMAN_SIZE}"
-            ;;
-        "Packages ("*)
-            count=${line#Packages (}
-            count=${count%%)*}
-            ;;
-        "Total Download Size:"*)
-            PACMAN_SIZE=${line#*:}
-            PACMAN_SIZE=${PACMAN_SIZE#"${PACMAN_SIZE%%[![:space:]]*}"}
-            ;;
-        "checking keyring..." | "checking package integrity..." | "loading package files..." | \
-            "checking for file conflicts..." | "checking available disk space...")
-            stage="Checking packages"
-            ;;
-        ":: Processing package changes...") stage="Installing" ;;
-        "upgrading "*... | "installing "*... | "removing "*... | "reinstalling "*... | "downgrading "*...)
-            done_ops=$((done_ops + 1))
-            stage="${line%...}${count:+ ($done_ops/$count)}"
-            stage=${stage^}
-            ;;
-        ":: Running pre-transaction hooks..." | ":: Running post-transaction hooks...")
-            hooks=1
-            stage="Running hooks"
-            ;;
-        "("[0-9]*"/"[0-9]*") "*)
-            if ((hooks)); then
-                stage=${line#*) }
-                stage=${stage%...}
-            fi
-            ;;
-        *)
-            # A hook's own output is noise unless something went wrong.
-            if ! ((hooks)) || grep -qiE 'error|fail' <<<"$line"; then
-                case $line in
-                "warning: "*) printf '%s\n' "${line#warning: }" >>"$TASKS_DIR/pacman.warnings" ;;
-                *) printf '%s\n' "${line#error: }" ;;
-                esac
-            fi
-            ;;
-        esac
-        if [[ "$stage" != "$shown" ]]; then
-            task_status "$stage"
-            shown=$stage
-        fi
-    done
-}
-
-# What pacman changed since line $1 of its log: the count, then a package a line.
-pacman_changes() {
-    local from=$1 what=$2
-    local -a lines
-    mapfile -t lines < <(tail -n "+$((from + 1))" "$PACMAN_LOG" 2>/dev/null |
-        sed -nE 's/.*\[ALPM\] (upgraded|installed|removed|downgraded|reinstalled) ([^ ]+) \((.*)\)$/\1\t\2\t\3/p')
-    if ((${#lines[@]} == 0)); then
-        _log_ok "Up to date${what:+ · $what}"
-        return
+# Run a step if its tool is installed; a failure warns and lets the rest finish.
+run_step() {
+    local label=$1 tool=$2
+    shift 2
+    command -v "$tool" >/dev/null 2>&1 || return 0
+    _log_info "$label"
+    if "$@"; then
+        _log_ok "$label done"
+    else
+        FAILED=$((FAILED + 1))
+        _log_error "$label failed"
     fi
-    local -A counts=()
-    local l verb name ver width=0
-    for l in "${lines[@]}"; do
-        IFS=$'\t' read -r verb name ver <<<"$l"
-        counts[$verb]=$((${counts[$verb]:-0} + 1))
-        ((${#name} > width)) && width=${#name}
-    done
-    local -a said=()
-    for verb in upgraded installed downgraded reinstalled removed; do
-        [[ -n "${counts[$verb]:-}" ]] && said+=("${counts[$verb]} $verb")
-    done
-    changed "${#lines[@]}"
-    _log_ok "$(listing "${said[@]}" | sed 's/upgraded/updated/')${what:+, $what}"
-    # By name; three or more with the same start and the same change are one line.
-    local -A size=() seen=()
-    local key
-    for l in "${lines[@]}"; do
-        IFS=$'\t' read -r verb name ver <<<"$l"
-        key="${name%%-*} $verb $ver"
-        size[$key]=$((${size[$key]:-0} + 1))
-    done
-    local -a names=() vers=()
-    local i
-    width=0
-    while IFS=$'\t' read -r verb name ver; do
-        key="${name%%-*} $verb $ver"
-        if ((size[$key] >= 3)); then
-            [[ -z "${seen[$key]:-}" ]] || continue
-            seen[$key]=1
-            name+=" +$((size[$key] - 1))"
-        fi
-        ver=${ver// -> / → }
-        [[ "$verb" == upgraded ]] || ver="$verb $ver"
-        names+=("$name")
-        vers+=("$ver")
-        ((${#name} > width)) && width=${#name}
-    done < <(printf '%s\n' "${lines[@]}" | sort -t $'\t' -k2,2)
-    for i in "${!names[@]}"; do
-        printf '    %-*s  %s%s%s\n' "$width" "${names[$i]}" "$_C_DIM" "${vers[$i]}" "$_C_NC"
-    done
 }
 
-# --- Local builds ------------------------------------------------------------
-
-# makepkg's and pacman's stages as the step's line; the rest kept in OUT for when it fails.
-build_stages() {
-    local out=$1 line stage="Fetching" shown="Fetching" pkg=""
-    task_status "$stage"
-    while IFS= read -r line || [[ -n "$line" ]]; do
-        printf '%s\n' "$line" >>"$out"
-        case $line in
-        "==> Making package: "*)
-            pkg=${line#==> Making package: }
-            pkg=${pkg%% *}
-            stage="Preparing $pkg"
-            ;;
-        "==> Retrieving sources..." | "  -> Downloading "*) stage="Downloading $pkg" ;;
-        "==> Validating "* | "==> Starting verify()"*) stage="Verifying $pkg" ;;
-        "==> Starting prepare()"*) stage="Preparing $pkg" ;;
-        "==> Starting build()"*) stage="Building $pkg" ;;
-        "==> Starting check()"*) stage="Testing $pkg" ;;
-        "==> Starting package()"* | "==> Creating package"*) stage="Packaging $pkg" ;;
-        "checking keyring..." | "checking package integrity..." | "loading package files..." | \
-            "checking for file conflicts..." | "checking available disk space...") stage="Checking packages" ;;
-        "upgrading "*... | "installing "*... | "reinstalling "*... | "downgrading "*...)
-            stage="${line%...}"
-            stage=${stage^}
-            ;;
-        ":: Running post-transaction hooks...") stage="Running hooks" ;;
-        esac
-        if [[ "$stage" != "$shown" ]]; then
-            task_status "$stage"
-            shown=$stage
-        fi
-    done
-}
-
-# The installed ones of ~/.local/share/pkgbuilds against their makers' newest releases.
-check_builds() {
-    local name installed latest
-    local -a due=() unknown=()
+update_builds() {
+    local name installed latest built=0
     while IFS= read -r name; do
         installed=$(pacman -Q "$name" 2>/dev/null | awk '{ print $2 }') || true
         [[ -n "$installed" ]] || continue
-        latest=$(pkgbuild_latest "$name" 2>/dev/null) || true
-        if [[ -z "$latest" ]]; then
-            unknown+=("$name")
-        elif (($(vercmp "$(pkgbuild_full "$name" "$latest")" "$installed") > 0)); then
-            printf '%s %s %s\n' "$name" "$installed" "$latest" >>"$TASKS_DIR/builds"
-            due+=("$name")
+        latest=$(pkgbuild_latest "$name" 2>/dev/null) || {
+            _log_warn "No newest version found for $name"
+            continue
+        }
+        if (($(vercmp "$(pkgbuild_full "$name" "$latest")" "$installed") > 0)); then
+            pkgbuild_install "$name" "$latest"
+            built=$((built + 1))
         fi
     done < <(pkgbuild_names)
-    if ((${#unknown[@]})); then
-        printf '%s\tno newest version found\n' "${unknown[@]}" | detail_rows
-        _log_warn "No newest version found for ${#unknown[@]}"
-    elif ((${#due[@]})); then
-        _log_ok "${#due[@]} to build"
-    else
-        _log_ok "Up to date"
-    fi
+    ((built)) || _log_ok "Local builds up to date"
 }
 
-build_own() {
-    local rc name latest
-    echo 1 >"$TASKS_DIR/builds.exit"
-    build_stages "$TASKS_DIR/builds.out" < <({
-        rc=0
-        while read -r name _ latest; do
-            LC_ALL=C pkgbuild_install "$name" "$latest" 2>&1 || rc=$?
-        done <"$TASKS_DIR/builds"
-        echo "$rc" >"$TASKS_DIR/builds.exit"
-    } | tee "$_TASK_LOG")
-    rc=$(<"$TASKS_DIR/builds.exit")
-    if [[ "$rc" != 0 ]]; then
-        tail -n 15 "$TASKS_DIR/builds.out"
-        return "$rc"
-    fi
-    pacman_changes "$builds_log_start" "" >"$TASKS_DIR/builds.changes"
-    tail -n +2 "$TASKS_DIR/builds.changes" >>"$_TASK_DETAILS"
-    head -n 1 "$TASKS_DIR/builds.changes"
-}
-
-# --- The steps ---------------------------------------------------------------
-
-# The summary comes last, the packages stay for after the steps. pacman_stages reads in
-# this shell, not in a pipe's: what it finds stays.
-update_system() {
-    local rc
-    echo 1 >"$TASKS_DIR/pacman.exit"
-    pacman_stages < <({
-        rc=0
-        sudo LC_ALL=C pacman -Syu --noconfirm 2>&1 || rc=$?
-        echo "$rc" >"$TASKS_DIR/pacman.exit"
-    } | tee "$_TASK_LOG")
-    rc=$(<"$TASKS_DIR/pacman.exit")
-    if [[ "$rc" != 0 ]]; then
-        return "$rc"
-    fi
-    pacman_changes "$pacman_log_start" "${PACMAN_SIZE:-}" >"$TASKS_DIR/pacman.changes"
-    tail -n +2 "$TASKS_DIR/pacman.changes" >>"$_TASK_DETAILS"
-    head -n 1 "$TASKS_DIR/pacman.changes"
-}
-
-# Zinit and its plugins in parallel (10× faster); what changed comes from the plugins'
-# commits. Own session: an interactive zsh grabs the terminal.
-update_zsh_plugins() {
-    local dir="${XDG_DATA_HOME:-$HOME/.local/share}/zinit" d
-    local -A before=()
-    for d in "$dir/zinit.git" "$dir/plugins/"*/; do
-        d=${d%/}
-        [[ -d "$d/.git" ]] && before[$d]=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
-    done
-    run_captured setsid -w zsh -ic "zinit self-update && zinit update --parallel" || return 1
-    local -a updated=()
-    local now name
-    for d in "${!before[@]}"; do
-        now=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
-        [[ "$now" == "${before[$d]}" ]] && continue
-        name=${d##*/}
-        name=${name%.git}
-        updated+=("${name#*---}"$'\t'"${before[$d]:0:7} → ${now:0:7}")
-    done
-    if ((${#updated[@]})); then
-        printf '%s\n' "${updated[@]}" | sort | detail_rows
-        changed "${#updated[@]}"
-        _log_ok "${#updated[@]} updated"
-    else
-        _log_ok "Up to date"
-    fi
-}
-
-# A lockfile's plugins and their short commits, "name<TAB>commit".
-lock_commits() {
-    jq -r 'to_entries[] | "\(.key)\t\(.value.commit[0:7])"' 2>/dev/null || true
-}
-
-# Lazy's sync log runs to hundreds of lines; the lockfile diff says what moved.
-update_nvim_plugins() {
-    local lock="${XDG_CONFIG_HOME:-$HOME/.config}/nvim/lazy-lock.json" old_lock="" new_lock=""
-    local -a moved
-    [ -f "$lock" ] && old_lock=$(<"$lock")
-    run_captured nvim --headless "+Lazy! sync" +qa || return 1
-    [ -f "$lock" ] || return 0
-    new_lock=$(<"$lock")
-    mapfile -t moved < <(awk -F'\t' 'NR == FNR { old[$1] = $2; next }
-        old[$1] != $2 { print $1 "\t" ($1 in old ? old[$1] " → " $2 : "new") }' \
-        <(lock_commits <<<"$old_lock") <(lock_commits <<<"$new_lock") | sort)
-    if ((${#moved[@]})); then
-        printf '%s\n' "${moved[@]}" | detail_rows
-        changed "${#moved[@]}"
-        _log_ok "${#moved[@]} updated"
-    else
-        _log_ok "Up to date"
-    fi
-}
-
-# Only the check: installing may ask for a password (polkit), so it comes
-# after the steps, in the terminal, when there is something to install.
-check_firmware() {
+update_firmware() {
     fwupdmgr refresh >/dev/null 2>&1 || true
-    local rc=0
-    fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1 || rc=$?
-    if [ "$rc" -eq 0 ]; then
-        touch "$TASKS_DIR/firmware"
-        _log_warn "Updates to install"
+    if fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
+        fwupdmgr update -y
     else
-        _log_ok "Up to date"
+        _log_ok "Firmware up to date"
     fi
 }
 
-# What there is to update is asked first: the update itself does not say it
-# plainly without a terminal.
-update_flatpak() {
-    local -a apps
-    mapfile -t apps < <(flatpak remote-ls --updates --columns=name 2>/dev/null | sed '/^$/d' || true)
-    run_captured flatpak update -y --noninteractive || return 1
-    printf '%s\n' "$OUT"
-    if ((${#apps[@]})); then
-        printf '%s\n' "${apps[@]}" | detail_rows
-        changed "${#apps[@]}"
-        _log_ok "${#apps[@]} updated"
-    else
-        _log_ok "Up to date"
-    fi
+update_zsh() {
+    local zinit="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
+    [[ -d "$zinit" ]] || return 0
+    setsid -w zsh -ic "zinit self-update && zinit update --parallel"
 }
 
-# The installer's Claude Code updates itself too; here it does not wait for a start.
-update_claude() {
-    run_captured claude update || return 1
-    printf '%s\n' "$OUT"
-    local moved
-    moved=$(sed -nE 's/.*Successfully updated from ([^ ]+) to version ([^ ]+).*/\1 → \2/p' <<<"$OUT")
-    if [[ -n "$moved" ]]; then
-        changed 1
-        _log_ok "Updated · $moved"
-    else
-        _log_ok "Up to date"
-    fi
-}
-
-update_tldr() {
-    run_captured tldr --update || return 1
-    printf '%s\n' "$OUT"
-    _log_ok "Up to date"
-}
-
-# "Updated ruff v0.6.1 -> v0.6.2" for each tool that moved.
-update_uv_tools() {
-    run_captured uv tool upgrade --all || return 1
-    printf '%s\n' "$OUT"
-    local -a moved
-    mapfile -t moved < <(sed -nE 's/^Updated ([^ ]+) v?([^ ]+) -> v?([^ ]+).*/\1\t\2 → \3/p' <<<"$OUT")
-    if ((${#moved[@]})); then
-        printf '%s\n' "${moved[@]}" | detail_rows
-        changed "${#moved[@]}"
-        _log_ok "${#moved[@]} updated"
-    else
-        _log_ok "Up to date"
-    fi
-}
-
-# Merges what pacdiff can do alone, then lists what needs a human.
 check_pacnew() {
     yes s | pacdiff -s >/dev/null 2>&1 || true
-    local -a files
+    local -a files=()
     mapfile -t files < <(pacdiff -o 2>/dev/null || true)
     ((${#files[@]})) || return 0
     local f
     for f in "${files[@]}"; do
-        attention+=("$f to merge: DIFFPROG=\"nvim -d\" pacdiff -s")
+        ATTENTION+=("$f to merge: DIFFPROG=\"nvim -d\" pacdiff -s")
     done
     notify dialog-warning normal "Config files to merge" "New versions (.pacnew) of:\n$(printf '%s\n' "${files[@]}")"
 }
 
-# --- The run -----------------------------------------------------------------
+check_session() {
+    local units errors
+    units=$(systemctl --user list-units --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | tr '\n' ' ')
+    [[ -z "$units" ]] || ATTENTION+=("Failed user services: ${units% }")
+    if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
+        errors=$(hyprctl configerrors 2>/dev/null | sed '/^[[:space:]]*$/d')
+        [[ -z "$errors" ]] || ATTENTION+=("Hyprland config errors: $(head -n 1 <<<"$errors")")
+    fi
+}
 
-PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
-# The password first, before any heading or spinner, and off the clock.
 if [[ -t 0 ]]; then
     sudo -v || exit 1
 fi
 RUN_START=${EPOCHREALTIME/[.,]/}
 
 pacman_log_start=0
-if [ -f "$PACMAN_LOG" ]; then
-    pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
-fi
+[[ -f "$PACMAN_LOG" ]] && pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
 
-task "System packages" update_system
-queue "Local builds" makepkg check_builds
-queue "Flatpak apps" flatpak update_flatpak
-queue "Firmware" fwupdmgr check_firmware
-queue "tldr pages" tldr update_tldr
-queue "Zsh plugins" zsh update_zsh_plugins
-queue "Claude Code" claude update_claude
-queue "uv tools" uv update_uv_tools
-queue "Neovim plugins" nvim update_nvim_plugins
+_log_info "System packages"
+pacman_rc=0
+sudo pacman -Syu --noconfirm || {
+    pacman_rc=$?
+    FAILED=$((FAILED + 1))
+    _log_error "pacman failed (exit $pacman_rc)"
+}
 
-run_tasks "Update"
-
-rc=$(<"$TASKS_DIR/pacman.exit")
-if [[ -f "$TASKS_DIR/pacman.warnings" ]]; then
-    while IFS= read -r line; do
-        _log_warn "$line"
-    done <"$TASKS_DIR/pacman.warnings"
-fi
-
-# Building needs pacman's lock, so it comes after the steps.
-if [[ "$rc" == 0 && -s "$TASKS_DIR/builds" ]]; then
-    [[ -t 0 ]] && { sudo -v || exit 1; }
-    builds_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
-    task "Local builds" build_own
-    run_tasks "Build"
-fi
-
-if [ -f "$TASKS_DIR/firmware" ]; then
-    _log_info "Firmware"
-    fwupdmgr update -y || true
-fi
+((pacman_rc != 0)) || run_step "Local builds" makepkg update_builds
+run_step "Flatpak apps" flatpak flatpak update -y --noninteractive
+run_step "Firmware" fwupdmgr update_firmware
+run_step "Zsh plugins" zsh update_zsh
+run_step "Neovim plugins" nvim nvim --headless "+Lazy! sync" +qa
+run_step "Claude Code" claude claude update
+run_step "uv tools" uv uv tool upgrade --all
+run_step "tldr pages" tldr tldr --update
 
 command -v pacdiff >/dev/null 2>&1 && check_pacnew
-
-# Whether the features still work with what was just installed.
-if command -v desktop-check >/dev/null 2>&1 && ! check_out=$(desktop-check 2>&1); then
-    mapfile -t broken < <(sed -n 's/^  ⚠ //p' <<<"$check_out")
-    attention+=("${broken[@]}")
-    notify dialog-warning critical "Something stopped working" "$(printf '%s\n' "${broken[@]}")"
-fi
+check_session
 
 reboot_reasons=()
-if [ ! -d "/usr/lib/modules/$(uname -r)" ]; then
-    reboot_reasons+=("the running kernel $(uname -r) is gone")
-fi
-if [ -f "$PACMAN_LOG" ] && [ "$pacman_log_start" -gt 0 ]; then
-    upgraded_critical=$(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
+[[ -d "/usr/lib/modules/$(uname -r)" ]] || reboot_reasons+=("running kernel $(uname -r) was replaced")
+if [[ -f "$PACMAN_LOG" ]] && ((pacman_log_start > 0)); then
+    upgraded=$(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
         grep -E "\[ALPM\] upgraded (linux|linux-zen|linux-lts|linux-firmware|nvidia|nvidia-dkms|nvidia-open|nvidia-open-dkms|nvidia-utils|mesa|systemd|glibc|amd-ucode|intel-ucode) \(" |
-        sed -E 's/.*upgraded ([^ ]+) .*/\1/' |
-        sort -u |
-        tr '\n' ' ' || true)
-    if [ -n "$upgraded_critical" ]; then
-        read -ra critical <<<"$upgraded_critical"
-        # A kernel gone says linux already.
-        [[ -d "/usr/lib/modules/$(uname -r)" ]] || mapfile -t critical < <(printf '%s\n' "${critical[@]}" | grep -vxE 'linux(-zen|-lts)?' || true)
-        ((${#critical[@]} == 0)) || reboot_reasons+=("$(listing "${critical[@]}") updated")
+        sed -E 's/.*upgraded ([^ ]+) .*/\1/' | sort -u | tr '\n' ' ' || true)
+    if [[ -n "$upgraded" ]]; then
+        read -ra critical <<<"$upgraded"
+        reboot_reasons+=("$(_join ", " "${critical[@]}") updated")
     fi
 fi
+
 if ((${#reboot_reasons[@]})); then
-    attention+=("Restart: $(_join "; " "${reboot_reasons[@]}")")
+    ATTENTION+=("Restart: $(_join "; " "${reboot_reasons[@]}")")
     notify system-reboot critical "Reboot recommended" "$(printf '%s\n' "${reboot_reasons[@]}")"
 else
     notify archlinux normal "Update complete" "The system is up to date"
 fi
 
-tasks_attention "${attention[@]}"
-
-# What the steps changed, the lists being under their sections.
-total=0
-[[ ! -f "$TASKS_DIR/changed" ]] || total=$(awk '{ n += $1 } END { print n }' "$TASKS_DIR/changed")
-done_line="Up to date"
-((total == 0)) || done_line="$total updated"
-elapsed=$(_task_time $((${EPOCHREALTIME/[.,]/} - RUN_START)))
-if ((TASKS_FAILED)); then
-    printf '\n%s✗ Updated in %s, %d step(s) failed%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$TASKS_FAILED" "$_C_NC"
-else
-    _log_total "$done_line" "$elapsed"
+if ((${#ATTENTION[@]})); then
+    _log_info "Needs you"
+    for item in "${ATTENTION[@]}"; do
+        _log_warn "$item"
+    done
 fi
-# A failed step has said where already.
-((TASKS_FAILED)) || printf '%sAll it printed: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"
 
-exit "$rc"
+elapsed=$(_elapsed "$RUN_START")
+if ((FAILED)); then
+    printf '\n%s✗ Finished in %s (%d step(s) failed)%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$FAILED" "$_C_NC"
+else
+    _log_total "System updated" "$elapsed"
+fi
+
+exit "$pacman_rc"

@@ -7,22 +7,22 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
 
-// One search field over the lists (LauncherPane): apps (with settings and files), open
-// windows, emoji, clipboard, keys, settings and power; Backspace in the empty field goes back to the apps.
+// One search field over the lists (LauncherPane): apps (with settings and files),
+// theme switcher, clipboard, emoji, keys, settings and power; Backspace in the empty field goes back to the apps.
 StandbyWindow {
 	id: root
 
 	property string scope: "apps"
-	readonly property var panes: ({ apps: apps, windows: windows, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings, power: power })
+	readonly property var panes: ({ apps: apps, theme: themePane, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings, power: power })
 	readonly property var pane: panes[scope]
-	readonly property var lists: ["apps", "windows", "clipboard", "emoji", "keys", "settings", "power"]
+	readonly property var lists: ["apps", "theme", "clipboard", "emoji", "keys", "settings", "power"]
 
 	readonly property bool shown: Panels.active === "launcher"
 	property real progress: 0
 	readonly property bool animating: modalAnim.running
 
 	open: shown || progress > 0
-	backdropOpacity: progress
+	backdropOpacity: scope === "theme" ? progress * 0.25 : progress
 	backdropEnabled: shown
 	onBackdropPressed: Panels.close("launcher")
 	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -45,11 +45,9 @@ StandbyWindow {
 		modalAnim.start();
 	}
 	onProgressChanged: {
-		if (progress === 0) {
-			root.pane.afterClose();
+		if (progress === 0)
 			// The empty list is made off screen: making it while opening dropped frames.
 			search.clear();
-		}
 	}
 
 	NumberAnimation {
@@ -256,8 +254,6 @@ StandbyWindow {
 										Panels.close("launcher");
 								} else if (ctrl && key === Qt.Key_R) {
 									if (!held) root.pane.resetValue();
-								} else if (ctrl && key === Qt.Key_E) {
-									if (!held) root.pane.editValue();
 								} else if (key === Qt.Key_Delete && input.cursorPosition === input.text.length) {
 									if (!held) root.pane.removeValue();
 								} else
@@ -355,13 +351,6 @@ StandbyWindow {
 						settingsPane: settings
 					}
 
-					WindowsPane {
-						id: windows
-						anchors.fill: parent
-						visible: root.scope === "windows"
-						query: visible ? search.text : ""
-					}
-
 					EmojiPane {
 						id: emoji
 						anchors.fill: parent
@@ -399,6 +388,52 @@ StandbyWindow {
 						onOnBrightnessChanged: if (!onBrightness) briAdjusted = false
 						onBriAdjustedChanged: Brightness.hold("settings", briAdjusted)
 						Component.onDestruction: Brightness.hold("settings", false)
+					}
+
+					// Omarchy-style live theme switcher (home/.config/ui/themes/*.toml via apply-ui).
+					LauncherPane {
+						id: themePane
+						anchors.fill: parent
+						visible: root.scope === "theme"
+						query: visible ? search.text : ""
+						view: themeList
+						icon: "palette"
+						placeholder: "Switch theme…"
+						error: Settings.lastError
+						onQueryChanged: themeList.reset()
+						function opened(): void {
+							Settings.lastError = "";
+							Settings.refresh();
+							Theme.refreshWallpapers();
+							themeList.rewind();
+						}
+						function wallpaperThumb(stem: string): string {
+							if (!stem)
+								return "";
+							var found = Theme.wallpapers.find(p => p.replace(/^.*\//, "").replace(/\.[^.]*$/, "") === stem);
+							return found ? "file://" + found.split("/").map(encodeURIComponent).join("/") : "";
+						}
+
+						ResultList {
+							id: themeList
+							anchors.fill: parent
+							emptyText: "No themes found"
+							items: Search.rank(Settings.uiChoices["theme.name"] ?? [], t => Search.matchScore([[t.label, 0], [t.value, 4]], themePane.query)).map(t => {
+								var active = t.value === Theme.ui.theme.name;
+								return {
+									label: t.label,
+									subtitle: active ? "Active" : "",
+									accent: active,
+									thumb: themePane.wallpaperThumb(t.wallpaper ?? ""),
+									lineIcon: active ? "check" : "palette",
+									palette: t.palette,
+									run: () => {
+										Settings.applyTheme(t.value);
+										return false;
+									}
+								};
+							})
+						}
 					}
 
 					// Session commands (lock, suspend, log out, reboot, power off).

@@ -5,12 +5,6 @@ local workspaces = require("hyprland.workspaces")
 
 local M = {}
 
--- Keys changed in the shell's keys list (SUPER + /), from ~/.config/hypr/keys.lua:
--- { ["Windows: Close window"] = { mods = "ALT", key = "W" } }; with no key (a line
--- of several, 1..9 or H J K L) only the modifiers change, `off` removes the bind,
--- `run` makes a new one under "Custom: name".
-local moved = util.load_table("hypr/keys.lua")
-
 -- The keys list shows the binds in this order, as "Section: what it does";
 -- same description and modifiers share one line.
 local function section(name)
@@ -19,17 +13,6 @@ local function section(name)
 		opts.description = name .. ": " .. desc
 		if opts.repeating == nil then
 			opts.repeating = false
-		end
-		local to = moved[opts.description]
-		if type(to) == "table" and to.off then
-			return
-		end
-		if type(to) == "table" and type(to.mods) == "string" then
-			local key = to.key or keys:match("([^%s+]+)%s*$")
-			if not key or key == "" then
-				return
-			end
-			keys = to.mods ~= "" and to.mods .. " + " .. key or key
 		end
 		return hl.bind(keys, action, opts)
 	end
@@ -64,7 +47,7 @@ end
 do
 	-- The launcher's other lists, each straight to it.
 	local bind = section("Launcher")
-	bind("SUPER + O", "Open windows", panel("launcher-windows"))
+	bind("SUPER + CTRL + T", "Theme", panel("launcher-theme"))
 	bind("SUPER + S", "Settings", panel("launcher-settings"))
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
@@ -238,20 +221,6 @@ do
 	end
 end
 
-do
-	local bind = section("Custom")
-	local names = {}
-	for desc, to in pairs(moved) do
-		if type(to) == "table" and type(to.run) == "string" and desc:find("^Custom: ") then
-			table.insert(names, desc)
-		end
-	end
-	table.sort(names)
-	for _, desc in ipairs(names) do
-		bind("", desc:sub(#"Custom: " + 1), exec(moved[desc].run))
-	end
-end
-
 -- Over a fullscreen window the bar hides; the pointer resting 0.2 s at the top edge brings
 -- it back (Panels.qml). Asked here: a strip of the shell's there would take the edge from the app.
 -- Only while some window is fullscreen: the timer stops itself once none is left.
@@ -281,11 +250,5 @@ do
 		watch:set_enabled(true)
 	end)
 end
-
--- The keys list takes new keys in here: none of the binds above, so they reach
--- the shell. A submap needs one bind, on a key no keyboard has.
-hl.define_submap("keycapture", function()
-	hl.bind("XF86Tools", hl.dsp.submap("reset"))
-end)
 
 return M

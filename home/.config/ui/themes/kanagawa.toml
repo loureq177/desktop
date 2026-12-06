@@ -1,0 +1,23 @@
+# Kanagawa Wave.
+name = "Kanagawa"
+wallpaper = "kanagawa"
+accent = "blue"
+
+[colors]
+bg_main = "#1f1f28"
+bg_card = "#2a2a37"
+bg_hover = "#363646"
+border = "#54546d"
+accent_blue = "#7e9cd8"
+accent_purple = "#957fb8"
+accent_green = "#98bb6c"
+teal = "#7aa89f"
+pink = "#d27e99"
+orange = "#ffa066"
+warning = "#e6c384"
+critical = "#e46876"
+text_main = "#dcd7ba"
+text_dim = "#c8c093"
+text_muted = "#727169"
+shadow = "#16161d"
+bg_deep = "#16161d"

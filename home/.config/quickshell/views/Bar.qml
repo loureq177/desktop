@@ -515,7 +515,6 @@ PanelWindow {
 				isActive: Panels.active === "launcher"
 				panel: "launcher"
 				onActivated: Panels.toggle("launcher", "apps")
-				onRightClicked: Panels.toggle("launcher", "windows")
 			}
 
 			Row {

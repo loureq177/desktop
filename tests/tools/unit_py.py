@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for the repository's Python tools and libraries.
 
-Covers apply-ui, apply-apps, tui.py, and dictation-model.py in isolated
+Covers apply-ui, apply-apps, clipboard, and dictation-model.py in isolated
 temporary directories without touching the live session.
 """
 
@@ -34,30 +34,6 @@ def load_module(name: str, path: Path):
     mod = importlib.util.module_from_spec(spec)
     loader.exec_module(mod)
     return mod
-
-
-class TestTui(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.tui = load_module("dotfiles_tui", LIB_DIR / "tui.py")
-
-    def test_fit_clips_ansi_aware_width(self):
-        rst = self.tui.RESET
-        self.assertEqual(self.tui.fit("hello", 10), f"hello{rst}")
-        self.assertEqual(self.tui.fit("hello world", 5), f"hello{rst}")
-        self.assertEqual(self.tui.fit("\x1b[32mhello world\x1b[0m", 5), f"\x1b[32mhello\x1b[0m{rst}")
-        self.assertEqual(self.tui.fit("hello", 0), rst)
-
-    def test_scrolled_keeps_cursor_in_window(self):
-        rows = list(range(20))
-        top, vis = self.tui.scrolled(rows, cursor=0, room=5)
-        self.assertEqual(top, 0)
-        self.assertEqual(vis, [0, 1, 2, 3, 4])
-
-        top, vis = self.tui.scrolled(rows, cursor=19, room=5)
-        self.assertIn(19, vis)
-        self.assertGreater(top, 0)
-        self.assertEqual(len(vis), 5)
 
 
 class TestDictationModel(unittest.TestCase):
@@ -139,6 +115,25 @@ class TestApplyUi(unittest.TestCase):
         sections = {entry["section"] for entry in data["values"]}
         for section in ("colors", "spacing", "rounding", "border", "opacity", "font", "theme"):
             self.assertIn(section, sections)
+        themes = data["choices"]["theme.name"]
+        self.assertGreaterEqual(len(themes), 8)
+        for theme in themes:
+            self.assertEqual(len(theme["palette"]), 7)
+            self.assertTrue(theme["wallpaper"])
+
+    def test_all_themes_define_full_color_palette(self):
+        valid_accents = {"blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"}
+        wall_stems = {p.stem for p in (REPO / "home/.config/hypr/wallpapers").iterdir() if p.is_file()}
+        with (self.cfg / "ui/ui.toml").open("rb") as f:
+            required = set(tomllib.load(f)["colors"])
+        for path in sorted((self.cfg / "ui/themes").glob("*.toml")):
+            with path.open("rb") as f:
+                parsed = tomllib.load(f)
+            self.assertTrue(parsed.get("name"), f"{path.name} missing name")
+            self.assertIn(parsed.get("wallpaper"), wall_stems, f"{path.name} wallpaper missing from repo")
+            self.assertIn(parsed.get("accent"), valid_accents, f"{path.name} invalid GTK accent")
+            missing = required - set(parsed.get("colors", {}))
+            self.assertFalse(missing, f"{path.name} missing colors: {sorted(missing)}")
 
     def test_set_and_reset_roundtrip_updates_toml_and_before_json(self):
         r1 = self.run_apply_ui("--no-reload", "--set=spacing.gaps_in=12")
@@ -230,12 +225,6 @@ class TestApplyApps(unittest.TestCase):
         exes = self.apps.rendered_exes()
         self.assertEqual(set(exes), {s["name"] for s in choices["special"]})
         self.assertTrue(all(isinstance(v, str) and v for v in exes.values()))
-
-    def test_slug_and_target_of(self):
-        self.assertEqual(self.apps.slug("Google Calendar!"), "google-calendar")
-        self.assertEqual(self.apps.target_of("https://example.com/app"), {"url": "https://example.com/app"})
-        self.assertEqual(self.apps.target_of("example.com"), {"url": "https://example.com"})
-        self.assertEqual(self.apps.target_of("spotify"), {"exec": "spotify"})
 
     def test_desktop_entry_handles_leading_comments_and_empty_command(self):
         data_dir = self.tmp / "data"

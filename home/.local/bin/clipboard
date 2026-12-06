@@ -39,15 +39,11 @@ def delete_id(entry_id: str) -> None:
 
 
 def insert(entry_id: str, mime: str = "") -> int:
-    if entry_id == "-":
-        data = sys.stdin.buffer.read()
-    else:
-        res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
-        if res.returncode != 0:
-            return 0
-        data = res.stdout
+    res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+    if res.returncode != 0:
+        return 0
     cmd = ["wl-copy", "--type", mime] if mime else ["wl-copy"]
-    if subprocess.run(cmd, input=data).returncode != 0:
+    if subprocess.run(cmd, input=res.stdout).returncode != 0:
         return 0
     time.sleep(0.05)
     # Terminals paste the primary selection on Shift+Insert, the clipboard on Ctrl+Shift+V.
@@ -76,20 +72,10 @@ def type_text(text: str) -> int:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        sys.exit("usage: clipboard snippets|decode|replace|delete|insert|type ...")
+        sys.exit("usage: clipboard snippets|delete|insert|type ...")
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "snippets" and args:
         print(json.dumps(snippets(Path(args[0]), args[1:])))
-    elif cmd == "decode" and len(args) == 2:
-        res = subprocess.run(["cliphist", "decode", args[0]], capture_output=True)
-        if res.returncode != 0:
-            return res.returncode
-        Path(args[1]).write_bytes(res.stdout)
-    elif cmd == "replace" and len(args) == 1:
-        res = subprocess.run(["cliphist", "-max-items", "100", "store"], input=sys.stdin.buffer.read())
-        if res.returncode != 0:
-            return res.returncode
-        delete_id(args[0])
     elif cmd == "delete" and len(args) == 1:
         delete_id(args[0])
     elif cmd == "insert" and len(args) in (1, 2):

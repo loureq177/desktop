@@ -1,7 +1,7 @@
 .pragma library
 
 // Shared serializer/parser for the flat Lua tables Quickshell writes for Hyprland
-// (keys.lua, displays.lua, settings.lua).
+// (displays.lua, settings.lua).
 
 function quote(text) {
 	return '"' + String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';

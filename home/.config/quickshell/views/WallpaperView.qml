@@ -120,10 +120,10 @@ Variants {
 			height: 120
 			z: 2
 			gradient: Gradient {
-				GradientStop { position: 0.0; color: Theme.alpha(Theme.bgMain, 0.34) }
-				GradientStop { position: 0.25; color: Theme.alpha(Theme.bgMain, 0.24) }
-				GradientStop { position: 0.5; color: Theme.alpha(Theme.bgMain, 0.115) }
-				GradientStop { position: 0.75; color: Theme.alpha(Theme.bgMain, 0.035) }
+				GradientStop { position: 0.0; color: Theme.alpha(Theme.scrimColor, 0.34) }
+				GradientStop { position: 0.25; color: Theme.alpha(Theme.scrimColor, 0.24) }
+				GradientStop { position: 0.5; color: Theme.alpha(Theme.scrimColor, 0.115) }
+				GradientStop { position: 0.75; color: Theme.alpha(Theme.scrimColor, 0.035) }
 				GradientStop { position: 1.0; color: "transparent" }
 			}
 		}

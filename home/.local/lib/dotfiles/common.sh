@@ -9,16 +9,16 @@ if [[ -t 1 ]]; then
     # shellcheck source=/dev/null
     [[ -r "$_ui_sh" ]] && source "$_ui_sh"
     if [[ -n "${UI_ACCENT_BLUE:-}" ]]; then
-        _C_BLUE=$(_ui_rgb "$UI_ACCENT_BLUE") _C_PURPLE=$(_ui_rgb "$UI_ACCENT_PURPLE")
+        _C_BLUE=$(_ui_rgb "$UI_ACCENT_BLUE")
         _C_RED=$(_ui_rgb "$UI_CRITICAL")
         _C_YELLOW=$(_ui_rgb "${UI_WARNING:-d29922}") _C_DIM=$(_ui_rgb "$UI_TEXT_DIM")
     else
-        _C_BLUE=$'\033[0;34m' _C_PURPLE=$'\033[0;35m'
+        _C_BLUE=$'\033[0;34m'
         _C_RED=$'\033[0;31m' _C_YELLOW=$'\033[0;33m' _C_DIM=$'\033[2m'
     fi
     _C_BOLD=$'\033[1m' _C_NC=$'\033[0m'
 else
-    _C_BLUE="" _C_PURPLE="" _C_YELLOW="" _C_RED="" _C_DIM="" _C_BOLD="" _C_NC=""
+    _C_BLUE="" _C_YELLOW="" _C_RED="" _C_DIM="" _C_BOLD="" _C_NC=""
 fi
 
 # _ui_mix K N: the colour K/N of the way from the theme's blue to its purple.
@@ -68,16 +68,14 @@ _join() {
 # The names in a package list: one a line, blank lines and # comments skipped.
 pkglist() { sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" | grep -vE '^(#|$)' || true; }
 
-# run_captured CMD...: run with output held back, stripped of colour codes, in
-# $OUT (exit status in $RC). A failure prints the whole output and returns 1.
-run_captured() {
-    RC=0
-    OUT=$("$@" 2>&1 </dev/null) || RC=$?
-    OUT=$(printf '%s' "$OUT" | sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g')
-    [ "$RC" -eq 0 ] && return 0
-    [ -z "$OUT" ] || printf '%s\n' "$OUT"
-    _log_error "Failed (exit $RC): $1"
-    return 1
+# _elapsed START_US: "0.4s", "12.3s", "2m 05s" since a locale-safe EPOCHREALTIME snapshot.
+_elapsed() {
+    local ds=$(((${EPOCHREALTIME/[.,]/} - $1) / 100000))
+    if ((ds < 600)); then
+        printf '%d.%ds' $((ds / 10)) $((ds % 10))
+    else
+        printf '%dm %02ds' $((ds / 600)) $((ds / 10 % 60))
+    fi
 }
 
 # run_if TOOL CMD...: runs CMD when TOOL is installed, output dropped, for two

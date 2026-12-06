@@ -108,7 +108,6 @@ hl.on("hyprland.start", function()
 			.. "; systemctl --user reset-failed; systemctl --user restart hyprland-session.target'",
 		"~/.local/bin/apply-ui --gtk",
 		"~/.local/bin/wallpaper init",
-		"sh -c '[ -f ~/.config/cloud-drive/pending ] && exec ~/.local/bin/cloud-drive add --pending'",
 	}
 	if apps.browser.exec == "firefox" then
 		table.insert(cmds, "sh -c '[ -x ~/.local/bin/firefox-apply ] && ~/.local/bin/firefox-apply'")

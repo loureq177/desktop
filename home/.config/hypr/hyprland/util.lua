@@ -81,19 +81,4 @@ function M.focus_dim(on)
 	end
 end
 
--- Arms the keycapture submap for 30 s so a lost focus cannot trap the keyboard.
-local keycapture_seq = 0
-function M.keycapture(on)
-	keycapture_seq = keycapture_seq + 1
-	local seq = keycapture_seq
-	hl.dispatch(hl.dsp.submap(on and "keycapture" or "reset"))
-	if on then
-		hl.timer(function()
-			if keycapture_seq == seq and hl.get_current_submap() == "keycapture" then
-				hl.dispatch(hl.dsp.submap("reset"))
-			end
-		end, { timeout = 30000, type = "oneshot" })
-	end
-end
-
 return M

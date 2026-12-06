@@ -7,19 +7,16 @@ cd "$(dirname "${BASH_SOURCE[0]:-$0}")"
 source home/.local/lib/dotfiles/common.sh
 
 NO_UPGRADE=0
-PICK=0
 DEFAULTS=0
 DOTFILES=1
 for arg in "$@"; do
     case "$arg" in
     --no-upgrade) NO_UPGRADE=1 ;;
-    --pick) PICK=1 ;;
     --defaults) DEFAULTS=1 ;;
     --no-dotfiles) DOTFILES=0 ;;
     -h | --help)
-        echo "Usage: $0 [--no-upgrade] [--pick | --defaults] [--no-dotfiles]"
-        echo "  --pick         ask for the browser and the apps again"
-        echo "  --defaults     the standard ones, without asking"
+        echo "Usage: $0 [--no-upgrade] [--defaults] [--no-dotfiles]"
+        echo "  --defaults     reset apps.toml to the standard set, skip confirmation"
         echo "  --no-dotfiles  leave out .files (zsh, Ghostty, nvim and the terminal tools)"
         exit 0
         ;;
@@ -48,14 +45,12 @@ show_plan() {
     printf '    · home/ linked into ~, its services enabled\n'
     printf '    · /etc: the session and autologin on tty1, zram, sysctl hardening, lock screen PAM\n'
     printf '\n%s  Up to you:\n' "$dim"
-    printf '    · browser and special workspaces: asked next, unless already answered\n'
+    printf '    · browser and special workspaces: edit ~/.config/apps/apps.toml and run apply-apps\n'
     printf '    · .files: zsh, Ghostty, nvim and the terminal tools (--no-dotfiles leaves it out)\n'
-    printf '    · the speech model for dictation, about 150 MB, if the download works\n'
-    printf '    · a cloud drive as a folder (Google Drive, OneDrive...): asked next, signed in to at the first start\n%s' "$nc"
+    printf '    · the speech model for dictation, about 150 MB, if the download works\n%s' "$nc"
     printf '\n  Enter starts, Ctrl+C stops.'
     read -r _
 }
-needs_pick() { [ "$PICK" -eq 1 ] || [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" ]; }
 
 if [ -t 0 ] && [ "$DEFAULTS" -eq 0 ]; then
     show_plan
@@ -73,17 +68,10 @@ if [ -t 0 ]; then
     trap 'pkill -P "$sudo_keepalive" 2>/dev/null || true; kill "$sudo_keepalive" 2>/dev/null || true' EXIT
 fi
 
-# Asked once, the answers kept in ~/.config/apps/apps.toml; with no terminal to
-# ask in, the standard set. apply-apps is Python, which a bare Arch may not have yet.
-if needs_pick; then
-    command -v python3 &>/dev/null || sudo pacman -S --noconfirm --needed python
-    if [ "$DEFAULTS" -eq 0 ] && [ -t 0 ]; then
-        home/.local/bin/apply-apps --pick --no-reload
-        # Only the question: the sign-in needs a browser, so the session's first start has it.
-        home/.local/bin/cloud-drive add --later || true
-    else
-        home/.local/bin/apply-apps --defaults --no-reload
-    fi
+# Ensure ~/.config/apps/apps.toml exists (or reset on --defaults). apply-apps is Python.
+command -v python3 &>/dev/null || sudo pacman -S --noconfirm --needed python
+if [ "$DEFAULTS" -eq 1 ] || [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" ]; then
+    home/.local/bin/apply-apps --defaults --no-reload
 fi
 
 system=(--user "$USER")
@@ -95,10 +83,5 @@ sudo env XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" install/system.sh "
 user=()
 [ "$DOTFILES" -eq 1 ] || user+=(--no-dotfiles)
 install/user.sh "${user[@]}"
-
-# Run from a session, the browser is there: the cloud drive picked above signs in now.
-if [ -n "${WAYLAND_DISPLAY:-}" ] && [ -t 0 ]; then
-    ~/.local/bin/cloud-drive add --pending || _log_warn "The cloud drive is not added: /Add cloud drive in the launcher."
-fi
 
 _log_ok "Desktop installed. Reboot, or log in on tty1."

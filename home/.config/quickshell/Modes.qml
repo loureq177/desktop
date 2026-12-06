@@ -27,15 +27,7 @@ Singleton {
 	// Nothing tells when, so it is looked for only during a call.
 	property bool camera: false
 	readonly property bool inCall: Audio.micInUse || sharing
-	// The launcher's list of windows captures them, which is no sharing. Hyprland calls a
-	// capture over half a second after its last frame, so that long past the list too.
-	readonly property bool listingWindows: windowsOpen || windowsLeft.running
-	readonly property bool windowsOpen: Panels.active === "launcher" && Panels.mode === "windows"
-	onWindowsOpenChanged: {
-		if (!windowsOpen)
-			windowsLeft.restart();
-	}
-	readonly property bool capturing: screencasts > 0 && !listingWindows
+	readonly property bool capturing: screencasts > 0
 	onCapturingChanged: {
 		if (!capturing) {
 			shareGap.restart();
@@ -231,11 +223,6 @@ Singleton {
 			seen = code === 0 ? seen + 1 : 0;
 			root.camera = root.inCall && seen >= 2;
 		}
-	}
-
-	Timer {
-		id: windowsLeft
-		interval: 600
 	}
 
 	FileView {

@@ -329,6 +329,7 @@ LauncherPane {
 					lineIcon: c.thumb || c.swatch ? "" : c.value === pane.editing.value ? "check" : "",
 					thumb: c.thumb,
 					swatch: c.swatch,
+					palette: c.palette,
 					run: () => {
 						pane.pick(c.value);
 						return false;

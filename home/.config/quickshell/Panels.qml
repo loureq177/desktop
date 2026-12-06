@@ -78,7 +78,7 @@ Singleton {
 
 	// What Hyprland's binds press (hl.dsp.global): `qs ipc` would start a process each time, 45 ms.
 	Variants {
-		model: ["launcher-apps", "launcher-settings", "launcher-emoji", "launcher-clipboard", "launcher-keys", "launcher-windows", "launcher-power", "actions", "weather", "notifications", "bar-peek"]
+		model: ["launcher-apps", "launcher-theme", "launcher-settings", "launcher-emoji", "launcher-clipboard", "launcher-keys", "launcher-power", "actions", "weather", "notifications", "bar-peek"]
 
 		GlobalShortcut {
 			required property string modelData

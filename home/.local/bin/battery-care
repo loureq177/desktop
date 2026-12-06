@@ -15,7 +15,7 @@ esac
 exec 200>"$RUN_DIR/battery_care.lock"
 flock -w 2 200 || exit 0
 
-dev="$(upower -e 2>/dev/null | grep -m1 '/battery_' || true)"
+dev="$(grep -m1 '/battery_' < <(upower -e 2>/dev/null) || true)"
 
 # "b true" -> "true"
 prop() { busctl get-property --system "$DEST" "$dev" "$IFACE" "$1" 2>/dev/null | awk '{print $2}'; }

@@ -534,6 +534,11 @@ Singleton {
 		return undefined;
 	}
 
+	function applyTheme(name: string): void {
+		lastError = "";
+		uiApply.run(["--set=theme.name=" + name]);
+	}
+
 	function set(e: var, value: var): void {
 		root.lastError = "";
 		if (value === undefined || String(value) === String(e.value))

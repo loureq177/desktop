@@ -1,0 +1,23 @@
+# Matte Black, high-contrast minimal dark.
+name = "Matte Black"
+wallpaper = "black"
+accent = "orange"
+
+[colors]
+bg_main = "#121212"
+bg_card = "#1c1c1c"
+bg_hover = "#262626"
+border = "#333333"
+accent_blue = "#e68e0d"
+accent_purple = "#d35f5f"
+accent_green = "#81b29a"
+teal = "#7eb2b1"
+pink = "#e07a5f"
+orange = "#f4a261"
+warning = "#f4d35e"
+critical = "#e63946"
+text_main = "#eaeaea"
+text_dim = "#a0a0a0"
+text_muted = "#666666"
+shadow = "#080808"
+bg_deep = "#080808"

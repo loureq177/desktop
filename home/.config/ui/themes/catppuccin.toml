@@ -1,5 +1,7 @@
 # Catppuccin Mocha.
 name = "Catppuccin"
+wallpaper = "chill-guy"
+accent = "purple"
 
 [colors]
 bg_main = "#1e1e2e"

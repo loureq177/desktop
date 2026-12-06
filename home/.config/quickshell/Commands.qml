@@ -109,7 +109,7 @@ Singleton {
 		{ id: "wifi", group: "connections", name: "Wi-Fi", icon: "wifi", keywords: "wifi internet", run: () => open("actions", "wifi") },
 		{ id: "bluetooth", group: "connections", name: "Bluetooth", icon: "bluetooth", keywords: "headphones", run: () => open("actions", "bluetooth") },
 
-		{ id: "windows", group: "system", bind: "Launcher: Open windows", name: "Open windows", icon: "app-window", keywords: "overview apps switcher running", run: () => open("launcher", "windows") },
+		{ id: "theme", group: "system", bind: "Launcher: Theme", name: "Theme", desc: "Switch colors across the desktop", icon: "palette", keywords: "colors palette appearance style omarchy", run: () => open("launcher", "theme") },
 		{ id: "settings", group: "system", bind: "Launcher: Settings", name: "Settings", icon: "settings", keywords: "config preferences", run: () => open("launcher", "settings") },
 		{ id: "clipboard", group: "system", bind: "Launcher: Clipboard", name: "Clipboard", icon: "clipboard", keywords: "history paste", run: () => open("launcher", "clipboard") },
 		{ id: "emoji", group: "system", bind: "Launcher: Emoji", name: "Emoji", icon: "smile", keywords: "smiley", run: () => open("launcher", "emoji") },
@@ -117,7 +117,6 @@ Singleton {
 		{ id: "actions", group: "system", bind: "System & Tools: Actions", name: "Actions", desc: "Volume, brightness and the switches", icon: "sliders-horizontal", keywords: "quick settings", run: () => open("actions", "") },
 		{ id: "weather", group: "system", bind: "System & Tools: Weather", name: "Weather", icon: "cloud-sun", run: () => open("weather", "") },
 		{ id: "notifications", group: "system", bind: "Notifications: Toggle notification center", name: "Notifications", icon: "bell", run: () => open("notifications", "") },
-		{ id: "cloud-drive", group: "system", name: "Add cloud drive", desc: "Google Drive, OneDrive or Dropbox as a folder", icon: "cloud", keywords: "mount rclone", run: () => terminal("cloud-drive add") },
 		{ id: "sysupdate", group: "system", name: "System update", icon: "package", keywords: "sysupdate", run: () => terminal("sysupdate") },
 		{ id: "sysclean", group: "system", name: "System cleanup", desc: "Caches, orphaned packages, the trash", icon: "trash", keywords: "sysclean", run: () => terminal("sysclean") },
 
