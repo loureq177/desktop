@@ -24,6 +24,8 @@ config.local
 *.local
 home/.config/hypr/wallpapers/*
 !home/.config/hypr/wallpapers/*.webp
+!home/.config/hypr/wallpapers/*.jpg
+!home/.config/hypr/wallpapers/*.png
 
 !**/.local/
 

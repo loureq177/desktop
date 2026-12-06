@@ -363,7 +363,7 @@ listed_packages() {
 @test "the README's line counts are within 10% of the code" {
     # Code: tracked files but tests, dotfiles, data and docs; the shell: its qml, js and shaders.
     local all shell claim
-    all="$(cd "$REPO" && repo_files | grep -vE '^(tests/|\.)|\.(json|webp|png|svg|qsb|md|txt|pgp|list|example)$|^LICENSE$' | xargs -d '\n' cat | wc -l)"
+    all="$(cd "$REPO" && repo_files | grep -vE '^(tests/|\.)|\.(json|webp|png|jpe?g|svg|qsb|md|txt|pgp|list|example)$|^LICENSE$' | xargs -d '\n' cat | wc -l)"
     shell="$(cd "$REPO" && repo_files 'home/.config/quickshell/*.qml' 'home/.config/quickshell/*.js' 'home/.config/quickshell/*.frag' | xargs -d '\n' cat | wc -l)"
     claim="$(grep -oE '~[0-9]+k LOC, ~[0-9]+k of them the shell' "$REPO/README.md")" || fail "README has no '~Nk LOC, ~Mk of them the shell'"
     [[ "$claim" =~ ~([0-9]+)k\ LOC,\ ~([0-9]+)k ]]
