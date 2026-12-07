@@ -155,11 +155,15 @@ LauncherPane {
 
 	// Replaces the old history entry with the edited text as the newest entry.
 	function saveEdited(): void {
-		if (!edited || saver.running || !current)
+		if (!edited || !current)
 			return;
 		edited = false;
-		saver.send([Commands.bin + "clipboard", "replace", current.id], wholeText.text);
 		decodedText = wholeText.text;
+		if (saver.running) {
+			saver.queued = { id: current.id, text: wholeText.text };
+			return;
+		}
+		saver.send([Commands.bin + "clipboard", "replace", current.id], wholeText.text);
 	}
 
 	// Pastes the edited text via stdin (storing it as newest) and drops the old entry.
@@ -247,6 +251,7 @@ LauncherPane {
 	Process {
 		id: saver
 		property string payload: ""
+		property var queued: null
 		stdinEnabled: true
 		function send(cmd: var, text: string): void {
 			payload = text;
@@ -260,6 +265,12 @@ LauncherPane {
 		}
 		onExited: {
 			stdinEnabled = true;
+			if (queued) {
+				var next = queued;
+				queued = null;
+				Qt.callLater(() => send([Commands.bin + "clipboard", "replace", next.id], next.text));
+				return;
+			}
 			if (!pane.visible)
 				return;
 			pane.openNewest = true;
@@ -301,8 +312,11 @@ LauncherPane {
 					}
 				};
 				all.slice(0, 12).forEach(e => pane.want(e));
-				if (!snipper.running && snipper.wanted.length === 0)
-					snipper.then();
+				if (!snipper.running && snipper.wanted.length === 0) {
+					const done = snipper.then;
+					snipper.then = null;
+					done();
+				}
 			}
 		}
 	}

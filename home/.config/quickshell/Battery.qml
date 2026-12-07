@@ -38,12 +38,11 @@ Singleton {
 		return h > 0 ? h + " h " + (m % 60) + " min" : m + " min";
 	}
 
-	// What the battery's tip says: the level, and how long it lasts or takes to fill.
+	// What the battery's tip says: the level, and remaining time when known.
 	readonly property string summary: {
 		var left = duration(device?.timeToEmpty ?? 0), toFull = duration(device?.timeToFull ?? 0);
-		var state = full ? "Full" : charging ? (toFull !== "" ? "Charging, full in " + toFull : "Charging")
-			: status === "Not charging" ? "Plugged in, not charging"
-			: onBattery && left !== "" ? left + " left" : "";
+		var state = full ? "Full" : charging ? (toFull !== "" ? toFull + " to full" : "Charging")
+			: onBattery && left !== "" ? left : "";
 		return [percent + "%", state].filter(t => t !== "").join(" · ");
 	}
 

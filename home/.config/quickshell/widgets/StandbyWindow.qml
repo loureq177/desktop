@@ -74,7 +74,7 @@ PanelWindow {
 			Panels.windowsShown -= 1;
 	}
 
-	// Optional dim backdrop behind panel content (used by DrawerWindow and ModalWindow).
+	// Optional dim backdrop behind panel content (used by drawers and modals).
 	property real backdropOpacity: 0
 	property bool backdropEnabled: false
 	signal backdropPressed()

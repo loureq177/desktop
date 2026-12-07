@@ -36,7 +36,7 @@ compromise on functionality.
     - Memory on the bar above 70%
     - Tray: the apps running in the background (Discord, Steam)
 - **Hyprlock**: password
-- **Theme switcher** in Settings (`SUPER + S` › Theme, or search "Theme" in the
+- **Theme switcher** in Settings (`SUPER + S` › Appearance › Theme, or search "Theme" in the
   launcher): instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
   Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)
   with matching wallpapers via `apply-ui`: the shell, Hyprland, the lock
@@ -45,9 +45,9 @@ compromise on functionality.
 - **Dictation** with Parakeet under `SUPER + D`, Polish and English mixed
 - Battery care, awake-mode, night-light, Focus: notifications held for a time
   you pick (counted down on the bar), the wallpaper off and other windows dimmed
-  (both can be left out in Settings); notifications also held while the screen
+  (both can be toggled in Actions › Focus); notifications also held while the screen
   is shared
-- **Settings** under `SUPER + S`: displays, sound, the look (wallpaper, accent,
+- **Settings** under `SUPER + S`: displays, the look (wallpaper, theme, accent,
   gaps, fonts), the bar, keyboard, mouse and touchpad, sleep; every other
   Hyprland option in Advanced; searchable, changed on the spot, each change
   undone in one place

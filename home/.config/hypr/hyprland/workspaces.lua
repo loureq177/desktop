@@ -7,6 +7,7 @@ local util = require("hyprland.util")
 
 local nowhere = { x = math.huge, y = math.huge }
 local opposite = { left = "right", right = "left" }
+local PARKED_WS = monitors.PARKED_WS
 
 local function row()
 	local out = {}
@@ -51,10 +52,22 @@ local function here()
 	return workspaces, nil
 end
 
+local function taken_ids()
+	local used = {}
+	for _, ws in ipairs(hl.get_workspaces()) do
+		if not ws.special then
+			used[ws.id] = true
+		end
+	end
+	return used
+end
+
 local function max_id(workspaces)
 	local top = 0
 	for _, ws in ipairs(workspaces) do
-		top = math.max(top, ws.id)
+		if ws.id < PARKED_WS then
+			top = math.max(top, ws.id)
+		end
 	end
 	return top
 end
@@ -66,7 +79,12 @@ local function new_last(workspaces)
 	if last ~= nil and last.monitor ~= nil then
 		hl.dispatch(hl.dsp.focus({ monitor = last.monitor.name }))
 	end
-	return max_id(workspaces) + 1
+	local used = taken_ids()
+	local id = max_id(workspaces) + 1
+	while used[id] do
+		id = id + 1
+	end
+	return id
 end
 
 -- A new id before the row's start, or before id `from`: the workspaces from there
@@ -77,8 +95,8 @@ local function new_first(workspaces, from)
 		return 1
 	end
 	local ids = {}
-	for _, ws in ipairs(workspaces) do
-		if ws.id >= free then
+	for _, ws in ipairs(hl.get_workspaces()) do
+		if not ws.special and ws.id >= free and ws.id < PARKED_WS then
 			table.insert(ids, ws.id)
 		end
 	end
@@ -94,12 +112,17 @@ end
 -- A swipe makes a new workspace only past the last; by id (use_r), also before the first: that
 -- from a first with windows, as with the keys, a free id before it, none before the next.
 local swipes_by_id = false
+local syncing = false
 
 local function sync_swipe(depth)
+	if syncing then
+		return
+	end
+	depth = type(depth) == "number" and depth or 0
+	syncing = true
 	local current = hl.get_active_workspace()
-	local workspaces, own, taken = row(), {}, {}
+	local workspaces, own, taken = row(), {}, taken_ids()
 	for _, ws in ipairs(workspaces) do
-		taken[ws.id] = true
 		if current ~= nil and current.monitor ~= nil and ws.monitor ~= nil and ws.monitor.name == current.monitor.name then
 			table.insert(own, ws)
 		end
@@ -111,9 +134,10 @@ local function sync_swipe(depth)
 		for id = 1, first.id - 1 do
 			room = room or not taken[id]
 		end
-		if not room and (depth or 0) < 4 then
+		if not room and depth < 4 then
 			new_first(workspaces, first.id)
-			return sync_swipe((depth or 0) + 1)
+			syncing = false
+			return sync_swipe(depth + 1)
 		end
 		for id = first.id + 1, (second and second.id or 1) - 1 do
 			if not taken[id] then
@@ -126,21 +150,108 @@ local function sync_swipe(depth)
 		swipes_by_id = by_id
 		hl.config({ gestures = { workspace_swipe_use_r = by_id } })
 	end
+	syncing = false
+end
+
+-- Compacts visible workspaces to start from 1 in row order, keeping one free id before the
+-- focused monitor's first workspace when it has windows so left-swipe still creates a new one.
+local function compact()
+	if syncing then
+		return
+	end
+	local workspaces = row()
+	if workspaces[1] == nil then
+		return
+	end
+	syncing = true
+	local current = hl.get_active_workspace()
+	local own_first = nil
+	if current ~= nil and current.monitor ~= nil then
+		for _, ws in ipairs(workspaces) do
+			if ws.monitor ~= nil and ws.monitor.name == current.monitor.name then
+				own_first = ws
+				break
+			end
+		end
+	end
+	local reserve_before = current ~= nil
+		and own_first ~= nil
+		and own_first.id == current.id
+		and own_first.windows > 0
+		and own_first
+		or nil
+	local next_id, moves, used = 1, {}, taken_ids()
+	for _, ws in ipairs(workspaces) do
+		if ws == reserve_before then
+			next_id = next_id + 1
+		end
+		if ws.id ~= next_id then
+			table.insert(moves, { from = ws.id, want = next_id })
+		end
+		next_id = next_id + 1
+	end
+	-- Direct moves first when the target is free (no temp ids in normal downward compaction).
+	local remaining = {}
+	for _, m in ipairs(moves) do
+		if not used[m.want] then
+			used[m.from] = nil
+			used[m.want] = true
+			hl.dispatch(hl.dsp.workspace.change_id({ workspace = m.from, id = m.want }))
+		else
+			table.insert(remaining, m)
+		end
+	end
+	if remaining[1] ~= nil then
+		local needed = {}
+		for _, m in ipairs(remaining) do
+			needed[m.want] = true
+		end
+		local tmp = 500
+		for _, m in ipairs(remaining) do
+			if needed[m.from] then
+				while used[tmp] do
+					tmp = tmp + 1
+				end
+				used[m.from] = nil
+				used[tmp] = true
+				hl.dispatch(hl.dsp.workspace.change_id({ workspace = m.from, id = tmp }))
+				m.from = tmp
+			end
+		end
+		for _, m in ipairs(remaining) do
+			if not used[m.want] then
+				used[m.from] = nil
+				used[m.want] = true
+				hl.dispatch(hl.dsp.workspace.change_id({ workspace = m.from, id = m.want }))
+			end
+		end
+	end
+	syncing = false
+	sync_swipe()
 end
 
 for _, event in ipairs({
 	"workspace.active",
-	"workspace.removed",
-	"workspace.move_to_monitor",
 	"monitor.focused",
-	"monitor.removed",
 	"window.open",
 	"window.destroy",
 	"window.move_to_workspace",
 }) do
-	hl.on(event, sync_swipe)
+	hl.on(event, function()
+		sync_swipe()
+	end)
 end
-sync_swipe()
+for _, event in ipairs({
+	"workspace.removed",
+	"workspace.move_to_monitor",
+	"monitor.removed",
+}) do
+	hl.on(event, function()
+		compact()
+	end)
+end
+monitors.on_change = compact
+compact()
 
 -- Whether Hyprland's focus and swap find a window on that side: a tiled one past `win`'s
 -- edge and level with it. Not from a floating or fullscreen `win`; floating ones never count.
@@ -397,7 +508,15 @@ local function carry(win, dir)
 	local beside = own[i + (dir == "left" and -1 or 1)]
 	local id = beside and beside.id
 	if id == nil and current.windows > 1 then
-		id = dir == "left" and new_first(workspaces, own[1].id) or max_id(workspaces) + 1
+		if dir == "left" then
+			id = new_first(workspaces, own[1].id)
+		else
+			local used = taken_ids()
+			id = max_id(workspaces) + 1
+			while used[id] do
+				id = id + 1
+			end
+		end
 	end
 	if id ~= nil then
 		-- Moved onto a hidden workspace, a dragged window stays unseen once it shows.

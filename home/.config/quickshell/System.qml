@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Bluetooth
 import Quickshell.Io
 import Quickshell.Networking
+import Quickshell.Services.UPower
 import QtQuick
 
 // Hardware and radio state: memory, Wi-Fi/wired network, Bluetooth, and iGPU animation boost.
@@ -44,6 +45,28 @@ Singleton {
 
 	function btName(d): string {
 		return d.name || d.deviceName || d.address;
+	}
+
+	// Battery level in 0..100 for a Bluetooth device (-1 if unknown): BlueZ Battery1 first,
+	// falling back to a matching UPower peripheral (e.g. BLE HID mice/keyboards).
+	function btBattery(d): int {
+		if (!d)
+			return -1;
+		if (d.batteryAvailable && d.battery >= 0)
+			return Math.round(d.battery * 100);
+		var addr = String(d.address ?? "").toLowerCase();
+		var name = btName(d).toLowerCase();
+		for (const u of UPower.devices.values) {
+			if (!u.isPresent || u.isLaptopBattery || u.percentage < 0)
+				continue;
+			var serial = String(u.serial ?? "").toLowerCase();
+			var nativePath = String(u.nativePath ?? "").toLowerCase();
+			var model = String(u.model ?? "").toLowerCase();
+			if ((addr !== "" && (serial === addr || nativePath.includes(addr.replace(/:/g, "_"))))
+				|| (name !== "" && model !== "" && model === name))
+				return Math.round(u.percentage * 100);
+		}
+		return -1;
 	}
 
 	function toggleBt(): void {

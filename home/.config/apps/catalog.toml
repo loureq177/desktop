@@ -1,4 +1,4 @@
-# What `apply-apps --pick` offers: browsers, and per category one app on a special
+# What `apply-apps` renders: browsers, and per category one app on a special
 # workspace (SUPER + SHIFT + its key).
 #
 # An app is a web app (`url`), a terminal program (`term`) or a program of its own

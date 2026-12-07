@@ -72,9 +72,12 @@ Singleton {
 
 	property bool nightLight: false
 	// What the schedule turns it on at (hyprsunset.conf): 5500 K weakest (0%), 2500 K strongest (100%).
+	readonly property int nightLightNeutral: 6000
 	readonly property int nightLightWeakest: 5500
 	readonly property int nightLightStrongest: 2500
+	readonly property int nightLightRampSec: 15
 	property int nightLightKelvin: 4500
+	property int nightLightCurrentKelvin: nightLightNeutral
 	readonly property int nightLightStrength: Math.round((nightLightWeakest - nightLightKelvin) / ((nightLightWeakest - nightLightStrongest) / 100))
 	// Canonical "HH:MM" schedule times (zero-padded); hyprsunset.conf.example's by default.
 	readonly property string defaultNightStart: "20:00"
@@ -84,6 +87,12 @@ Singleton {
 	// hyprsunset reads its schedule only at start, and restarting passes through neutral:
 	// wait until neutral (or restart immediately when already off).
 	property bool reloadPending: false
+	property int rampFrom: nightLightNeutral
+	property int rampTo: nightLightNeutral
+	property bool rampTargetOn: false
+	property double rampStartMs: 0
+	property int rampDurationMs: nightLightRampSec * 1000
+	property string lastScheduleTrigger: ""
 
 	function padClock(hhmm: string): string {
 		var [h, m] = hhmm.split(":").map(Number);
@@ -116,18 +125,84 @@ Singleton {
 			nightLightQuery.running = true;
 	}
 
-	// Single-flight hyprsunset command: slider drags coalesce to the latest value.
+	// Single-flight hyprsunset command: slider drags and ramp steps coalesce to the latest value.
 	property string nightLightPending: ""
 
-	function applyNightLight(): void {
-		var cmd = nightLight ? "hyprctl hyprsunset temperature " + nightLightKelvin
-			: "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity";
+	function sendNightLight(cmd: string): void {
 		if (nightLightApply.running) {
 			nightLightPending = cmd;
 			return;
 		}
 		nightLightApply.command = ["sh", "-c", cmd];
 		nightLightApply.running = true;
+	}
+
+	function secondsOfDay(hhmm: string): int {
+		var parts = hhmm.split(":").map(Number);
+		return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
+	}
+
+	function startNightLightRamp(toOn: bool, durationMs: int): void {
+		var targetK = toOn ? nightLightKelvin : nightLightNeutral;
+		nightLight = toOn;
+		rampFrom = nightLightCurrentKelvin;
+		rampTo = targetK;
+		rampTargetOn = toOn;
+		rampStartMs = Date.now();
+		rampDurationMs = durationMs;
+		if (rampFrom === rampTo) {
+			nightLightRamp.stop();
+			sendNightLight(toOn ? "hyprctl hyprsunset temperature " + targetK
+				: "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity");
+			reloadIfNeutral();
+			return;
+		}
+		nightLightRamp.restart();
+		stepNightLightRamp();
+	}
+
+	function stepNightLightRamp(): void {
+		var t = Math.min(1, (Date.now() - rampStartMs) / Math.max(1, rampDurationMs));
+		var eased = t * t * (3 - 2 * t);
+		var k = Math.round(rampFrom + (rampTo - rampFrom) * eased);
+		if (t >= 1) {
+			nightLightRamp.stop();
+			nightLightCurrentKelvin = rampTo;
+			sendNightLight(rampTargetOn ? "hyprctl hyprsunset temperature " + rampTo
+				: "hyprctl hyprsunset temperature 6000 && hyprctl hyprsunset identity");
+			reloadIfNeutral();
+			return;
+		}
+		if (k !== nightLightCurrentKelvin) {
+			nightLightCurrentKelvin = k;
+			sendNightLight("hyprctl hyprsunset temperature " + k);
+		}
+	}
+
+	Timer {
+		id: nightLightRamp
+		interval: 250
+		repeat: true
+		onTriggered: root.stepNightLightRamp()
+	}
+
+	// Start the scheduled fade nightLightRampSec early so it lands right on hyprsunset.conf's profile.
+	Connections {
+		target: Panels
+		function onNowChanged() {
+			var now = Panels.now;
+			var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+			var dayPrefix = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":";
+			var nightAt = (root.secondsOfDay(root.nightStart) - root.nightLightRampSec + 86400) % 86400;
+			var dayAt = (root.secondsOfDay(root.dayStart) - root.nightLightRampSec + 86400) % 86400;
+			if (sec === nightAt && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
+				root.lastScheduleTrigger = dayPrefix + "night";
+				root.startNightLightRamp(true, root.nightLightRampSec * 1000);
+			} else if (sec === dayAt && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
+				root.lastScheduleTrigger = dayPrefix + "day";
+				root.startNightLightRamp(false, root.nightLightRampSec * 1000);
+			}
+		}
 	}
 
 	Process {
@@ -142,25 +217,25 @@ Singleton {
 		}
 	}
 
-	// Until the schedule's next change.
+	// Until the schedule's next change, fading smoothly so the eyes adapt.
 	function toggleNightLight(): void {
-		nightLight = !nightLight;
-		applyNightLight();
-		reloadIfNeutral();
+		startNightLightRamp(!nightLight, nightLightRampSec * 1000);
 	}
 
-	// On at once; kept for the schedule once the slider rests.
+	// On at once when dragging the slider; kept for the schedule once the slider rests.
 	function setNightLightKelvin(kelvin: int): void {
-		if (kelvin === nightLightKelvin && nightLight)
+		if (kelvin === nightLightKelvin && nightLight && !nightLightRamp.running)
 			return;
+		nightLightRamp.stop();
 		nightLight = true;
 		nightLightKelvin = kelvin;
-		applyNightLight();
+		nightLightCurrentKelvin = kelvin;
+		sendNightLight("hyprctl hyprsunset temperature " + kelvin);
 		nightLightSave.restart();
 	}
 
 	function reloadIfNeutral(): void {
-		if (!reloadPending || nightLight)
+		if (!reloadPending || nightLight || nightLightRamp.running)
 			return;
 		reloadPending = false;
 		Quickshell.execDetached(["systemctl", "--user", "try-restart", "hyprsunset.service"]);
@@ -171,7 +246,13 @@ Singleton {
 		command: ["hyprctl", "hyprsunset", "temperature"]
 		stdout: StdioCollector {
 			onStreamFinished: {
-				root.nightLight = parseInt(this.text) < 6000;
+				if (nightLightRamp.running)
+					return;
+				var k = parseInt(this.text);
+				if (!isNaN(k)) {
+					root.nightLightCurrentKelvin = k;
+					root.nightLight = k < root.nightLightNeutral;
+				}
 				root.reloadIfNeutral();
 			}
 		}

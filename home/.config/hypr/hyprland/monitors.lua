@@ -14,6 +14,10 @@ local M = {}
 
 -- The panel's name while it is parked: the row of workspaces leaves it out.
 M.parked = nil
+-- High workspace id reserved for the parked panel's empty ghost workspace so it never squats on 1..N.
+M.PARKED_WS = 999
+-- Set by workspaces.lua to compact ids after topology or lid changes.
+M.on_change = nil
 
 -- The mode, scale, place, rotation and VRR set in the shell's settings (SUPER + S), by output, over local.lua's.
 -- Read on demand (not per monitor in a loop): the shell writes displays.lua while this runs.
@@ -121,21 +125,53 @@ local function place(closed_override)
 		applied = position
 		rule(laptop, position)
 	end
+	local was_parked = M.parked
 	M.parked = parked and p and p.name or nil
 	if p == nil then
 		return
 	end
+	local moved = false
 	if parked then
+		local target = others[1]
+		local target_ws = target.active_workspace
+		local prev_ws = not p.focused and hl.get_active_workspace() or nil
+		local prev_win = not p.focused and hl.get_active_window() or nil
 		for _, ws in ipairs(hl.get_workspaces()) do
 			if not ws.special and ws.windows > 0 and ws.monitor ~= nil and ws.monitor.name == p.name then
-				hl.dispatch(hl.dsp.workspace.move({ workspace = ws.id, monitor = others[1].name }))
+				hl.dispatch(hl.dsp.workspace.move({ workspace = ws.id, monitor = target.name }))
+				moved = true
 			end
 		end
-		if p.focused then
-			hl.dispatch(hl.dsp.focus({ monitor = others[1].name }))
+		-- Park the closed panel's leftover empty workspace out of the 1..N range.
+		for _, ws in ipairs(hl.get_workspaces()) do
+			if
+				not ws.special
+				and ws.windows == 0
+				and ws.monitor ~= nil
+				and ws.monitor.name == p.name
+				and ws.id ~= M.PARKED_WS
+				and hl.get_workspace(M.PARKED_WS) == nil
+			then
+				hl.dispatch(hl.dsp.workspace.change_id({ workspace = ws.id, id = M.PARKED_WS }))
+				break
+			end
+		end
+		-- Moving workspaces onto target activates them there; restore what the user was viewing.
+		if moved and target_ws ~= nil and not target_ws.special and (target_ws.windows or 0) > 0 then
+			hl.dispatch(hl.dsp.focus({ workspace = target_ws.id }))
+		end
+		if prev_win ~= nil then
+			hl.dispatch(hl.dsp.focus({ window = prev_win }))
+		elseif prev_ws ~= nil and not prev_ws.special then
+			hl.dispatch(hl.dsp.focus({ workspace = prev_ws.id }))
+		elseif p.focused then
+			hl.dispatch(hl.dsp.focus({ monitor = target.name }))
 		end
 	end
 	dpms(closed and "off" or "on", p.name)
+	if (M.parked ~= was_parked or moved) and M.on_change ~= nil then
+		M.on_change()
+	end
 end
 
 -- A dock's outputs share one link: turned on together, the second one keeps no picture while
@@ -255,6 +291,9 @@ local function spread()
 	end
 	if active ~= nil then
 		hl.dispatch(hl.dsp.focus({ window = active }))
+	end
+	if M.on_change ~= nil then
+		M.on_change()
 	end
 end
 

@@ -7,7 +7,7 @@ import QtQuick.Layouts
 // Rows of the launcher's lists: { label, subtitle, icon, lineIcon, run } and maybe chord,
 // changed (the chord in blue), editing (the subtitle in blue), desc (said beside the name of the
 // picked row only), argument (what to type after it), thumb (a picture), swatch (a colour), accent,
-// heading, confirm, setting, armId, usage (Usage's key); run returning false keeps the launcher.
+// heading, confirm, setting, armId, usage (Prefs's usage key); run returning false keeps the launcher.
 // A row of `tiles` (items too) shows them side by side: Left and Right pick among them.
 SelectList {
 	id: list

@@ -220,7 +220,10 @@ def render(catalog, choices):
         (CONFIG_DIR / "hyprland-mimeapps.list", mime),
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content)
+        target = path.resolve() if path.is_symlink() else path
+        tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+        tmp.write_text(content)
+        os.replace(tmp, target)
         print(f"  {_GREEN}✓{_RESET} Generated: {path}")
 
 

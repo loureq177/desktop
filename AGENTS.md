@@ -16,7 +16,7 @@ Before considering any change complete, run:
 - Hyprland Lua execution (`hypr_check.lua`: no duplicate binds, no shadowed window rules) and `lua-language-server`
 - Strict `ruff` (`F,B,E4,E7,E9,W,UP,SIM`) across all Python files and scripts
 - `shellcheck`, locale-safe `EPOCHREALTIME`, systemd unit & drop-in verification, `stow`, and `apply-ui` / `apply-apps` sync
-- JS, Python, and shell unit tests (`tests/unit.bats`, `tests/tasks.bats`)
+- JS, Python, and shell unit tests (`tests/unit.bats`)
 
 ## Architecture Boundaries
 
@@ -31,7 +31,7 @@ Before considering any change complete, run:
 
 ### Quickshell (QML / JS)
 1. **Theme tokens only**: Never hardcode hex colors or `bezierCurve` arrays outside `Theme.qml` (use `Theme.*`, `Theme.easeOutQuint`).
-2. **Reuse existing widgets first**: Check `widgets/` (`ListRow`, `IconButton`, `TextButton`, `WheelScroll`, `WheelSteps`, `HoverSelect`, `Confirm`, `Drawer`, `StandbyWindow`, `EmptyState`, `ErrorBanner`, `Toggle`, `SearchBar`, `LineIcon`) before adding new ones.
+2. **Reuse existing widgets first**: Check `widgets/` (`ListRow`, `IconButton`, `TextButton`, `WheelScroll`, `WheelSteps`, `HoverSelect`, `Confirm`, `Drawer`, `StandbyWindow`, `EmptyState`, `ErrorBanner`, `Toggle`, `LineIcon`) before adding new ones.
 3. **Never put declarative bindings on editable inputs**: Sync `TextEdit.text` / `TextInput.text` imperatively on selection change so user edits don't break bindings.
 4. **Single-flight / queue every `Process`**: Never mutate `proc.command` and set `proc.running = true` while already running without queuing or cancelling cleanly.
 5. **Respect XDG & shared paths**: Use `Commands.bin` instead of `HOME + "/.local/bin"`, and check `XDG_CONFIG_HOME` before `HOME + "/.config"`.

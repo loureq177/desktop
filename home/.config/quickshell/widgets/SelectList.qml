@@ -13,7 +13,7 @@ ListView {
 	// The highlight over the rows: for rows that paint a background of their own.
 	property alias highlightOver: highlight.over
 	// One highlight sliding from row to row; off for rows that light up on
-	// their own (FadeHighlight), as the notification cards do.
+	// their own (ListHighlight), as the notification cards do.
 	property bool slidingHighlight: true
 	readonly property int rowWidth: width - (scrollBar && ScrollBar.vertical.visible ? 10 : 0)
 

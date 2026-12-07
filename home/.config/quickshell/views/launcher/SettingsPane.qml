@@ -177,6 +177,8 @@ LauncherPane {
 		mode = "browse";
 		editing = null;
 		section = "";
+		origin = "";
+		originSection = "";
 		Settings.lastError = "";
 		Settings.refresh();
 		Brightness.read();
@@ -187,6 +189,8 @@ LauncherPane {
 		mode = "browse";
 		editing = null;
 		section = "";
+		origin = "";
+		originSection = "";
 	}
 
 	function enter(e: var): void {

@@ -19,6 +19,12 @@ Singleton {
 	property int focusLeft: 0
 	// Focus or screen share holds toasts back so people watching don't read them.
 	readonly property bool quiet: dnd || Modes.sharing
+	// Non-critical notifications suppressed while quiet; flushed when quiet ends if still alive.
+	property var heldDuringQuiet: []
+	onQuietChanged: {
+		if (!quiet && Panels.active === "" && heldDuringQuiet.length > 0)
+			flushHeld();
+	}
 	readonly property bool focusWallpaper: dnd && Prefs.values.focusWallpaper
 	onDndChanged: {
 		focusSave.restart();
@@ -298,9 +304,51 @@ Singleton {
 		}
 	}
 
-	function showToast(n): void {
-		if (root.quiet && n.urgency !== NotificationUrgency.Critical)
+	function unhold(nid): void {
+		if (root.heldDuringQuiet.includes(nid))
+			root.heldDuringQuiet = root.heldDuringQuiet.filter(id => id !== nid);
+	}
+
+	function flushHeld(): void {
+		var ids = root.heldDuringQuiet;
+		root.heldDuringQuiet = [];
+		var alive = ids.filter(id => root.indexIn(root.history, id) >= 0);
+		var show = alive.slice(-root.maxToasts);
+		if (show.length === 0)
 			return;
+		var now = Date.now();
+		var play = false;
+		for (const id of show) {
+			var n = root.live(id);
+			if (n) {
+				root.toasts.insert(0, root.row(n));
+				if (!n.hints["suppress-sound"])
+					play = true;
+			} else {
+				var hi = root.indexIn(root.history, id);
+				if (hi < 0)
+					continue;
+				var h = root.history.get(hi);
+				root.toasts.insert(0, {
+					nid: h.nid, appName: h.appName, rawApp: h.rawApp, desktopEntry: h.desktopEntry,
+					summary: h.summary, body: h.body, urgency: h.urgency, image: h.image, appIcon: h.appIcon,
+					actions: [], time: h.time, shownAt: now, timeout: root.toastTimeoutMs,
+					held: false, overflow: false
+				});
+				play = true;
+			}
+		}
+		root.overflowToasts(root.maxToasts);
+		if (play)
+			root.playSound();
+	}
+
+	function showToast(n): void {
+		if (root.quiet && n.urgency !== NotificationUrgency.Critical) {
+			if (!root.heldDuringQuiet.includes(n.id))
+				root.heldDuringQuiet = root.heldDuringQuiet.concat([n.id]);
+			return;
+		}
 		var i = root.indexIn(root.toasts, n.id);
 		if (i >= 0) {
 			var updated = root.row(n);
@@ -393,6 +441,7 @@ Singleton {
 
 	function dismiss(nid): void {
 		root.live(nid)?.dismiss();
+		root.unhold(nid);
 		root.removeFrom(root.toasts, nid);
 		root.removeFrom(root.history, nid);
 		root.releaseImage(nid);
@@ -448,6 +497,7 @@ Singleton {
 	function clear(): void {
 		for (var n of server.trackedNotifications.values.slice())
 			n.dismiss();
+		root.heldDuringQuiet = [];
 		root.toasts.clear();
 		root.history.clear();
 		for (var nid in root.imageLocks)
@@ -474,12 +524,16 @@ Singleton {
 			root.activate(nid);
 	}
 
-	// Opening any panel dismisses transient toasts.
+	// Opening any panel dismisses transient toasts; closing a panel after Focus ended flushes held ones.
 	Connections {
 		target: Panels
 		function onActiveChanged() {
+			if (Panels.active === "notifications")
+				root.heldDuringQuiet = [];
 			if (Panels.active !== "")
 				root.toasts.clear();
+			else if (!root.quiet && root.heldDuringQuiet.length > 0)
+				root.flushHeld();
 		}
 	}
 
@@ -571,7 +625,10 @@ Singleton {
 			n.imageChanged.connect(changed);
 			n.urgencyChanged.connect(changed);
 			n.actionsChanged.connect(changed);
-			n.closed.connect(() => root.removeFrom(root.toasts, id));
+			n.closed.connect(() => {
+				root.unhold(id);
+				root.removeFrom(root.toasts, id);
+			});
 		}
 	}
 

@@ -15,6 +15,7 @@ Singleton {
 	// --- User preferences (prefs.json) ---------------------------------------
 	readonly property var values: adapter
 	readonly property var defaults: ({
+		batteryIcon: true,
 		batteryPercent: false,
 		weather: true,
 		clockSeconds: false,
@@ -51,6 +52,7 @@ Singleton {
 
 		JsonAdapter {
 			id: adapter
+			property bool batteryIcon: root.defaults.batteryIcon
 			property bool batteryPercent: root.defaults.batteryPercent
 			property bool weather: root.defaults.weather
 			property bool clockSeconds: root.defaults.clockSeconds

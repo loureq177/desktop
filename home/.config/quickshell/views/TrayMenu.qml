@@ -41,7 +41,7 @@ PopupWindow {
 		close();
 	}
 
-	anchor.rect.y: anchor.item ? Theme.panelTop - anchor.item.mapToItem(null, 0, 0).y : 0
+	anchor.rect.y: anchor.item ? anchor.item.height + 6 : 0
 	anchor.rect.height: 1
 	anchor.edges: Edges.Top
 	anchor.gravity: Edges.Bottom
@@ -87,7 +87,7 @@ PopupWindow {
 				if (cur)
 					root.pick(cur);
 			} else {
-				var next = ListNav.step(event, root.actionable.length, Math.max(0, root.selectedIndex));
+				var next = ListNav.step(event, root.actionable.length, root.selectedIndex);
 				if (next < 0)
 					return;
 				root.selectedIndex = next;

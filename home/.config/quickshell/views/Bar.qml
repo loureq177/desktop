@@ -174,19 +174,40 @@ PanelWindow {
 		}
 	}
 
-	component BatteryIcon: Item {
+	component BatteryIcon: Image {
 		id: batRoot
 		property color color: Battery.color
-		Behavior on color { ColorAnimation { duration: Theme.animFast } }
+		readonly property real ratio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
+		// Balanced bolt centered at (15.5, 8) inside the 29x13 body so both bolt and charge level read clearly.
+		readonly property string boltPath: "M17.1 0.7 L11.3 8.6 H15.1 L13.9 15.3 L19.7 7.4 H15.9 Z"
 		visible: Battery.present
-		width: 28
-		height: 12
-		Rectangle { x: 2; y: 2; width: 21; height: 8; radius: 1; visible: Battery.critical; color: Theme.alpha(Theme.critical, 0.35) }
-		Rectangle { width: 25; height: 12; radius: 3; color: "transparent"; border.width: 1.4; border.color: batRoot.color }
-		Rectangle { x: 26; y: 4; width: 2; height: 4; radius: 1; color: batRoot.color }
-		Rectangle {
-			x: 3; y: 3; width: 19 * Battery.percent / 100; height: 6; radius: 1; color: batRoot.color
-			Behavior on width { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic } }
+		width: 34
+		height: 16
+		fillMode: Image.PreserveAspectFit
+		sourceSize: Qt.size(width * ratio, height * ratio)
+		source: {
+			var c = String(batRoot.color);
+			var fillW = (24.2 * Math.max(0, Math.min(100, Battery.percent)) / 100).toFixed(2);
+			var crit = Battery.critical
+				? '<rect x="2.8" y="3.3" width="25.4" height="9.4" rx="1.6" fill="' + Theme.critical + '" fill-opacity="0.35"/>'
+				: "";
+			var fill = Battery.percent > 0
+				? '<rect x="3.4" y="3.9" width="' + fillW + '" height="8.2" rx="1.3" fill="' + c + '"/>'
+				: "";
+			var body = crit
+				+ '<rect x="1" y="1.5" width="29" height="13" rx="3.2" fill="none" stroke="' + c + '" stroke-width="1.5"/>'
+				+ fill
+				+ '<rect x="31.8" y="5.5" width="2.2" height="5" rx="1" fill="' + c + '"/>';
+			var svg = Battery.plugged
+				? '<defs><mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="34" height="16">'
+					+ '<rect width="34" height="16" fill="white"/>'
+					+ '<path d="' + batRoot.boltPath + '" fill="black" stroke="black" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>'
+					+ '</mask></defs>'
+					+ '<g mask="url(#b)">' + body + '</g>'
+					+ '<path d="' + batRoot.boltPath + '" fill="' + c + '"/>'
+				: body;
+			return "data:image/svg+xml;utf8," + encodeURIComponent(
+				'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 16">' + svg + '</svg>');
 		}
 	}
 
@@ -218,7 +239,7 @@ PanelWindow {
 				up = false;
 			}
 		}
-		Timer { id: tipDelay; interval: 500; onTriggered: tipWin.up = true }
+		Timer { id: tipDelay; interval: 200; onTriggered: tipWin.up = true }
 		Rectangle {
 			id: tipCard
 			width: tipLabel.implicitWidth + 20
@@ -403,9 +424,12 @@ PanelWindow {
 		: system.hovered && Battery.present && Panels.active !== "actions" ? system
 		: null
 	readonly property string activeTipText: activeTipTarget === btPill
-		? System.btConnected.map(d => System.btName(d) + (d.batteryAvailable ? "  " + Math.round(d.battery * 100) + "%" : "")).join("\n")
+		? System.btConnected.map(d => {
+			var pct = System.btBattery(d);
+			return System.btName(d) + (pct >= 0 ? " · " + pct + "%" : "");
+		}).join("\n")
 		: activeTipTarget === system
-			? [Battery.summary, Modes.awake ? "Keep awake: the screen stays on" : "", Modes.batteryCare ? "Battery care: stops short of full" : ""].filter(t => t !== "").join("\n")
+			? [Battery.summary, [Modes.awake ? "Keep awake" : "", Modes.batteryCare ? "Battery care" : ""].filter(t => t !== "").join(" · ")].filter(t => t !== "").join("\n")
 		: activeTipTarget === trayHovered && trayHovered
 			? (trayHovered.modelData.tooltipTitle || trayHovered.modelData.title || trayHovered.modelData.id)
 		: ""
@@ -924,26 +948,53 @@ PanelWindow {
 
 			Pill {
 				id: system
+				readonly property bool showBatteryIcon: Battery.present && Prefs.values.batteryIcon
+				readonly property bool showBatteryPercent: Battery.present && Prefs.values.batteryPercent
+				readonly property bool showBattery: showBatteryIcon || showBatteryPercent
 				custom: true
 				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
 				panel: "actions"
-				onActivated: Panels.toggle("actions")
+				onActivated: Panels.active === "actions" && Panels.mode === "bluetooth" ? Panels.open("actions") : Panels.toggle("actions")
 
-				// Only when down; online, only with no battery to open Actions by.
+				// Only when down; online, only with no battery indicator to open Actions by.
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
-					visible: !System.online || !Battery.present
+					visible: !System.online || !system.showBattery
 					name: System.netIcon
 					color: Modes.awake ? Theme.accentBlue : System.online ? Theme.textMain : Theme.textDim
 				}
 
-				// The charging bolt and percentage slide out beside the battery.
 				Row {
+					id: batteryRow
+					// Low battery takes precedence; otherwise Keep awake tints it blue even while charging.
+					property color tint: Modes.awake && !Battery.low ? Theme.accentBlue : Battery.color
+					Behavior on tint { ColorAnimation { duration: Theme.animFast } }
 					anchors.verticalCenter: parent.verticalCenter
+					visible: system.showBattery
+
+					Item {
+						id: batteryIconWrap
+						property real revealed: system.showBatteryIcon ? 1 : 0
+						anchors.verticalCenter: parent.verticalCenter
+						width: batteryIcon.width * revealed
+						height: batteryIcon.height
+						visible: revealed > 0
+						opacity: revealed
+						clip: true
+
+						Behavior on revealed {
+							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+						}
+
+						BatteryIcon {
+							id: batteryIcon
+							color: batteryRow.tint
+						}
+					}
 
 					Item {
 						id: chargeBolt
-						property real revealed: Battery.present && Battery.plugged ? 1 : 0
+						property real revealed: !system.showBatteryIcon && system.showBatteryPercent && Battery.plugged ? 1 : 0
 						anchors.verticalCenter: parent.verticalCenter
 						width: (boltIcon.width + 4) * revealed
 						height: boltIcon.height
@@ -959,20 +1010,13 @@ PanelWindow {
 							id: boltIcon
 							name: "zap"
 							size: 14
-							color: batteryIcon.color
+							color: batteryRow.tint
 						}
-					}
-
-					BatteryIcon {
-						id: batteryIcon
-						anchors.verticalCenter: parent.verticalCenter
-						// Low battery takes precedence; otherwise Keep awake tints it blue even while charging.
-						color: Modes.awake && !Battery.low ? Theme.accentBlue : Battery.color
 					}
 
 					Item {
 						id: batteryNumber
-						property real revealed: Battery.present && (Prefs.values.batteryPercent || Panels.active === "actions") ? 1 : 0
+						property real revealed: system.showBatteryPercent ? 1 : 0
 						anchors.verticalCenter: parent.verticalCenter
 						width: (batteryText.x + batteryText.implicitWidth) * revealed
 						height: batteryText.implicitHeight
@@ -986,19 +1030,19 @@ PanelWindow {
 
 						StyledText {
 							id: batteryText
-							x: 6
+							x: 6 * batteryIconWrap.revealed
 							text: Battery.percent + "%"
 							mono: true
 							font.pixelSize: Theme.fontSizeBar
 							font.bold: true
-							color: batteryIcon.color
+							color: batteryRow.tint
 						}
 					}
 				}
 			}
 
-			// The date and the time, and the notifications behind a click, as on a Mac. A dot at
-			// the time's corner: blue for notifications kept, yellow while they are held back (Focus).
+			// The date and the time, and the notifications behind a click, as on a Mac. A blue dot at
+			// the time's corner while notifications wait; hidden in Focus so it never distracts.
 			Pill {
 				id: clock
 				readonly property int count: Notifications.history.count
@@ -1044,10 +1088,8 @@ PanelWindow {
 					width: 6
 					height: 6
 					radius: 3
-					visible: kept || Notifications.quiet
-					color: !kept ? "transparent" : Notifications.quiet ? Theme.warning : Theme.accentBlue
-					border.width: kept ? 0 : 1.5
-					border.color: Theme.warning
+					visible: kept && !Notifications.quiet
+					color: Theme.accentBlue
 
 					// Pops once as one comes in.
 					SequentialAnimation {

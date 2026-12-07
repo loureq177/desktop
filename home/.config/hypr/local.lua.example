@@ -9,7 +9,7 @@ return {
 	-- 	options = "altwin:swap_lalt_lwin",
 	-- },
 
-	-- Environment for the compositor and the session, after env.lua's choice of
+	-- Environment for the compositor and the session, after hyprland.lua's choice of
 	-- the integrated GPU, so it can overrule that. `set` also exports the variable
 	-- to the systemd session.
 	-- env = function(set)

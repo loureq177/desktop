@@ -115,12 +115,15 @@ SubViewPage {
 			errorMessage = "";
 		}
 	}
+	signal hiding()
+
 	onVisibleChanged: {
 		if (visible) {
 			errorMessage = "";
 			currentKey = items[0]?.key ?? "";
 			list.currentIndex = 0;
 		} else {
+			root.hiding();
 			clearPending();
 		}
 	}

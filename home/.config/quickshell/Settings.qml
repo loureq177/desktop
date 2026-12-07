@@ -198,10 +198,10 @@ Singleton {
 			presets: !!meta.presets,
 			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : meta.sub === "Lock screen" ? "lock" : "app-window"),
 			isChanged: () => v.before !== undefined && v.before !== null,
-			reset: () => uiApply.run(["--reset=" + name]),
+			reset: () => uiApply.run(["--reset=" + name], name),
 			apply: val => {
 				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name ? Object.assign({}, x, { value: val, before: x.before ?? v.value }) : x);
-				uiApply.run(["--set=" + name + "=" + String(val)]);
+				uiApply.run(["--set=" + name + "=" + String(val)], name);
 			}
 		};
 	})
@@ -374,7 +374,8 @@ Singleton {
 			apply: v => Prefs.set(key, v), isChanged: () => Prefs.changed(key), reset: () => Prefs.reset(key)
 		}, extra ?? {});
 		return [
-			entry("batteryPercent", "Top bar", "Battery percentage", "Beside the battery, not only on hover", "battery-medium"),
+			entry("batteryIcon", "Top bar", "Battery icon", "On the bar; off with percentage shows only the number and a bolt while charging", "battery-medium"),
+			entry("batteryPercent", "Top bar", "Battery percentage", "On the bar, not only on hover", "battery-medium"),
 			entry("weather", "Top bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
 			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
 			entry("clockWeekday", "Clock", "Day of the week", "Before the date: Wed 4 Nov", "calendar", { keywords: "date" }),
@@ -579,22 +580,29 @@ Singleton {
 			writeIdle();
 		}
 		if (uiEntries.some(e => changed(e)))
-			uiApply.run(["--reset-all"]);
+			uiApply.run(["--reset-all"], "*");
 		if (Modes.nightStart !== Modes.defaultNightStart || Modes.dayStart !== Modes.defaultDayStart)
 			Modes.setSchedule(Modes.defaultNightStart, Modes.defaultDayStart);
 		if (root.bedtime && root.bedtime.at !== root.bedtime.def)
 			setBedtime(root.bedtime.def);
 	}
 
-	// Single-flight Process that coalesces overlapping calls to the latest args.
+	// Single-flight Process that coalesces overlapping calls per key so distinct changes are never dropped.
 	component CoalescedProc: Process {
 		property string executable: ""
-		property var pending: null
+		property var queue: []
 		signal settled(int code)
 
-		function run(args: var): void {
+		function run(args: var, key): void {
+			var k = key ?? "";
 			if (running) {
-				pending = args;
+				if (k === "*") {
+					queue = [{ key: k, args: args }];
+				} else {
+					var rest = queue.filter(e => e.key !== k);
+					rest.push({ key: k, args: args });
+					queue = rest;
+				}
 				return;
 			}
 			command = [executable].concat(args);
@@ -602,10 +610,10 @@ Singleton {
 		}
 
 		onExited: code => {
-			if (pending) {
-				var next = pending;
-				pending = null;
-				run(next);
+			if (queue.length > 0) {
+				var next = queue.shift();
+				command = [executable].concat(next.args);
+				running = true;
 			} else {
 				settled(code);
 			}
@@ -735,7 +743,7 @@ Singleton {
 	function write(): void {
 		savedFile.setText(LuaStore.formatTable(
 			"-- Written by the shell's settings (SUPER + S): Hyprland's options changed\n"
-			+ "-- there (hyprland/settings.lua). A line taken out goes back to the config's.\n", root.saved, true));
+			+ "-- there (hyprland.lua). A line taken out goes back to the config's.\n", root.saved, true));
 	}
 
 	Process {

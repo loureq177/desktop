@@ -1,5 +1,5 @@
 -- Special workspaces, one app each, started when opened empty; `key` toggles it
--- with SUPER + SHIFT. Chosen with apply-apps (hyprland/apps.lua).
+-- with SUPER + SHIFT. Chosen with apply-apps (apps/apps.lua via hyprland/util.lua).
 
 local util = require("hyprland.util")
 local specials = util.apps.specials
@@ -53,7 +53,7 @@ local function show(name)
 	end
 end
 
--- A swipe skips hide_special_on_workspace_change (input.lua): the special goes as with the keys.
+-- A swipe skips hide_special_on_workspace_change (hyprland.lua): the special goes as with the keys.
 hl.on("workspace.active", function(ws)
 	local showing, current = hl.get_active_special_workspace(), hl.get_active_workspace()
 	if showing ~= nil and current ~= nil and current.id == ws.id then

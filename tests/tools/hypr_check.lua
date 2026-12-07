@@ -52,7 +52,34 @@ _G.hl = {
 	get_config = function() return false end,
 	env = noop,
 	exec_cmd = noop,
-	bind = function(spec) table.insert(state.binds, spec) end,
+	bind = function(spec, _, opts)
+		if type(spec) == "string" then
+			local mods, key = {}, nil
+			for part in spec:gmatch("[^+]+") do
+				local trimmed = part:match("^%s*(.-)%s*$")
+				if trimmed ~= "" then
+					table.insert(mods, trimmed)
+				end
+			end
+			key = table.remove(mods)
+			opts = type(opts) == "table" and opts or {}
+			table.insert(state.binds, {
+				mods = mods,
+				key = key,
+				desc = opts.description,
+				submap = opts.submap,
+				release = opts.release,
+				locked = opts.locked,
+				["repeat"] = opts.repeating,
+				mouse = opts.mouse,
+				transparent = opts.transparent,
+				non_consuming = opts.non_consuming,
+				ignore_mods = opts.ignore_mods,
+			})
+		else
+			table.insert(state.binds, spec)
+		end
+	end,
 	define_submap = noop,
 	window_rule = function(spec) table.insert(state.window_rules, spec) end,
 	layer_rule = noop,
@@ -197,21 +224,48 @@ do
 	_G.hl.get_windows, _G.hl.get_window, _G.hl.get_config, _G.hl.dispatch = prev_get_windows, prev_get_window, prev_get_config, prev_dispatch
 end
 
+-- Check workspace event handlers accept Hyprland event payloads without crashing (sync_swipe depth bug).
+do
+	mock_workspaces[1].id = 1
+	mock_workspaces[1].name = "1"
+	mock_workspaces[1].windows = 1
+	for _, fn in ipairs(state.events["workspace.active"] or {}) do
+		local hok, herr = pcall(fn, mock_workspaces[1])
+		if not hok then
+			die("workspace.active handler crashed with event payload: " .. tostring(herr))
+		end
+	end
+end
+
 -- Check monitors.lua parks/turns off eDP-1 when lid closes with an external screen,
--- and unparks + turns DPMS back on when lid opens (never leaving a black screen).
+-- restores the external monitor's active workspace instead of jumping to the moved laptop workspace,
+-- parks eDP-1's empty workspace to 999, and unparks + turns DPMS back on when lid opens.
 do
 	local prev_laptop = util.machine.laptop
 	local prev_monitors = mock_monitors
 	local prev_workspaces = mock_workspaces
+	local prev_active_ws = _G.hl.get_active_workspace
+	local prev_active_win = _G.hl.get_active_window
 	local prev_dispatch = _G.hl.dispatch
+	local prev_bind = _G.hl.bind
 	local prev_mod = package.loaded["hyprland.monitors"]
-	local dpms_calls, moved_ws = {}, {}
+	local dpms_calls, moved_ws, focus_calls, changed_ids = {}, {}, {}, {}
+	_G.hl.bind = noop
 
-	local edp = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = true, disabled = false }
-	local ext = { id = 1, name = "DP-3", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, focused = false, disabled = false }
+	local ws_edp = { id = 1, name = "1", windows = 1, special = false }
+	local ws_ext = { id = 2, name = "2", windows = 2, special = false }
+	local ws_edp_empty = { id = 3, name = "3", windows = 0, special = false }
+	local edp = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = false, disabled = false, active_workspace = ws_edp }
+	local ext = { id = 1, name = "DP-3", x = 1920, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, focused = true, disabled = false, active_workspace = ws_ext }
+	ws_edp.monitor = edp
+	ws_ext.monitor = ext
+	ws_edp_empty.monitor = edp
+	local ext_win = { address = "0xext", workspace = ws_ext }
 	mock_monitors = { edp, ext }
-	mock_workspaces = { { id = 1, name = "1", monitor = edp, windows = 1, special = false } }
+	mock_workspaces = { ws_edp, ws_ext }
 	util.machine.laptop = { output = "eDP-1" }
+	_G.hl.get_active_workspace = function() return ws_ext end
+	_G.hl.get_active_window = function() return ext_win end
 	_G.hl.dispatch = function(cmd)
 		if type(cmd) == "table" and type(cmd.args[1]) == "table" then
 			local a = cmd.args[1]
@@ -219,6 +273,24 @@ do
 				dpms_calls[a.monitor] = a.action
 			elseif cmd.kind == "workspace.move" then
 				moved_ws[a.workspace] = a.monitor
+				-- Simulate Hyprland moving ws_edp onto ext and creating a fresh empty workspace on edp.
+				ws_edp.monitor = ext
+				ext.active_workspace = ws_edp
+				table.insert(mock_workspaces, ws_edp_empty)
+			elseif cmd.kind == "workspace.change_id" then
+				changed_ids[a.workspace] = a.id
+				for _, ws in ipairs(mock_workspaces) do
+					if ws.id == a.workspace then
+						ws.id = a.id
+						ws.name = tostring(a.id)
+						break
+					end
+				end
+			elseif cmd.kind == "focus" then
+				table.insert(focus_calls, a)
+				if a.workspace == ws_ext.id then
+					ext.active_workspace = ws_ext
+				end
 			end
 		end
 	end
@@ -229,6 +301,19 @@ do
 	if mon_mod.parked ~= "eDP-1" or dpms_calls["eDP-1"] ~= "off" or moved_ws[1] ~= "DP-3" then
 		die("monitors.wake(false, true) did not park eDP-1, move workspace, and turn DPMS off")
 	end
+	if ext.active_workspace ~= ws_ext then
+		die("lid close left external monitor on moved laptop workspace instead of restoring its own")
+	end
+	if changed_ids[3] ~= mon_mod.PARKED_WS then
+		die("lid close did not park eDP-1's empty workspace to PARKED_WS")
+	end
+	local restored_win = false
+	for _, f in ipairs(focus_calls) do
+		if f.window == ext_win then restored_win = true end
+	end
+	if not restored_win then
+		die("lid close did not restore active window on external monitor")
+	end
 	dpms_calls = {}
 	mon_mod.wake(false, false)
 	if mon_mod.parked ~= nil or dpms_calls["eDP-1"] ~= "on" then
@@ -238,7 +323,10 @@ do
 	util.machine.laptop = prev_laptop
 	mock_monitors = prev_monitors
 	mock_workspaces = prev_workspaces
+	_G.hl.get_active_workspace = prev_active_ws
+	_G.hl.get_active_window = prev_active_win
 	_G.hl.dispatch = prev_dispatch
+	_G.hl.bind = prev_bind
 	package.loaded["hyprland.monitors"] = prev_mod
 end
 

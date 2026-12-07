@@ -8,7 +8,16 @@ import QtQuick
 Singleton {
 	id: theme
 
-	readonly property var ui: JSON.parse(uiFile.text())
+	// Keep the last valid snapshot so a transient partial read never breaks Theme bindings.
+	property var lastUi: null
+	readonly property var ui: {
+		try {
+			return JSON.parse(uiFile.text());
+		} catch (e) {
+			return theme.lastUi;
+		}
+	}
+	onUiChanged: if (ui) lastUi = ui
 
 	FileView {
 		id: uiFile
@@ -75,7 +84,8 @@ Singleton {
 
 	// Bar geometry: a single translucent strip with hover-highlighted modules.
 	readonly property int barHeight: 30
-	readonly property int barMarginX: 20
+	// Tracks outer window gaps, keeping a tight 6 px margin when windows sit flush to the edges.
+	readonly property int barMarginX: Math.max(6, ui.spacing.gaps_out)
 	readonly property int barMarginY: 2
 	// How much of the windows' outer gap the bar gives back on its side.
 	readonly property int barGapTrim: 2
@@ -83,9 +93,9 @@ Singleton {
 	// The drawers, the toasts and the OSD: below the bar, the drawers and the
 	// toasts at its right end.
 	readonly property int drawerWidth: 500
-	// As far below the windows' top edge as in from the screen's right one.
-	readonly property int panelMargin: 20
-	readonly property int panelTop: barMarginY + barHeight + barGapTrim + panelMargin
+	// Tracks outer window gaps, keeping 10 px breathing room when windows sit flush.
+	readonly property int panelMargin: Math.max(10, ui.spacing.gaps_out)
+	readonly property int panelTop: barMarginY * 2 + barHeight + panelMargin
 	// One tiled window alone fills the screen below the bar (look.lua).
 	readonly property bool fillSingle: ui.spacing.fill_single ?? false
 	// Inside a notification card.

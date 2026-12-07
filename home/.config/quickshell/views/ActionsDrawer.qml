@@ -51,7 +51,11 @@ Drawer {
 		navCol = 0;
 		(pages[subView] ?? mainPage).forceActiveFocus();
 	}
-	onSubViewChanged: (pages[subView] ?? mainPage).forceActiveFocus()
+	onSubViewChanged: {
+		if (Panels.active === "actions")
+			Panels.mode = subView === "main" ? "" : subView;
+		(pages[subView] ?? mainPage).forceActiveFocus();
+	}
 
 	// Brightness changed here lifts the dim behind until the row loses focus.
 	readonly property bool onBrightness: shown && subView === "main" && sliders[navRow] === briRow

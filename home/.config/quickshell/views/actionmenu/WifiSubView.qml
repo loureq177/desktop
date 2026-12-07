@@ -13,7 +13,7 @@ DeviceList {
 	readonly property var wifiDevice: System.wifi
 	// The network the password form is open for.
 	property var promptItem: null
-	// Signed in to with a username (WPA-Enterprise): wifi-join, with a certificate from the home.
+	// Signed in to with a username (WPA-Enterprise): `wifi join`, with a certificate from the home.
 	readonly property bool enterprise: promptItem?.enterprise === true
 	property var certFiles: []
 	property int certPick: 0
@@ -27,7 +27,7 @@ DeviceList {
 		var words = certField.text.trim().toLowerCase().split(/\s+/).filter(w => w !== "");
 		return certFiles.filter(f => words.every(w => f.rel.toLowerCase().includes(w))).slice(0, 3);
 	}
-	// The saved network shown as a QR code, and where wifi-share drew it.
+	// The saved network shown as a QR code, and where `wifi share` drew it.
 	property var shareItem: null
 	readonly property string shareFile: Quickshell.env("XDG_RUNTIME_DIR") + "/wifi-share.svg"
 

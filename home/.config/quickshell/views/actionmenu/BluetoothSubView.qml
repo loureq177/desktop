@@ -34,17 +34,18 @@ DeviceList {
 			var isPaired = d.paired || d.connected;
 			if (!isPaired && !d.deviceName)
 				continue;
-			(isPaired ? paired : nearby).push({
-				key: d.address,
-				name: System.btName(d),
-				device: d,
-				icon: root.deviceIcon(d),
-				connected: d.connected,
-				saved: isPaired,
-				detail: isPaired ? "" : "Ready to pair",
-				dim: !isPaired,
-				battery: d.batteryAvailable && d.battery >= 0 ? d.battery : -1
-			});
+				var pct = System.btBattery(d);
+				(isPaired ? paired : nearby).push({
+					key: d.address,
+					name: System.btName(d),
+					device: d,
+					icon: root.deviceIcon(d),
+					connected: d.connected,
+					saved: isPaired,
+					detail: isPaired ? "" : "Ready to pair",
+					dim: !isPaired,
+					battery: pct >= 0 ? pct / 100 : -1
+				});
 		}
 		paired.sort((a, b) => a.connected !== b.connected ? (a.connected ? -1 : 1) : a.name.localeCompare(b.name));
 		nearby.sort((a, b) => a.name.localeCompare(b.name));
@@ -121,13 +122,11 @@ DeviceList {
 		}
 	}
 	onRenameRequested: item => openRename(item)
-	onVisibleChanged: {
-		if (!visible) {
-			if (prompting)
-				closeRename();
-			if (btAdapter && pendingStatus.indexOf("Pairing") !== 0)
-				btAdapter.pairable = false;
-		}
+	onHiding: {
+		if (prompting)
+			closeRename();
+		if (btAdapter && pendingStatus.indexOf("Pairing") !== 0)
+			btAdapter.pairable = false;
 	}
 	onActivated: item => {
 		if (item.saved) {
