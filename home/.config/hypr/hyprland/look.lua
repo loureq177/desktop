@@ -58,7 +58,7 @@ hl.config({
 		force_default_wallpaper = 0,
 		disable_hyprland_logo = true,
 		focus_on_activate = true,
-		-- hypridle wakes the screens instead, one at a time (monitors.lua).
+		-- hypridle wakes the screens instead, one at a time (workspaces.lua).
 		key_press_enables_dpms = false,
 		mouse_move_enables_dpms = false,
 		allow_session_lock_restore = true,

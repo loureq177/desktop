@@ -122,7 +122,7 @@ end)
 
 -- --- Monitors, input, look, specials, binds ----------------------------------
 
-require("hyprland.monitors")
+require("hyprland.workspaces")
 
 hl.config({
 	input = {

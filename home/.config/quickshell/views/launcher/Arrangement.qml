@@ -32,7 +32,7 @@ Item {
 	readonly property bool apart: M.apart(draft)
 
 	function load(): void {
-		var list = Settings.monitors.filter(m => m.x > -10000).map(m => {
+		var list = Settings.monitors.filter(m => M.isActiveMonitor(m)).map(m => {
 			var turned = m.transform % 2 === 1;
 			return {
 				name: m.name,

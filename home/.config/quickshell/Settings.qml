@@ -274,7 +274,7 @@ Singleton {
 	}
 
 	readonly property var displayEntries: {
-		var activeMonitors = root.monitors.filter(m => m.x > -10000);
+		var activeMonitors = root.monitors.filter(m => M.isActiveMonitor(m));
 		var hasSavedPos = Object.values(root.savedDisplays).some(d => d.position !== undefined);
 		var arrangementEntry = activeMonitors.length > 1 || hasSavedPos ? [{
 			id: "display:arrangement", source: "display", name: "Arrangement", section: "displays", sub: "",
@@ -605,7 +605,7 @@ Singleton {
 	function writeDisplays(): void {
 		displaysFile.setText(M.formatTable(
 			"-- Written by the shell's settings (SUPER + S): each screen's mode, scale, place, rotation\n"
-			+ "-- and VRR (hyprland/monitors.lua). A line taken out goes back to the config's.\n", root.savedDisplays, false));
+			+ "-- and VRR (hyprland/workspaces.lua). A line taken out goes back to the config's.\n", root.savedDisplays, false));
 	}
 
 	function write(): void {
@@ -679,7 +679,7 @@ Singleton {
 				return;
 			var outputs = root.pendingForget;
 			root.pendingForget = [];
-			Hypr.evalLua("local m = require(\"hyprland.monitors\") " + outputs.map(o => "m.forget(" + M.quote(o) + ")").join(" "), () => monitorsAfter.restart());
+			Hypr.evalLua("local m = require(\"hyprland.workspaces\") " + outputs.map(o => "m.forget(" + M.quote(o) + ")").join(" "), () => monitorsAfter.restart());
 		}
 		onLoaded: root.savedDisplays = M.parseTable(this.text(), false)
 	}

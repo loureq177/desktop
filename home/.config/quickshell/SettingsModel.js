@@ -97,6 +97,10 @@ function parseXkbLayouts(text) {
 
 // --- Display helpers ---------------------------------------------------------
 
+function isActiveMonitor(m) {
+	return m.x > -10000;
+}
+
 function displayOutput(m) {
 	return m.description ? "desc:" + m.description : m.name;
 }
