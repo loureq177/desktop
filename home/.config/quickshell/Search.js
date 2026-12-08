@@ -118,3 +118,25 @@ function calculate(raw) {
 	}
 	return null;
 }
+
+// "timer 25", "/timer 1h 30", "timer 2m30", "timer 90s": seconds, or 0.
+// Matches home/.local/bin/timer: trailing number after m/min is seconds; otherwise minutes.
+function timerSeconds(raw) {
+	var m = /^\/?timer\s+(.+)$/i.exec((raw || "").trim());
+	var spec = m ? m[1].toLowerCase().replace(/\s+/g, "") : "";
+	if (/^\d+(m|min)\d+$/.test(spec))
+		spec += "s";
+	else if (/\d$/.test(spec))
+		spec += "m";
+	if (!/^(\d+(h|min|m|s))+$/.test(spec))
+		return 0;
+	var secs = 0, unit = { h: 3600, min: 60, m: 60, s: 1 }, re = /(\d+)(h|min|m|s)/g, part;
+	while ((part = re.exec(spec)) !== null)
+		secs += parseInt(part[1]) * unit[part[2]];
+	return secs;
+}
+
+function spokenDuration(secs) {
+	var h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
+	return [h ? h + " h" : "", m ? m + " min" : "", s ? s + " s" : ""].filter(x => x).join(" ");
+}

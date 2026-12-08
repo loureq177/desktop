@@ -110,7 +110,21 @@ hypr_lua_verify() {
     need lua
     export HOME="$BATS_TEST_TMPDIR/hypr-lua-home"
     export XDG_CONFIG_HOME="$HOME/.config"
-    mkdir -p "$HOME/.config/hypr"
+    mkdir -p "$HOME/.config/hypr" "$HOME/.config/apps"
+    cp "$REPO/home/.config/apps/catalog.toml" "$HOME/.config/apps/catalog.toml"
+    # Render apps.lua from catalog.toml so binds.lua also checks special-workspace key collisions.
+    python3 -c '
+import importlib.machinery, importlib.util, tomllib
+from pathlib import Path
+p = Path("'"$REPO"'/home/.local/bin/apply-apps")
+loader = importlib.machinery.SourceFileLoader("apply_apps", str(p))
+spec = importlib.util.spec_from_loader("apply_apps", loader)
+mod = importlib.util.module_from_spec(spec)
+loader.exec_module(mod)
+cat = tomllib.loads(Path("'"$HOME/.config/apps/catalog.toml"'").read_text())
+specials = [mod.special(c, c["apps"][0], c["key"]) for c in cat["category"]]
+mod.render(cat, {"browser": cat["browsers"][0]["id"], "special": specials})
+'
     rm -f "$HOME/.config/hypr/local.lua"
     [[ -z "${1:-}" ]] || cp "$1" "$HOME/.config/hypr/local.lua"
     run lua "$BATS_TEST_DIRNAME/tools/hypr_check.lua" "$REPO"

@@ -511,4 +511,14 @@ for _, msg in ipairs(findings) do
 	die(msg)
 end
 
-print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
+if arg[2] == "--dump-binds" then
+	local seen = {}
+	for _, b in ipairs(state.binds) do
+		if type(b) == "table" and type(b.desc) == "string" and b.desc ~= "" and not seen[b.desc] then
+			seen[b.desc] = true
+			print(b.desc)
+		end
+	end
+else
+	print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
+end

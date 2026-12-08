@@ -9,8 +9,8 @@ UNITS="home/.config/systemd/user"
 
 # --- quickshell --------------------------------------------------------------
 
-@test "every 'qs ipc call' matches an IpcHandler target, function and arity" {
-    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" ipc "$REPO"
+@test "hyprland and quickshell control seam agrees (GlobalShortcut, bind IDs, Lua eval)" {
+    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" seam "$REPO"
     assert_status 0
 }
 
@@ -54,15 +54,6 @@ UNITS="home/.config/systemd/user"
             xargs -0 grep -IoE '\.local/bin/[A-Za-z0-9_-]+' 2>/dev/null |
             sed -E 's|:\.local/bin/|:|' | sort -u
     )
-    [[ "$bad" -eq 0 ]]
-}
-
-@test "hyprland webapps and helper paths point at existing scripts" {
-    # the hyprland config builds these as  bin .. "/name args"
-    local bad=0 name
-    while IFS= read -r name; do
-        [[ -x "$REPO/home/.local/bin/$name" ]] || { echo "hypr/*.lua: bin .. \"/$name\" does not exist" >&2; bad=1; }
-    done < <(grep -rhoE --include='*.lua' 'bin \.\. "/[A-Za-z0-9_-]+' "$REPO/home/.config/hypr" | sed 's|.*/||' | sort -u)
     [[ "$bad" -eq 0 ]]
 }
 

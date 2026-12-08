@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Unified static checker for Quickshell QML/JS, IPC calls, catalog/apps, and repo dead code.
+"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, catalog/apps, and repo dead code.
 
-Usage: qml_check.py <lint|refs|ipc|dead|apps> REPO
+Usage: qml_check.py <lint|refs|seam|dead|apps> REPO
 """
 
 import importlib.machinery
@@ -9,7 +9,6 @@ import importlib.util
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import sys
@@ -68,8 +67,6 @@ ANY_MEMBER_RE = re.compile(
 )
 LINE_ICON_RE = re.compile(r'^\s*"([a-z0-9-]+)":\s*\'')
 BUILTIN = {"objectName", "destroy", "toString", "connect", "disconnect"}
-SHELL_OPERATOR = set("();<>|&")
-QUOTED_HOSTS = {".lua", ".qml", ".js"}
 STANDALONE_BINS = {"prime-run"}
 
 
@@ -108,27 +105,6 @@ def line_icons(qs: Path) -> list[tuple[int, str]]:
         if m:
             icons.append((lineno, m.group(1)))
     return icons
-
-
-def ipc_handlers(qml: dict[Path, str]) -> list[tuple[Path, str, str, int, int]]:
-    """Return (path, target, fn, arity, lineno) for every IpcHandler function."""
-    found: list[tuple[Path, str, str, int, int]] = []
-    for path, text in qml.items():
-        for start in re.finditer(r"\bIpcHandler\s*\{", text):
-            depth, i = 1, start.end()
-            while depth and i < len(text):
-                depth += {"{": 1, "}": -1}.get(text[i], 0)
-                i += 1
-            block = text[start.end() : i]
-            tm = re.search(r'\btarget:\s*"([^"]+)"', block)
-            if not tm:
-                continue
-            target = tm.group(1)
-            for fm in re.finditer(r"\bfunction\s+(\w+)\s*\(([^)]*)\)", block):
-                arity = len([p for p in fm.group(2).split(",") if p.strip()])
-                lineno = text[: start.end() + fm.start()].count("\n") + 1
-                found.append((path, target, fm.group(1), arity, lineno))
-    return found
 
 
 # --- lint --------------------------------------------------------------------
@@ -262,32 +238,94 @@ def check_refs(repo: Path) -> list[str]:
     return problems
 
 
-# --- ipc ---------------------------------------------------------------------
+# --- seam (Hyprland <-> Quickshell control plane) ----------------------------
 
 
-def _ipc_words(rest: str) -> list[str]:
-    lexer = shlex.shlex(rest, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    out: list[str] = []
-    try:
-        for token in lexer:
-            if token and set(token) <= SHELL_OPERATOR:
-                if token.startswith(">") and out and out[-1].isdigit():
-                    out.pop()
-                break
-            out.append(token)
-    except ValueError:
-        pass
-    return out
+def _brace_block(text: str, open_pos: int) -> str:
+    depth, i = 1, open_pos
+    while depth and i < len(text):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        i += 1
+    return text[open_pos:i]
 
 
-def check_ipc(repo: Path) -> list[str]:
-    qml, _ = load_qs(repo / "home/.config/quickshell")
-    known: dict[str, dict[str, int]] = {}
-    for _, target, fn, arity, _ in ipc_handlers(qml):
-        known.setdefault(target, {})[fn] = arity
+def _qml_global_shortcuts(qml: dict[Path, str]) -> set[str]:
+    names: set[str] = set()
+    for text in qml.values():
+        for m in re.finditer(r"\bVariants\s*\{", text):
+            block = _brace_block(text, m.end())
+            if "GlobalShortcut" not in block:
+                continue
+            mm = re.search(r"\bmodel:\s*\[([^\]]*)\]", block, re.S)
+            if not mm:
+                continue
+            body = mm.group(1)
+            obj_names = re.findall(r'\bname:\s*"([^"]+)"', body)
+            names.update(obj_names if obj_names else re.findall(r'"([^"]+)"', body))
+        for m in re.finditer(r"\bGlobalShortcut\s*\{", text):
+            block = _brace_block(text, m.end())
+            nm = re.search(r'\bname:\s*"([^"]+)"', block)
+            if nm:
+                names.add(nm.group(1))
+    return names
 
-    problems, checked = [], 0
+
+def check_seam(repo: Path) -> list[str]:
+    qs = repo / "home/.config/quickshell"
+    qml, _ = load_qs(qs)
+    problems: list[str] = []
+
+    # 1. GlobalShortcut handlers in QML <-> panel(...) / hl.dsp.global("shell:...") in binds.lua
+    qml_shortcuts = _qml_global_shortcuts(qml)
+    binds_txt = (repo / "home/.config/hypr/hyprland/binds.lua").read_text(encoding="utf-8")
+    lua_shortcuts = set(re.findall(r'\bpanel\("([^"]+)"\)', binds_txt))
+    lua_shortcuts.update(re.findall(r'hl\.dsp\.global\("shell:([^"]+)"\)', binds_txt))
+    for name in sorted(lua_shortcuts - qml_shortcuts):
+        problems.append(f"binds.lua: GlobalShortcut 'shell:{name}' has no handler in quickshell")
+    for name in sorted(qml_shortcuts - lua_shortcuts):
+        problems.append(f"quickshell: GlobalShortcut 'shell:{name}' is never bound in binds.lua")
+
+    # 2. QML bind-description foreign keys <-> live descriptions registered by hyprland.lua
+    if shutil.which("lua"):
+        tmp = tempfile.mkdtemp(prefix="seam-hypr-")
+        try:
+            env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": str(Path(tmp) / ".config")}
+            (Path(tmp) / ".config/hypr").mkdir(parents=True, exist_ok=True)
+            res = subprocess.run(
+                ["lua", str(repo / "tests/tools/hypr_check.lua"), str(repo), "--dump-binds"],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            if res.returncode != 0:
+                problems.append(f"hypr_check.lua --dump-binds failed: {res.stderr.strip()}")
+            else:
+                known_binds = {line.strip() for line in res.stdout.splitlines() if line.strip()}
+                refs: list[tuple[str, str]] = []
+                for path, text in qml.items():
+                    rel = path.relative_to(qs).as_posix()
+                    for m in re.finditer(r'\b(?:bind:\s*|chordFor\(|desc\s*===\s*)"([^"]+: [^"]+)"', text):
+                        refs.append((rel, m.group(1)))
+                    if path.name == "KeysPane.qml":
+                        am = re.search(r"actionIcons:\s*\(\{([^}]*)\}\)", text, re.S)
+                        if am:
+                            for key in re.findall(r'"([^"]+: [^"]+)":', am.group(1)):
+                                refs.append((rel, key))
+                for rel, desc in refs:
+                    if desc not in known_binds:
+                        problems.append(f'{rel}: bind description "{desc}" is not registered by hyprland/binds.lua')
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    # 3. Hyprland Lua eval call sites (`require("hyprland.<mod>").<fn>`) exist as exported functions
+    hypr_mods: dict[str, set[str]] = {}
+    for lp in (repo / "home/.config/hypr/hyprland").glob("*.lua"):
+        txt = lp.read_text(encoding="utf-8")
+        exports = {a or b for a, b in re.findall(r"(?:function\s+M\.(\w+)|\bM\.(\w+)\s*=)", txt)}
+        ret = re.search(r"return\s*\{([^}]*)\}\s*$", txt)
+        if ret:
+            exports.update(re.findall(r"\b(\w+)\s*=", ret.group(1)))
+        hypr_mods[lp.stem] = exports
     for path in repo_files(repo):
         rel = path.relative_to(repo).as_posix()
         if rel.startswith("tests/"):
@@ -295,26 +333,21 @@ def check_ipc(repo: Path) -> list[str]:
         txt = read_text(path)
         if txt is None:
             continue
-        for lineno, line in enumerate(txt.splitlines(), 1):
-            for match in re.finditer(r"\bqs\s+ipc\s+call\s+(.*)", line):
-                rest = match.group(1)
-                if path.suffix in QUOTED_HOSTS:
-                    rest = rest.split('"', 1)[0]
-                tokens = _ipc_words(rest)
-                if len(tokens) < 2 or "$" in tokens[0]:
-                    continue
-                target, fn, args = tokens[0], tokens[1], tokens[2:]
-                checked += 1
-                where = f"{rel}:{lineno}"
-                if target not in known:
-                    problems.append(f"{where}: no IPC target '{target}' (have: {', '.join(sorted(known))})")
-                elif "$" in fn:
-                    continue
-                elif fn not in known[target]:
-                    problems.append(f"{where}: target '{target}' has no function '{fn}' (have: {', '.join(sorted(known[target]))})")
-                elif len(args) != known[target][fn]:
-                    problems.append(f"{where}: {target}.{fn} takes {known[target][fn]} argument(s), called with {len(args)}: {args}")
-    print(f"checked {checked} ipc calls against {sum(len(f) for f in known.values())} handler functions")
+        for mod, fn in re.findall(r'require\(\\?["\']hyprland\.(\w+)\\?["\']\)\.(\w+)', txt):
+            if mod not in hypr_mods:
+                problems.append(f"{rel}: require('hyprland.{mod}') does not exist")
+            elif fn not in hypr_mods[mod]:
+                problems.append(f"{rel}: hyprland.{mod}.{fn} is not exported")
+        for m in re.finditer(r'local\s+(\w+)\s*=\s*require\(\\?["\']hyprland\.(\w+)\\?["\']\)([^\n]*)', txt):
+            alias, mod, tail = m.group(1), m.group(2), m.group(3)
+            if mod not in hypr_mods:
+                problems.append(f"{rel}: require('hyprland.{mod}') does not exist")
+                continue
+            for fn in re.findall(rf"\b{re.escape(alias)}\.(\w+)\(", tail):
+                if fn not in hypr_mods[mod]:
+                    problems.append(f"{rel}: hyprland.{mod}.{fn} is not exported")
+
+    print(f"checked {len(lua_shortcuts)} GlobalShortcuts and {len(hypr_mods)} Hyprland Lua modules")
     return problems
 
 
@@ -383,13 +416,7 @@ def check_dead(repo: Path) -> list[str]:
             if ic.is_file() and ic.name not in icon_corpus:
                 problems.append(f"{ic.relative_to(repo)}: unused icon file")
 
-    # 4. Unused IpcHandler target.function
-    for path, target, fn, _, lineno in ipc_handlers(qml):
-        pat = re.compile(rf"\bqs\s+ipc\s+call\s+{re.escape(target)}\s+({re.escape(fn)}|\$)")
-        if not any(pat.search(ot) for ot in non_test.values()):
-            problems.append(f"{path.relative_to(repo)}:{lineno}: unused IPC handler '{target}.{fn}'")
-
-    # 5. Unreferenced ~/.local/bin scripts
+    # 4. Unreferenced ~/.local/bin scripts
     for bf in sorted((repo / "home/.local/bin").iterdir()):
         if not bf.is_file() or bf.name in STANDALONE_BINS:
             continue
@@ -508,12 +535,12 @@ def check_apps(repo: Path) -> list[str]:
     return problems
 
 
-CHECKS = {"lint": check_lint, "refs": check_refs, "ipc": check_ipc, "dead": check_dead, "apps": check_apps}
+CHECKS = {"lint": check_lint, "refs": check_refs, "seam": check_seam, "dead": check_dead, "apps": check_apps}
 
 
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[1] not in CHECKS:
-        sys.exit("usage: qml_check.py <lint|refs|ipc|dead|apps> REPO")
+        sys.exit("usage: qml_check.py <lint|refs|seam|dead|apps> REPO")
     problems = CHECKS[sys.argv[1]](Path(sys.argv[2]).resolve())
     if problems:
         sys.exit("\n".join(sorted(set(problems))))
