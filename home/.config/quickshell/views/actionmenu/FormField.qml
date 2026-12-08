@@ -8,12 +8,20 @@ Rectangle {
 	id: root
 
 	property alias text: inputField.text
-	property alias input: inputField
+	readonly property bool focused: inputField.activeFocus
 	property string placeholder: ""
 	property bool secret: false
 	property bool shown: false
 
 	signal accepted()
+
+	function focusInput(): void {
+		inputField.forceActiveFocus();
+	}
+
+	function selectAll(): void {
+		inputField.selectAll();
+	}
 
 	Layout.fillWidth: true
 	Layout.preferredHeight: 36

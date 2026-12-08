@@ -17,6 +17,8 @@ Rectangle {
 	signal accepted()
 	signal cancelled()
 
+	Keys.onEscapePressed: root.cancelled()
+
 	Layout.fillWidth: true
 	radius: Theme.roundingElement
 	color: Theme.raised

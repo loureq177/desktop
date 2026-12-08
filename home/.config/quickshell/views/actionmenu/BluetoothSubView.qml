@@ -2,30 +2,31 @@ import "../.."
 import "."
 import QtQuick
 
-DeviceList {
+SubViewPage {
 	id: root
 
+	property bool panelOpen: false
 	readonly property var btAdapter: System.btAdapter
+	readonly property bool radioOn: System.btEnabled
+	readonly property bool scanning: btAdapter?.discovering ?? false
+	// Ahead of the page only with nothing connected: discovery can make headphones stutter.
+	readonly property bool looking: radioOn && (visible || (panelOpen && System.btConnected.length === 0))
 	// The device the name form is open for.
 	property var renaming: null
 
 	title: "Bluetooth"
 	subtitle: radioOn && scanning ? "Scanning…" : ""
-	offIcon: "bluetooth-off"
-	emptyText: "No devices in range"
-	radioKey: Qt.Key_B
-	radioOn: System.btEnabled
-	scanning: btAdapter?.discovering ?? false
-	renameable: true
-	// Ahead of the page only with nothing connected: discovery can make headphones stutter.
-	looking: radioOn && (visible || (panelOpen && System.btConnected.length === 0))
-	prompting: renaming !== null
-	extraHeight: prompting ? nameCard.implicitHeight + 12 : 0
+	enabledState: radioOn
+	isScanning: scanning
+	toggleKey: "B"
+	fillHeight: true
+	minHeight: 260
+	maxHeight: 620
+	onToggleRequested: System.toggleBt()
 
-	// Paired devices first, connected on top, then nearby ones with a name of their own
-	// (BlueZ uses the address otherwise).
+	// Paired devices first, connected on top, then nearby ones with a name of their own.
 	// Only while shown: a device nearby coming or going would remake the hidden list.
-	items: {
+	readonly property var items: {
 		if (!visible)
 			return [];
 		var paired = [];
@@ -34,18 +35,18 @@ DeviceList {
 			var isPaired = d.paired || d.connected;
 			if (!isPaired && !d.deviceName)
 				continue;
-				var pct = System.btBattery(d);
-				(isPaired ? paired : nearby).push({
-					key: d.address,
-					name: System.btName(d),
-					device: d,
-					icon: root.deviceIcon(d),
-					connected: d.connected,
-					saved: isPaired,
-					detail: isPaired ? "" : "Ready to pair",
-					dim: !isPaired,
-					battery: pct >= 0 ? pct / 100 : -1
-				});
+			var pct = System.btBattery(d);
+			(isPaired ? paired : nearby).push({
+				key: d.address,
+				name: System.btName(d),
+				device: d,
+				icon: root.deviceIcon(d),
+				connected: d.connected,
+				saved: isPaired,
+				detail: isPaired ? "" : "Ready to pair",
+				dim: !isPaired,
+				battery: pct >= 0 ? pct / 100 : -1
+			});
 		}
 		paired.sort((a, b) => a.connected !== b.connected ? (a.connected ? -1 : 1) : a.name.localeCompare(b.name));
 		nearby.sort((a, b) => a.name.localeCompare(b.name));
@@ -53,23 +54,20 @@ DeviceList {
 	}
 
 	// The action under way is over once the device is where it was headed.
-	// Paired is the whole job of pairing: not every device connects right after.
 	onItemsChanged: {
-		if (pendingKey === "")
+		if (devices.pendingKey === "")
 			return;
-		var target = items.find(i => i.key === pendingKey);
+		var target = items.find(i => i.key === devices.pendingKey);
 		if (!target
-			|| (pendingStatus.indexOf("Pairing") === 0 && target.saved)
-			|| (pendingStatus === "Connecting…" && target.connected)
-			|| (pendingStatus === "Disconnecting…" && !target.connected)) {
-			if (pendingStatus.indexOf("Pairing") === 0 && btAdapter)
+			|| (devices.pendingKind === "pair" && target.saved)
+			|| (devices.pendingKind === "connect" && target.connected)
+			|| (devices.pendingKind === "disconnect" && !target.connected)) {
+			if (devices.pendingKind === "pair" && btAdapter)
 				btAdapter.pairable = false;
-			clearPending();
+			devices.clearPending();
 		}
 	}
 
-	// The line icon for a device: by the icon BlueZ gives it, else by words
-	// in its name. The first rule that matches wins.
 	readonly property var iconRules: [
 		{ icon: "headphones", bluez: /head/, name: /airpods|px8|headphone|buds/ },
 		{ icon: "speaker", bluez: /audio/, name: /charge|speaker|sound|jbl/ },
@@ -79,7 +77,7 @@ DeviceList {
 		{ icon: "gamepad-2", bluez: /gamepad/, name: /controller/ }
 	]
 
-	function deviceIcon(d) {
+	function deviceIcon(d): string {
 		var bluez = (d.icon || "").toLowerCase();
 		var name = (d.name || d.deviceName || "").toLowerCase();
 		return iconRules.find(r => r.bluez.test(bluez) || r.name.test(name))?.icon ?? "bluetooth";
@@ -87,25 +85,36 @@ DeviceList {
 
 	function openRename(item): void {
 		renaming = item;
-		nameField.input.text = System.btName(item.device);
-		nameField.input.selectAll();
-		nameField.input.forceActiveFocus();
+		nameField.text = System.btName(item.device);
+		nameField.selectAll();
+		nameField.focusInput();
 	}
 
 	function closeRename(): void {
 		renaming = null;
-		focusList();
+		devices.focusList();
 	}
 
 	// An empty one gives the device's own name back (BlueZ's alias).
 	function saveRename(): void {
-		renaming.device.name = nameField.input.text.trim();
+		renaming.device.name = nameField.text.trim();
 		closeRename();
 	}
 
 	onLookingChanged: {
 		if (btAdapter)
 			btAdapter.discovering = looking;
+	}
+	onVisibleChanged: {
+		if (visible) {
+			devices.resetSelection();
+		} else {
+			if (renaming !== null)
+				closeRename();
+			if (btAdapter && devices.pendingKind !== "pair")
+				btAdapter.pairable = false;
+			devices.clearPending();
+		}
 	}
 	Component.onDestruction: {
 		if (btAdapter) {
@@ -114,43 +123,46 @@ DeviceList {
 			btAdapter.pairable = false;
 		}
 	}
-	onRadioToggled: System.toggleBt()
-	onPromptKeyPressed: event => {
-		if (event.key === Qt.Key_Escape) {
-			closeRename();
-			event.accepted = true;
+
+	DeviceList {
+		id: devices
+		title: root.title
+		offIcon: "bluetooth-off"
+		emptyText: "No devices in range"
+		radioKey: Qt.Key_B
+		radioOn: root.radioOn
+		scanning: root.scanning
+		items: root.items
+		showError: root.renaming === null
+		extraAction: ({
+			icon: "pencil",
+			key: Qt.Key_R,
+			canShow: item => item.saved,
+			run: item => root.openRename(item),
+		})
+		onRadioToggled: System.toggleBt()
+		onBackRequested: root.backRequested()
+		onActivated: item => {
+			if (item.saved) {
+				startPending(item.key, "connect", "Connecting…");
+				item.device.connect();
+			} else {
+				startPending(item.key, "pair", "Pairing… confirm on device");
+				if (root.btAdapter)
+					root.btAdapter.pairable = true;
+				item.device.pair();
+			}
 		}
-	}
-	onRenameRequested: item => openRename(item)
-	onHiding: {
-		if (prompting)
-			closeRename();
-		if (btAdapter && pendingStatus.indexOf("Pairing") !== 0)
-			btAdapter.pairable = false;
-	}
-	onActivated: item => {
-		if (item.saved) {
-			startPending(item.key, "Connecting…");
-			item.device.connect();
-		} else {
-			startPending(item.key, "Pairing… confirm on device");
-			// Bonding needs it; bt-agent keeps it closed otherwise and closes it as soon as paired.
-			if (btAdapter)
-				btAdapter.pairable = true;
-			item.device.pair();
+		onDisconnectRequested: item => {
+			startPending(item.key, "disconnect", "Disconnecting…");
+			item.device.disconnect();
 		}
-	}
-	onDisconnectRequested: item => {
-		startPending(item.key, "Disconnecting…");
-		item.device.disconnect();
-	}
-	onForgetConfirmed: item => {
-		item.device.forget();
+		onForgetConfirmed: item => item.device.forget()
 	}
 
 	FormCard {
 		id: nameCard
-		visible: root.prompting
+		visible: root.renaming !== null
 		title: "New name for “" + (root.renaming?.name ?? "") + "”"
 		acceptText: "Save"
 		onAccepted: root.saveRename()
@@ -158,7 +170,6 @@ DeviceList {
 
 		FormField {
 			id: nameField
-			Keys.onEscapePressed: root.closeRename()
 			onAccepted: root.saveRename()
 		}
 	}

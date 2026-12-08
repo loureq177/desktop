@@ -16,12 +16,21 @@ FocusScope {
 	property string toggleKey: ""
 	property int spacing: 12
 	property bool fillHeight: false
+	property int minHeight: 0
+	property int maxHeight: 0
 	default property alias body: column.data
 
 	signal backRequested()
 	signal toggleRequested()
 
-	implicitHeight: column.implicitHeight
+	implicitHeight: {
+		var h = column.implicitHeight;
+		if (minHeight > 0)
+			h = Math.max(minHeight, h);
+		if (maxHeight > 0)
+			h = Math.min(maxHeight, h);
+		return h;
+	}
 
 	ColumnLayout {
 		id: column

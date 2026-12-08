@@ -7,10 +7,14 @@ import Quickshell.Networking
 import QtQuick
 import QtQuick.Layouts
 
-DeviceList {
+SubViewPage {
 	id: root
 
+	property bool panelOpen: false
 	readonly property var wifiDevice: System.wifi
+	readonly property bool radioOn: Networking.wifiEnabled
+	property bool scanning: false
+	readonly property bool looking: panelOpen && radioOn
 	// The network the password form is open for.
 	property var promptItem: null
 	// Signed in to with a username (WPA-Enterprise): `wifi join`, with a certificate from the home.
@@ -21,7 +25,6 @@ DeviceList {
 	// again. Cancel or a sign-in drops them, and so do 10 minutes.
 	property var draft: null
 	readonly property string home: Quickshell.env("HOME")
-	// The certificates whose path has every word typed, the shallow ones first.
 	readonly property var certMatches: {
 		var words = certField.text.trim().toLowerCase().split(/\s+/).filter(w => w !== "");
 		return certFiles.filter(f => words.every(w => f.rel.toLowerCase().includes(w))).slice(0, 3);
@@ -29,22 +32,21 @@ DeviceList {
 	// The saved network shown as a QR code, and where `wifi share` drew it.
 	property var shareItem: null
 	readonly property string shareFile: Quickshell.env("XDG_RUNTIME_DIR") + "/wifi-share.svg"
+	readonly property bool prompting: promptItem !== null || shareItem !== null
 
 	title: "Wi-Fi"
 	subtitle: radioOn && scanning ? "Scanning…" : ""
-	offIcon: "wifi-off"
-	emptyText: "No networks in range"
-	radioKey: Qt.Key_W
-	radioOn: Networking.wifiEnabled
-	prompting: promptItem !== null || shareItem !== null
-	shareable: true
-	extraHeight: promptItem !== null ? passwordCard.implicitHeight + 12 : shareItem !== null ? shareCard.implicitHeight + 12 : 0
-	// Up to three sign-ins, each waiting for its answer.
-	pendingTimeout: enterprise ? 120000 : 15000
+	enabledState: radioOn
+	isScanning: scanning
+	toggleKey: "W"
+	fillHeight: true
+	minHeight: 260
+	maxHeight: 620
+	onToggleRequested: Networking.wifiEnabled = !Networking.wifiEnabled
 
 	// One row per name: the connected access point, else the strongest.
 	// Only while shown: each signal reading would remake the hidden list (every few seconds).
-	items: {
+	readonly property var items: {
 		if (!visible)
 			return [];
 		var byName = {};
@@ -60,17 +62,13 @@ DeviceList {
 				name: net.name,
 				net: net,
 				strength: strength,
-				// Not "wifi-off" for a network not measured yet: that reads as the radio off.
 				icon: strength > 0 ? System.signalIcon(strength) : "wifi-zero",
-				// The whole fan faint behind the level: a weak one is a dot otherwise.
 				iconBase: "wifi",
 				connected: net.connected,
 				saved: net.known,
 				detail: net.known ? "Saved" : "",
-				// The bars say the rest's.
 				level: net.connected && strength > 0 ? Math.round(strength) + "%" : "",
 				dim: strength < 50,
-				// One password, or none: what a phone's camera can join from.
 				share: net.known && [WifiSecurityType.Wpa2Psk, WifiSecurityType.WpaPsk, WifiSecurityType.Sae, WifiSecurityType.Open, WifiSecurityType.Owe].includes(net.security),
 				secured: net.security !== WifiSecurityType.Open && net.security !== WifiSecurityType.Unknown,
 				enterprise: [WifiSecurityType.Wpa2Eap, WifiSecurityType.WpaEap, WifiSecurityType.Wpa3SuiteB192].includes(net.security),
@@ -88,11 +86,10 @@ DeviceList {
 
 	onItemsChanged: {
 		var connected = items.find(i => i.connected);
-		if (connected && connected.key === pendingKey)
-			clearPending();
+		if (connected && connected.key === devices.pendingKey)
+			devices.clearPending();
 		if (connected && promptItem && connected.key === promptItem.key)
 			closePrompt();
-		// After the page's own focus on showing, or that would take the field's.
 		if (draft && !promptItem && items.some(i => i.key === draft.key))
 			Qt.callLater(() => {
 				var item = items.find(i => i.key === draft?.key);
@@ -104,7 +101,7 @@ DeviceList {
 	function connect(item): void {
 		if (promptItem && promptItem.key !== item.key)
 			closePrompt();
-		startPending(item.key, "Connecting…");
+		devices.startPending(item.key, "connect", "Connecting…");
 		item.net.connect();
 	}
 
@@ -112,9 +109,8 @@ DeviceList {
 		closePrompt();
 		shareItem = item;
 		qrImage.source = "";
-		errorMessage = "";
+		devices.errorMessage = "";
 		shareRun.run([Commands.bin + "wifi", "share", item.name, shareFile]);
-		// Its keys reach the page's handler, not the list's Enter.
 		shareCard.forceActiveFocus();
 	}
 
@@ -124,16 +120,15 @@ DeviceList {
 		shareRun.cancel();
 		shareItem = null;
 		qrImage.source = "";
-		errorMessage = "";
-		// The code holds the password.
+		devices.errorMessage = "";
 		Quickshell.execDetached(["rm", "-f", shareFile]);
-		focusList();
+		devices.focusList();
 	}
 
 	function openPrompt(item): void {
 		closeShare();
-		clearPending();
-		errorMessage = "";
+		devices.clearPending();
+		devices.errorMessage = "";
 		for (const f of [userField, passField, certField]) {
 			f.text = "";
 			f.shown = false;
@@ -150,27 +145,25 @@ DeviceList {
 		if (item.enterprise && !certFind.running)
 			certFind.running = true;
 		var fields = item.enterprise ? [userField, passField, certField] : [passField];
-		(fields.find(f => f.text === "") ?? fields[fields.length - 1]).input.forceActiveFocus();
+		(fields.find(f => f.text === "") ?? fields[fields.length - 1]).focusInput();
 	}
 
 	function closePrompt(): void {
 		joinRun.cancel();
 		draft = null;
 		promptItem = null;
-		errorMessage = "";
-		clearPending();
+		devices.errorMessage = "";
+		devices.clearPending();
 		for (const f of [userField, passField, certField])
 			f.text = "";
-		focusList();
+		devices.focusList();
 	}
 
-	// A script's error as a sentence: its name off the front.
 	function said(text: string, script: string): string {
 		var t = text.trim().replace(new RegExp("^" + script + ": "), "");
 		return t.charAt(0).toUpperCase() + t.slice(1);
 	}
 
-	// A path typed as it is (~ for the home), else the match picked under the field.
 	function certPath(): string {
 		var t = certField.text.trim();
 		if (t.startsWith("~/"))
@@ -181,114 +174,64 @@ DeviceList {
 	}
 
 	function submitPassword(): void {
-		if (!promptItem || isPending(promptItem))
+		if (!promptItem || devices.isPending(promptItem))
 			return;
 		if (!enterprise) {
 			if (passField.text.trim() === "") {
-				passField.input.forceActiveFocus();
+				passField.focusInput();
 				return;
 			}
-			startPending(promptItem.key, "Connecting…");
+			devices.startPending(promptItem.key, "connect", "Connecting…");
 			promptItem.net.connectWithPsk(passField.text);
-			passField.input.forceActiveFocus();
+			passField.focusInput();
 			return;
 		}
 		var empty = [userField, passField].find(f => f.text.trim() === "");
 		if (empty) {
-			empty.input.forceActiveFocus();
+			empty.focusInput();
 			return;
 		}
 		var cert = certPath();
 		if (cert === "") {
-			errorMessage = "Pick the network's certificate";
-			certField.input.forceActiveFocus();
+			devices.errorMessage = "Pick the network's certificate";
+			certField.focusInput();
 			return;
 		}
 		if (joinRun.busy)
 			return;
-		errorMessage = "";
-		startPending(promptItem.key, "Signing in…");
+		devices.errorMessage = "";
+		devices.startPending(promptItem.key, "signin", "Signing in…");
 		joinRun.run([Commands.bin + "wifi", "join", promptItem.name, userField.text.trim(), cert], {
 			stdin: passField.text + "\n",
 		});
 	}
 
-	// Tab and Shift+Tab go round the fields; in the certificate's, Tab takes the match picked.
 	function nextField(back: bool): void {
 		var fields = enterprise ? [userField, passField, certField] : [passField];
-		var at = fields.findIndex(f => f.input.activeFocus);
+		var at = fields.findIndex(f => f.focused);
 		if (!back && fields[at] === certField && certMatches.length > 0 && certPath() !== certMatches[certPick].full) {
 			certField.text = certMatches[certPick].rel;
 			certPick = 0;
 			return;
 		}
-		fields[(at + (back ? fields.length - 1 : 1)) % fields.length].input.forceActiveFocus();
+		fields[(at + (back ? fields.length - 1 : 1)) % fields.length].focusInput();
 	}
 
-	// The scanner goes round every 10 s while the page is open, and rests after: scans take
-	// the radio off the network for a moment.
 	onLookingChanged: {
 		if (wifiDevice)
 			wifiDevice.scannerEnabled = looking;
 		if (!looking)
 			return;
 		scanning = true;
-		// Now rather than at the scanner's next round: Quickshell has no call for it.
 		Quickshell.execDetached(["nmcli", "device", "wifi", "rescan"]);
 		scanTimer.restart();
 	}
-	onRadioToggled: Networking.wifiEnabled = !Networking.wifiEnabled
-	Component.onDestruction: {
-		if (looking && wifiDevice)
-			wifiDevice.scannerEnabled = false;
-		if (shareItem !== null)
-			Quickshell.execDetached(["rm", "-f", shareFile]);
-	}
-	onActivated: item => {
-		if (item.saved || !item.secured)
-			connect(item);
-		else
-			openPrompt(item);
-	}
-	onDisconnectRequested: item => {
-		if (promptItem && promptItem.key === item.key)
-			closePrompt();
-		clearPending();
-		item.net.disconnect();
-	}
-	onForgetConfirmed: item => {
-		if (promptItem && promptItem.key === item.key)
-			closePrompt();
-		item.net.forget();
-	}
-	onTimedOut: {
-		joinRun.cancel();
-		if (promptItem !== null)
-			passField.input.forceActiveFocus();
-	}
-	onShareRequested: item => openShare(item)
-	onPromptKeyPressed: event => {
-		if (shareItem !== null) {
-			if (event.key === Qt.Key_Escape || event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_S)
-				closeShare();
-			event.accepted = true;
-			return;
-		}
-		if (event.key === Qt.Key_Escape) {
-			closePrompt();
-		} else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
-			submitPassword();
-		} else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
-			nextField(event.key === Qt.Key_Backtab);
-		} else if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && certField.input.activeFocus) {
-			certPick = Math.max(0, Math.min(certMatches.length - 1, certPick + (event.key === Qt.Key_Down ? 1 : -1)));
-		} else if (event.key !== Qt.Key_J && event.key !== Qt.Key_K && event.key !== Qt.Key_Down && event.key !== Qt.Key_Up) {
-			return;
-		}
-		event.accepted = true;
-	}
 	onVisibleChanged: {
-		if (!visible && promptItem !== null) {
+		if (visible) {
+			devices.resetSelection();
+			return;
+		}
+		if (promptItem !== null) {
 			var kept = { key: promptItem.key, user: userField.text, pass: passField.text, cert: certField.text };
 			closePrompt();
 			if (kept.user + kept.pass + kept.cert !== "") {
@@ -296,8 +239,14 @@ DeviceList {
 				draftTimer.restart();
 			}
 		}
-		if (!visible)
-			closeShare();
+		closeShare();
+		devices.clearPending();
+	}
+	Component.onDestruction: {
+		if (looking && wifiDevice)
+			wifiDevice.scannerEnabled = false;
+		if (shareItem !== null)
+			Quickshell.execDetached(["rm", "-f", shareFile]);
 	}
 
 	Timer {
@@ -306,7 +255,12 @@ DeviceList {
 		onTriggered: root.draft = null
 	}
 
-	// The certificates in the home, found once the form opens.
+	Timer {
+		id: scanTimer
+		interval: 3000
+		onTriggered: root.scanning = false
+	}
+
 	Process {
 		id: certFind
 		command: ["fd", "--type", "f", "-e", "pem", "-e", "crt", "-e", "cer", "-e", "der", "--max-results", "300", ".", root.home]
@@ -321,16 +275,15 @@ DeviceList {
 		}
 	}
 
-	// The password goes on its stdin, never on a command line.
 	CommandRunner {
 		id: joinRun
 		mode: "replace"
 		onFinished: (code, out, err) => {
-			root.clearPending();
+			devices.clearPending();
 			if (code === 0)
 				root.closePrompt();
 			else
-				root.errorMessage = root.said(err, "wifi") || "Couldn't sign in";
+				devices.errorMessage = root.said(err, "wifi") || "Couldn't sign in";
 		}
 	}
 
@@ -343,7 +296,50 @@ DeviceList {
 			if (code === 0)
 				qrImage.source = "file://" + root.shareFile;
 			else
-				root.errorMessage = root.said(err, "wifi") || "Couldn't make the code";
+				devices.errorMessage = root.said(err, "wifi") || "Couldn't make the code";
+		}
+	}
+
+	DeviceList {
+		id: devices
+		title: root.title
+		offIcon: "wifi-off"
+		emptyText: "No networks in range"
+		radioKey: Qt.Key_W
+		radioOn: root.radioOn
+		scanning: root.scanning
+		items: root.items
+		showError: !root.prompting
+		pendingTimeout: root.enterprise ? 120000 : 15000
+		extraAction: ({
+			icon: "qr-code",
+			key: Qt.Key_S,
+			canShow: item => item.share === true,
+			run: item => root.openShare(item),
+		})
+		onRadioToggled: Networking.wifiEnabled = !Networking.wifiEnabled
+		onBackRequested: root.backRequested()
+		onActivated: item => {
+			if (item.saved || !item.secured)
+				root.connect(item);
+			else
+				root.openPrompt(item);
+		}
+		onDisconnectRequested: item => {
+			if (root.promptItem && root.promptItem.key === item.key)
+				root.closePrompt();
+			clearPending();
+			item.net.disconnect();
+		}
+		onForgetConfirmed: item => {
+			if (root.promptItem && root.promptItem.key === item.key)
+				root.closePrompt();
+			item.net.forget();
+		}
+		onTimedOut: {
+			joinRun.cancel();
+			if (root.promptItem !== null)
+				passField.focusInput();
 		}
 	}
 
@@ -353,18 +349,23 @@ DeviceList {
 		title: "Share “" + (root.shareItem?.name ?? "") + "”"
 		cancelText: "Close"
 		onCancelled: root.closeShare()
+		Keys.onPressed: event => {
+			if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_S) {
+				root.closeShare();
+				event.accepted = true;
+			}
+		}
 
 		Item {
 			Layout.fillWidth: true
 			implicitHeight: 188
-			visible: root.errorMessage === ""
+			visible: devices.errorMessage === ""
 
 			Rectangle {
 				anchors.horizontalCenter: parent.horizontalCenter
 				width: 188
 				height: 188
 				radius: Theme.roundingElement
-				// Dark on light: not every camera reads a code the other way round.
 				color: Theme.textStrong
 
 				Image {
@@ -380,29 +381,33 @@ DeviceList {
 		}
 
 		StyledText {
-			visible: root.errorMessage !== ""
+			visible: devices.errorMessage !== ""
 			Layout.fillWidth: true
-			text: root.errorMessage
+			text: devices.errorMessage
 			mono: true
 			font.pixelSize: Theme.fontSizeTiny
 			color: Theme.critical
 		}
 	}
 
-	Timer {
-		id: scanTimer
-		interval: 3000
-		onTriggered: root.scanning = false
-	}
-
 	FormCard {
 		id: passwordCard
 		visible: root.promptItem !== null
 		title: (root.enterprise ? "Sign in to “" : "Enter password for “") + (root.promptItem?.name ?? "") + "”"
-		busy: root.isPending(root.promptItem)
+		busy: devices.isPending(root.promptItem)
 		acceptText: busy ? (root.enterprise ? "Signing in…" : "Connecting…") : (root.enterprise ? "Sign in" : "Connect")
 		onAccepted: root.submitPassword()
 		onCancelled: root.closePrompt()
+		Keys.onPressed: event => {
+			if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+				root.nextField(event.key === Qt.Key_Backtab);
+			} else if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && certField.focused) {
+				root.certPick = Math.max(0, Math.min(root.certMatches.length - 1, root.certPick + (event.key === Qt.Key_Down ? 1 : -1)));
+			} else {
+				return;
+			}
+			event.accepted = true;
+		}
 
 		StyledText {
 			visible: root.enterprise
@@ -434,14 +439,13 @@ DeviceList {
 			onAccepted: root.submitPassword()
 			onTextChanged: {
 				root.certPick = 0;
-				root.errorMessage = "";
+				devices.errorMessage = "";
 			}
 		}
 
-		// The certificates that match, Up / Down picks, Tab or a click takes one.
 		Column {
 			Layout.fillWidth: true
-			visible: root.enterprise && certField.input.activeFocus
+			visible: root.enterprise && certField.focused
 			spacing: 2
 
 			Repeater {
@@ -472,7 +476,7 @@ DeviceList {
 						cursorShape: Qt.PointingHandCursor
 						onClicked: {
 							certField.text = modelData.rel;
-							certField.input.forceActiveFocus();
+							certField.focusInput();
 						}
 					}
 				}
@@ -489,12 +493,12 @@ DeviceList {
 		}
 
 		StyledText {
-			visible: root.errorMessage !== "" || passwordCard.busy
+			visible: devices.errorMessage !== "" || passwordCard.busy
 			Layout.fillWidth: true
-			text: root.errorMessage !== "" ? root.errorMessage : root.pendingStatus
+			text: devices.errorMessage !== "" ? devices.errorMessage : devices.pendingStatus
 			mono: true
 			font.pixelSize: Theme.fontSizeTiny
-			color: root.errorMessage !== "" ? Theme.critical : Theme.warning
+			color: devices.errorMessage !== "" ? Theme.critical : Theme.warning
 			wrapMode: Text.Wrap
 		}
 	}

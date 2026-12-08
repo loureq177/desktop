@@ -4,67 +4,54 @@ import "../../widgets/Input.js" as ListNav
 import QtQuick
 import QtQuick.Layouts
 
-// The Wi-Fi and Bluetooth pages: radio switch, list, and what shows while off.
-// `items`: { key, name, icon, iconBase (faint behind it), connected, saved, detail, level (Wi-Fi: "72%"),
-// dim, secured (a lock), battery }. They look for devices on their own while `looking`, from when the panel opens.
-SubViewPage {
+// Composed radio/device list for Wi-Fi and Bluetooth SubViewPages: handles empty/off state,
+// key-stable selection, pending operation timeout, forget confirmation, and an optional trailing action.
+FocusScope {
 	id: root
+	focus: true
 
+	property string title: ""
 	property string offIcon: ""
-	// Said, under offIcon, when a search found nothing.
 	property string emptyText: ""
 	property int radioKey: 0
 	property bool radioOn: false
 	property bool scanning: false
-	property bool panelOpen: false
-	property bool looking: panelOpen && radioOn
-	// R or the row's pencil asks for a new name.
-	property bool renameable: false
-	// S or the row's QR code shows it to a phone (items with `share`).
-	property bool shareable: false
 	property var items: []
 	property string errorMessage: ""
-	// A form under the list (the Wi-Fi password) has the keys and the errors.
-	property bool prompting: false
+	property bool showError: true
+	// Optional trailing row action: { icon, key, canShow(item), run(item) }
+	property var extraAction: null
 
-	// The row the keyboard is on, by key: it stays on it when the list resorts.
 	property string currentKey: ""
 	readonly property var currentItem: items.find(i => i.key === currentKey) ?? null
 
 	property string pendingKey: ""
+	// Typed action kind ("connect" | "pair" | "disconnect" | "signin" | "").
+	property string pendingKind: ""
 	property string pendingStatus: ""
-	// How long a try may take before "Timed out".
 	property int pendingTimeout: 15000
 
-	// The height of a form under the list.
-	property int extraHeight: 0
-	readonly property int errHeight: errorBanner.visible ? errorBanner.implicitHeight + 12 : 0
-	enabledState: radioOn
-	isScanning: scanning
-	toggleKey: String.fromCharCode(radioKey)
-	fillHeight: true
-	implicitHeight: !radioOn ? 260
-		: items.length === 0 ? 220 + extraHeight + errHeight
-		: Math.min(620, Math.max(260, 72 + items.length * (Theme.rowHeightDrawer + list.spacing) + extraHeight + errHeight))
-
 	signal radioToggled()
-	onToggleRequested: radioToggled()
-	// Enter or a click on a row that is not connected: connect, pair, ask.
+	signal backRequested()
 	signal activated(var item)
 	signal disconnectRequested(var item)
 	signal forgetConfirmed(var item)
-	signal renameRequested(var item)
-	signal shareRequested(var item)
-	signal promptKeyPressed(var event)
 	signal timedOut()
 
+	Layout.fillWidth: true
+	Layout.fillHeight: true
+	Layout.preferredHeight: !radioOn ? 190
+		: items.length === 0 ? 150 + (errorBanner.visible ? errorBanner.implicitHeight + 12 : 0)
+		: Math.max(190, items.length * (Theme.rowHeightDrawer + list.spacing) + (errorBanner.visible ? errorBanner.implicitHeight + 12 : 0))
+
 	function isPending(item): bool {
-		return item !== null && pendingKey === item.key && pendingStatus !== "";
+		return item !== null && pendingKey === item.key && pendingKind !== "";
 	}
 
-	function startPending(key: string, status: string): void {
+	function startPending(key: string, kind: string, status: string): void {
 		errorMessage = "";
 		pendingKey = key;
+		pendingKind = kind;
 		pendingStatus = status;
 		pendingTimer.restart();
 	}
@@ -72,12 +59,18 @@ SubViewPage {
 	function clearPending(): void {
 		pendingTimer.stop();
 		pendingKey = "";
+		pendingKind = "";
 		pendingStatus = "";
 	}
 
-	// Back to the list from a form under it: the scope alone would hand the keys to the form's field.
 	function focusList(): void {
 		list.forceActiveFocus();
+	}
+
+	function resetSelection(): void {
+		errorMessage = "";
+		currentKey = items[0]?.key ?? "";
+		list.currentIndex = 0;
 	}
 
 	function toggleConnection(item): void {
@@ -99,13 +92,11 @@ SubViewPage {
 		root.forgetConfirmed(item);
 	}
 
-	// The model set here, not bound: a new one sends the view to its first row, which would
-	// take currentKey along before this reads it.
+	// Set imperatively so resorting items keeps currentKey instead of jumping to row 0.
 	onItemsChanged: {
 		var key = currentKey;
 		list.model = items;
 		var i = items.findIndex(item => item.key === key);
-		// Gone, or nothing there before: the first row.
 		currentKey = i < 0 ? (items[0]?.key ?? "") : key;
 		list.currentIndex = Math.max(0, i);
 	}
@@ -113,18 +104,6 @@ SubViewPage {
 		if (!radioOn) {
 			clearPending();
 			errorMessage = "";
-		}
-	}
-	signal hiding()
-
-	onVisibleChanged: {
-		if (visible) {
-			errorMessage = "";
-			currentKey = items[0]?.key ?? "";
-			list.currentIndex = 0;
-		} else {
-			root.hiding();
-			clearPending();
 		}
 	}
 
@@ -143,22 +122,15 @@ SubViewPage {
 	}
 
 	Keys.onPressed: event => {
-		if (root.prompting) {
-			root.promptKeyPressed(event);
-			return;
-		}
 		var key = event.key;
-		if (key === Qt.Key_Space || key === radioKey || (!radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter))) {
+		if (key === Qt.Key_Space || key === root.radioKey || (!root.radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter))) {
 			event.isAutoRepeat || root.radioToggled();
 		} else if (key === Qt.Key_X || key === Qt.Key_Delete) {
-			if (!event.isAutoRepeat && currentItem && (currentItem.saved || currentItem.connected))
-				forget(currentItem);
-		} else if (key === Qt.Key_R) {
-			if (root.renameable && currentItem?.saved && !event.isAutoRepeat)
-				root.renameRequested(currentItem);
-		} else if (key === Qt.Key_S) {
-			if (root.shareable && currentItem?.share && !event.isAutoRepeat)
-				root.shareRequested(currentItem);
+			if (!event.isAutoRepeat && root.currentItem && (root.currentItem.saved || root.currentItem.connected))
+				root.forget(root.currentItem);
+		} else if (root.extraAction && key === root.extraAction.key) {
+			if (!event.isAutoRepeat && root.currentItem && root.extraAction.canShow(root.currentItem))
+				root.extraAction.run(root.currentItem);
 		} else if (ListNav.back(event)) {
 			root.backRequested();
 		} else {
@@ -167,47 +139,49 @@ SubViewPage {
 		event.accepted = true;
 	}
 
-	ErrorBanner {
-		id: errorBanner
-		visible: root.radioOn && !root.prompting && root.errorMessage !== ""
-		message: root.errorMessage
-	}
+	ColumnLayout {
+		anchors.fill: parent
+		spacing: 12
 
-	Item {
-		visible: !root.radioOn
-		Layout.fillWidth: true
-		Layout.fillHeight: true
+		ErrorBanner {
+			id: errorBanner
+			visible: root.radioOn && root.showError && root.errorMessage !== ""
+			message: root.errorMessage
+		}
 
-		ColumnLayout {
-			anchors.centerIn: parent
-			spacing: 16
+		Item {
+			visible: !root.radioOn
+			Layout.fillWidth: true
+			Layout.fillHeight: true
 
-			EmptyState {
-				Layout.alignment: Qt.AlignHCenter
-				icon: root.offIcon
-				text: root.title + " is off"
-			}
+			ColumnLayout {
+				anchors.centerIn: parent
+				spacing: 16
 
-			TextButton {
-				Layout.alignment: Qt.AlignHCenter
-				primary: true
-				text: "Turn on"
-				onClicked: root.radioToggled()
+				EmptyState {
+					Layout.alignment: Qt.AlignHCenter
+					icon: root.offIcon
+					text: root.title + " is off"
+				}
+
+				TextButton {
+					Layout.alignment: Qt.AlignHCenter
+					primary: true
+					text: "Turn on"
+					onClicked: root.radioToggled()
+				}
 			}
 		}
-	}
 
-	SelectList {
+		SelectList {
 			id: list
 			visible: root.radioOn
 			focus: true
 			Layout.fillWidth: true
 			Layout.fillHeight: true
-			// Each row lights up in place, as the tiles of Actions do.
 			slidingHighlight: false
 			spacing: 6
 			onCurrentIndexChanged: root.currentKey = root.items[currentIndex]?.key ?? ""
-			// A click only connects; Enter on a connected row disconnects.
 			onActivated: index => {
 				var item = root.items[index];
 				if (!item)
@@ -253,7 +227,6 @@ SubViewPage {
 							visible: !!row.modelData.iconBase
 							name: row.modelData.iconBase ?? ""
 							size: 20
-							// Solid: an SVG stroke takes no alpha in the colour.
 							color: Theme.textMuted
 						}
 
@@ -269,12 +242,10 @@ SubViewPage {
 						Layout.fillWidth: true
 						spacing: 1
 
-						// The lock right after the name, on every row.
 						RowLayout {
 							Layout.fillWidth: true
 							spacing: 6
 
-							// Its own width, less only when the row has no more.
 							StyledText {
 								Layout.minimumWidth: 0
 								Layout.preferredWidth: implicitWidth
@@ -351,26 +322,15 @@ SubViewPage {
 					}
 
 					IconButton {
-						visible: root.renameable && row.modelData.saved
+						visible: !!root.extraAction && root.extraAction.canShow(row.modelData)
 						implicitWidth: Theme.controlHeightSmall
 						implicitHeight: Theme.controlHeightSmall
-						icon: "pencil"
+						icon: root.extraAction?.icon ?? ""
 						iconSize: 14
 						outlined: false
-						onClicked: root.renameRequested(row.modelData)
+						onClicked: root.extraAction.run(row.modelData)
 					}
 
-					IconButton {
-						visible: root.shareable && row.modelData.share === true
-						implicitWidth: Theme.controlHeightSmall
-						implicitHeight: Theme.controlHeightSmall
-						icon: "qr-code"
-						iconSize: 14
-						outlined: false
-						onClicked: root.shareRequested(row.modelData)
-					}
-
-					// Armed, it asks in its own place: the list stays put under the second click.
 					TextButton {
 						visible: forgetConfirm.armed === row.modelData.key
 						implicitHeight: Theme.controlHeightSmall
@@ -405,5 +365,6 @@ SubViewPage {
 				icon: root.offIcon
 				text: root.emptyText
 			}
+		}
 	}
 }
