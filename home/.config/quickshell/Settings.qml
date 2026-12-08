@@ -448,14 +448,26 @@ Singleton {
 
 	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
-	function display(e: var): string { return M.display(e); }
 	function inputText(e: var): string { return M.inputText(e); }
 	function range(e: var): string { return M.range(e); }
 	function describe(e: var): string { return M.describe(e); }
-	function swatch(e: var): string { return M.swatch(e); }
 	function changed(e: var): bool { return e.isChanged ? e.isChanged() : false; }
 	function stepped(e: var, delta: int): var { return M.stepped(e, delta); }
 	function clearError(): void { root.lastError = ""; }
+
+	// View-ready descriptor for ResultList so it stays decoupled from Settings.
+	function rowValue(e: var): var {
+		return {
+			kind: e.kind, value: e.value, min: e.min, max: e.max, step: e.step, stepless: !!e.stepless,
+			changed: changed(e), swatch: M.swatch(e), display: M.display(e),
+			stepBy: delta => {
+				var next = M.stepped(e, delta);
+				if (next !== undefined)
+					set(e, next);
+			},
+			setValue: val => set(e, val),
+		};
+	}
 
 	function commitText(e: var, raw: string): bool {
 		var value = M.parse(e, raw);

@@ -23,13 +23,18 @@ LauncherPane {
 	readonly property bool pickingTheme: mode === "choose" && editing?.name === "theme.name"
 	// Choices that are pictures (wallpapers): big tiles, three to a row.
 	readonly property bool pictures: mode === "choose" && editing.choices.some(c => c.thumb && !c.palette)
-	readonly property var current: mode === "browse" ? (list.items[list.currentIndex]?.setting ?? null) : editing
+	readonly property var current: mode === "browse" ? (list.items[list.currentIndex]?.entry ?? null) : editing
+	property bool active: false
+	readonly property bool onBrightness: active && current?.id === "display:brightness"
+	onOnBrightnessChanged: Brightness.track("settings", onBrightness)
+	Component.onDestruction: Brightness.track("settings", false)
 	// Hidden, not made: each volume or brightness step makes Settings.entries again.
 	readonly property var changedEntries: visible ? Settings.entries.filter(e => Settings.changed(e)) : []
 	readonly property string sectionLabel: section === "changed" ? "Changed settings" : Settings.page(section)?.label ?? ""
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : pickingTheme ? "palette" : "pencil"
 	grid: mode !== "type"
+	backdropScale: pickingTheme ? 0.25 : 1
 	editable: mode !== "arrange"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
 		: pickingTheme ? "Switch theme…"
@@ -95,17 +100,15 @@ LauncherPane {
 		leave();
 	}
 
-	// The panel a page was opened from ("actions/nightlight"), where Esc on that page goes.
-	property string origin: ""
-	property string originSection: ""
+	// Section opened with a back route on Panels.returnTo.
+	property string returnSection: ""
 
 	function back(): bool {
 		if (mode !== "browse") {
 			leave();
-		} else if (origin !== "" && section === originSection) {
-			var to = origin.split("/");
-			origin = "";
-			Panels.open(to[0], to[1]);
+		} else if (Panels.returnTo && section === returnSection) {
+			returnSection = "";
+			return Panels.goBack();
 		} else if (section !== "") {
 			openSection("");
 		} else {
@@ -127,11 +130,7 @@ LauncherPane {
 	// Into a page (its own list, its own search), or back out to where it was opened from.
 	// Back on the first list, the page left is picked again: found by its key, as "Changed
 	// settings" may have come or gone meanwhile.
-	function openSection(key: string, fromOrigin): void {
-		if (fromOrigin !== undefined) {
-			origin = String(fromOrigin);
-			originSection = key;
-		}
+	function openSection(key: string): void {
 		var from = section;
 		section = key;
 		pane.queryRequested("");
@@ -142,11 +141,11 @@ LauncherPane {
 	function edit(e: var): void {
 		pane.queryRequested(e.label);
 		Qt.callLater(() => {
-			var i = list.items.findIndex(it => it.setting?.id === e.id);
+			var i = list.items.findIndex(it => it.entry?.id === e.id);
 			if (i === -1)
 				return;
 			list.currentIndex = i;
-			enter(list.items[i].setting);
+			enter(list.items[i].entry);
 		});
 	}
 
@@ -155,24 +154,31 @@ LauncherPane {
 			list.keepIndex(() => Settings.reset(current));
 	}
 
-	function opened(): void {
+	function opened(params): void {
+		active = true;
 		mode = "browse";
 		editing = null;
 		section = "";
-		origin = "";
-		originSection = "";
+		returnSection = "";
 		Settings.clearError();
 		Settings.refresh();
 		Brightness.read();
 		list.rewind();
+		if (params?.edit) {
+			edit(params.edit);
+		} else if (params?.section) {
+			if (params.back)
+				returnSection = String(params.section);
+			openSection(String(params.section));
+		}
 	}
 
 	function closed(): void {
+		active = false;
 		mode = "browse";
 		editing = null;
 		section = "";
-		origin = "";
-		originSection = "";
+		returnSection = "";
 	}
 
 	function enter(e: var): void {
@@ -268,7 +274,7 @@ LauncherPane {
 			}), { confirm: "undo all" })];
 		if (section === "keyboard")
 			return [Object.assign(page("Shortcuts", "keyboard", () => {
-				Panels.open("launcher", "keys:settings");
+				Panels.open("launcher", "keys", { back: { panel: "launcher", mode: "settings", params: { section: "keyboard" } } });
 				return false;
 			}), { chevron: true })];
 		return [];
@@ -357,7 +363,8 @@ LauncherPane {
 				desc: pane.mode === "browse" ? () => Settings.describe(e) : "",
 				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
 				lineIcon: e.icon,
-				setting: e,
+				entry: e,
+				setting: Settings.rowValue(e),
 				run: () => {
 					pane.enter(e);
 					return false;

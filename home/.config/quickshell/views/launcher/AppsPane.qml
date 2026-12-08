@@ -12,8 +12,6 @@ LauncherPane {
 
 	readonly property string q: query.trim()
 	readonly property bool commandsOnly: q.startsWith("/")
-	// Where a setting found here is edited.
-	property var settingsPane: null
 
 	icon: commandsOnly ? "zap" : q.startsWith("=") ? "calculator" : "search"
 	placeholder: "Search…"
@@ -148,7 +146,7 @@ LauncherPane {
 
 	// The settings' pages, ranked with the apps: "appearance" finds the page, but a direct
 	// setting match (like "wallpaper") is not buried behind a keyword-only page match.
-	readonly property var settingPages: q.length < 2 || commandsOnly || !settingsPane ? [] : Settings.pages.map(p => ({
+	readonly property var settingPages: q.length < 2 || commandsOnly ? [] : Settings.pages.map(p => ({
 		label: p.label,
 		lineIcon: p.icon,
 		page: true,
@@ -158,15 +156,14 @@ LauncherPane {
 		desc: p.desc ?? "",
 		keywords: p.keywords ?? "",
 		run: () => {
-			Panels.open("launcher", "settings");
-			pane.settingsPane.openSection(p.key);
+			Panels.open("launcher", "settings", { section: p.key });
 			return false;
 		}
 	}))
 
 	// A bool flips here; the rest opens in the settings, Esc back to their list.
 	readonly property var settingRows: {
-		if (q.length < 2 || commandsOnly || !settingsPane)
+		if (q.length < 2 || commandsOnly)
 			return [];
 		// Advanced's raw options only in the settings' own search: they are Hyprland's words.
 		return Search.rank(Settings.entries.filter(e => e.section !== "advanced"), e => Search.settingScore(e, q, false)).slice(0, 4).map(e => ({
@@ -175,14 +172,13 @@ LauncherPane {
 			lineIcon: e.icon,
 			heading: "settings",
 			desc: e.desc ?? "",
-			setting: e,
+			setting: Settings.rowValue(e),
 			run: () => {
 				if (e.kind === "bool") {
 					Settings.set(e, !e.value);
 					return false;
 				}
-				Panels.open("launcher", "settings");
-				pane.settingsPane.edit(e);
+				Panels.open("launcher", "settings", { edit: e });
 				return false;
 			}
 		}));

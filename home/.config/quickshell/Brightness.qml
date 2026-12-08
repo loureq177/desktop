@@ -16,23 +16,26 @@ Singleton {
 	signal adjusted()
 	// A key pressed past 0 or 100: the OSD bounces that way.
 	signal atLimit(int direction)
-	// Any level set, not one read back: a panel on its brightness control lifts the dim.
-	signal levelSet()
 
-	// A brightness control in use, by name (hold()): the panels lift their dim so the level
-	// shows as it is.
+	// Panels focused on a brightness control (track()): once the level changes, they hold the dim off.
+	property var watchers: ({})
 	property var holders: ({})
 	readonly property bool adjusting: Object.keys(holders).length > 0
 
-	function hold(name: string, on: bool): void {
-		if (!!holders[name] === on)
-			return;
-		var next = Object.assign({}, holders);
-		if (on)
-			next[name] = true;
-		else
-			delete next[name];
-		holders = next;
+	function track(name: string, active: bool): void {
+		if (!!watchers[name] !== active) {
+			var nextW = Object.assign({}, watchers);
+			if (active)
+				nextW[name] = true;
+			else
+				delete nextW[name];
+			watchers = nextW;
+		}
+		if (!active && holders[name]) {
+			var nextH = Object.assign({}, holders);
+			delete nextH[name];
+			holders = nextH;
+		}
 	}
 
 	function read(): void {
@@ -44,7 +47,13 @@ Singleton {
 		if (percent < 0)
 			return;
 		percent = Math.max(0, Math.min(100, Math.round(value)));
-		levelSet();
+		var watched = Object.keys(watchers);
+		if (watched.length > 0) {
+			var next = Object.assign({}, holders);
+			for (const name of watched)
+				next[name] = true;
+			holders = next;
+		}
 		write();
 	}
 

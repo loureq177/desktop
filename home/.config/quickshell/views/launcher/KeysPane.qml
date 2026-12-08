@@ -7,33 +7,14 @@ LauncherPane {
 	id: pane
 
 	readonly property string q: query.trim()
-	property string returnTo: ""
 
 	view: list
 	icon: "keyboard"
 	placeholder: "Search shortcuts…"
-	canGoBack: returnTo !== ""
-
-	function openSection(section: string, origin): void {
-		returnTo = section === "settings" ? "settings:keyboard" : "";
-	}
+	canGoBack: Panels.returnTo !== null
 
 	function back(): bool {
-		if (returnTo === "")
-			return false;
-		var dest = returnTo;
-		returnTo = "";
-		Panels.open("launcher", dest);
-		return true;
-	}
-
-	function opened(): void {
-		returnTo = "";
-		list.rewind();
-	}
-
-	function closed(): void {
-		returnTo = "";
+		return Panels.goBack();
 	}
 
 	readonly property var actionIcons: ({

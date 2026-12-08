@@ -59,16 +59,8 @@ Drawer {
 
 	// Brightness changed here lifts the dim behind until the row loses focus.
 	readonly property bool onBrightness: shown && subView === "main" && sliders[navRow] === briRow
-	property bool briAdjusted: false
-	Connections {
-		target: Brightness
-		function onLevelSet(): void {
-			win.briAdjusted = win.onBrightness;
-		}
-	}
-	onOnBrightnessChanged: if (!onBrightness) briAdjusted = false
-	onBriAdjustedChanged: Brightness.hold("actions", briAdjusted)
-	Component.onDestruction: Brightness.hold("actions", false)
+	onOnBrightnessChanged: Brightness.track("actions", onBrightness)
+	Component.onDestruction: Brightness.track("actions", false)
 
 	// A reading at the top; with `run`, a switch lit while `active`.
 	component Status: Rectangle {
@@ -415,7 +407,7 @@ Drawer {
 				Brightness.setPercent(v);
 			}
 			pageName: "Display settings"
-			onPageRequested: Panels.open("launcher", "settings:displays:actions")
+			onPageRequested: Panels.open("launcher", "settings", { section: "displays", back: { panel: "actions" } })
 		}
 
 		GridLayout {
@@ -495,7 +487,7 @@ Drawer {
 			} else if (key === Qt.Key_Space || key === Qt.Key_N) {
 				event.isAutoRepeat || Modes.toggleNightLight();
 			} else if (key === Qt.Key_O) {
-				event.isAutoRepeat || Panels.open("launcher", "settings:desktop:actions/nightlight");
+				event.isAutoRepeat || Panels.open("launcher", "settings", { section: "desktop", back: { panel: "actions", mode: "nightlight" } });
 			} else if (ListNav.back(event)) {
 				nightPage.backRequested();
 			} else {
@@ -516,7 +508,7 @@ Drawer {
 			onIconClicked: Modes.toggleNightLight()
 			onScrubbed: v => Modes.setNightLightKelvin(Modes.kelvinFor(v))
 			pageName: "Night light schedule"
-			onPageRequested: Panels.open("launcher", "settings:desktop:actions/nightlight")
+			onPageRequested: Panels.open("launcher", "settings", { section: "desktop", back: { panel: "actions", mode: "nightlight" } })
 		}
 	}
 

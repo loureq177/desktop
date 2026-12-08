@@ -13,6 +13,7 @@ Item {
 	property bool editable: true
 	property string error: ""
 	property bool grid: false
+	property real backdropScale: 1
 
 	signal queryRequested(string text)
 	signal selectAllRequested()
@@ -52,11 +53,8 @@ Item {
 	function removeValue(): void {
 	}
 
-	function opened(): void {
+	function opened(params): void {
 		view?.rewind?.();
-	}
-
-	function openSection(section: string, origin): void {
 	}
 
 	function closed(): void {

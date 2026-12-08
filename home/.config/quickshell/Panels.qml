@@ -13,6 +13,10 @@ Singleton {
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
 	property string mode: ""
+	// Optional structured route payload ({ section, edit, back }) for the open panel.
+	property var params: ({})
+	// Return route ({ panel, mode, params }) popped by goBack().
+	property var returnTo: null
 	// Panel windows on screen, closing ones too (StandbyWindow).
 	property int windowsShown: 0
 	// The screen the OSD is up on: it takes the middle of that bar.
@@ -33,19 +37,33 @@ Singleton {
 	readonly property var screen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0] ?? null
 
 	// Also emitted for the panel already open, when it is opened on a new mode.
-	signal opened(string name, string mode)
+	signal opened(string name, string mode, var params)
 
-	function open(name: string, newMode): void {
+	function open(name: string, newMode, opts): void {
+		var p = opts ?? ({});
 		root.mode = newMode || "";
+		root.params = p;
+		root.returnTo = p.back ?? null;
 		root.active = name;
-		root.opened(name, root.mode);
+		root.opened(name, root.mode, root.params);
+	}
+
+	function goBack(): bool {
+		if (!root.returnTo)
+			return false;
+		var dest = root.returnTo;
+		root.returnTo = null;
+		root.open(dest.panel, dest.mode, dest.params);
+		return true;
 	}
 
 	// Without a name, whatever is open. The arguments that may be left out are
 	// untyped: a missing `string` argument arrives as "undefined".
 	function close(name): void {
-		if (!name || name === root.active)
+		if (!name || name === root.active) {
 			root.active = "";
+			root.returnTo = null;
+		}
 	}
 
 	function toggle(name: string, newMode): void {

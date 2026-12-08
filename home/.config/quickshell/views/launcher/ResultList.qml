@@ -204,7 +204,7 @@ SelectList {
 		signal valueSet(var value)
 
 		readonly property string kind: setting?.kind ?? ""
-		readonly property bool changed: setting ? Settings.changed(setting) : false
+		readonly property bool changed: !!setting?.changed
 		readonly property bool steppable: kind === "enum" && !setting?.stepless
 		readonly property color tint: changed ? Theme.accentBlue : selected ? Theme.textMain : Theme.textDim
 		readonly property real fraction: setting && (kind === "int" || kind === "float") && setting.min !== null && setting.max !== null && setting.max > setting.min
@@ -236,7 +236,7 @@ SelectList {
 			on: !!svRoot.setting?.value
 		}
 		Rectangle {
-			readonly property string swatch: svRoot.setting ? Settings.swatch(svRoot.setting) : ""
+			readonly property string swatch: svRoot.setting?.swatch ?? ""
 			visible: swatch !== ""
 			anchors.verticalCenter: parent.verticalCenter
 			width: 14
@@ -254,7 +254,7 @@ SelectList {
 			width: Math.min(implicitWidth, 340)
 			elide: Text.ElideRight
 			textFormat: Text.PlainText
-			text: svRoot.setting ? Settings.display(svRoot.setting) : ""
+			text: svRoot.setting?.display ?? ""
 			mono: true
 			font.pixelSize: Theme.fontSizeSmall
 			color: svRoot.tint
@@ -552,15 +552,14 @@ SelectList {
 				setting: row.modelData.setting ?? null
 				selected: row.selected
 				onStepRequested: delta => {
-					var e = row.modelData.setting;
-					var next = e ? Settings.stepped(e, delta) : undefined;
-					if (next !== undefined)
-						list.keepIndex(() => Settings.set(e, next));
+					var s = row.modelData.setting;
+					if (s?.stepBy)
+						list.keepIndex(() => s.stepBy(delta));
 				}
 				onValueSet: val => {
-					var e = row.modelData.setting;
-					if (e)
-						list.keepIndex(() => Settings.set(e, val));
+					var s = row.modelData.setting;
+					if (s?.setValue)
+						list.keepIndex(() => s.setValue(val));
 				}
 			}
 

@@ -106,7 +106,7 @@ Drawer {
 					outlined: false
 					icon: "map-pin"
 					text: Weather.location
-					onClicked: Panels.open("launcher", "settings:desktop:weather")
+					onClicked: Panels.open("launcher", "settings", { section: "desktop", back: { panel: "weather" } })
 				}
 
 				Row {

@@ -22,7 +22,7 @@ StandbyWindow {
 	readonly property bool animating: modalAnim.running
 
 	open: shown || progress > 0
-	backdropOpacity: scope === "settings" && settings.pickingTheme ? progress * 0.25 : progress
+	backdropOpacity: progress * root.pane.backdropScale
 	backdropEnabled: shown
 	onBackdropPressed: Panels.close("launcher")
 	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -62,11 +62,10 @@ StandbyWindow {
 
 	Connections {
 		target: Panels
-		function onOpened(name, mode) {
+		function onOpened(name, mode, params) {
 			if (name !== "launcher")
 				return;
-			var parts = (mode || "").split(":");
-			var next = root.panes[parts[0]] ? parts[0] : "apps";
+			var next = root.panes[mode] ? mode : "apps";
 			if (next !== root.scope) {
 				root.pane.closed();
 				if (!root.animating)
@@ -75,9 +74,7 @@ StandbyWindow {
 			root.scope = next;
 			search.clear();
 			search.focusInput();
-			root.pane.opened();
-			if (parts[1] || parts[2])
-				root.pane.openSection(parts[1] ?? "", parts[2] ?? "");
+			root.pane.opened(params);
 		}
 	}
 
@@ -357,7 +354,6 @@ StandbyWindow {
 						anchors.fill: parent
 						visible: root.scope === "apps"
 						query: visible ? search.text : ""
-						settingsPane: settings
 					}
 
 					EmojiPane {
@@ -383,20 +379,9 @@ StandbyWindow {
 
 					SettingsPane {
 						id: settings
-						readonly property bool onBrightness: root.shown && visible && current?.id === "display:brightness"
-						property bool briAdjusted: false
-						Connections {
-							target: Brightness
-							function onLevelSet(): void {
-								settings.briAdjusted = settings.onBrightness;
-							}
-						}
 						anchors.fill: parent
 						visible: root.scope === "settings"
 						query: visible ? search.text : ""
-						onOnBrightnessChanged: if (!onBrightness) briAdjusted = false
-						onBriAdjustedChanged: Brightness.hold("settings", briAdjusted)
-						Component.onDestruction: Brightness.hold("settings", false)
 					}
 
 					// Session commands (lock, suspend, log out, reboot, power off).
