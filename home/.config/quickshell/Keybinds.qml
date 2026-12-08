@@ -1,8 +1,8 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import QtQuick
+import "widgets"
 
 // Read-only list of Hyprland's binds and the shell's own keys, for the launcher's
 // shortcuts sheet (SUPER + /) and keycap hints across the shell.
@@ -12,7 +12,6 @@ Singleton {
 	// { id, category, action, chord }, one line per description+modifiers (e.g. SUPER + 1..9).
 	property var entries: []
 	property bool loaded: false
-	property bool reloadPending: false
 
 	readonly property var keyNames: ({
 		"comma": ",", "period": ".", "slash": "/", "space": "SPACE", "return": "ENTER",
@@ -80,10 +79,7 @@ Singleton {
 	}
 
 	function reload(): void {
-		if (bindsProc.running)
-			reloadPending = true;
-		else
-			bindsProc.running = true;
+		bindsProc.run();
 	}
 
 	function chordFor(id: string): string {
@@ -104,24 +100,16 @@ Singleton {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: bindsProc
 		command: ["hyprctl", "-j", "binds"]
-		onExited: {
-			if (root.reloadPending) {
-				root.reloadPending = false;
-				Qt.callLater(root.reload);
-			}
-		}
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var binds = [];
-				try {
-					binds = JSON.parse(this.text);
-				} catch (e) {}
-				root.entries = root.parse(binds).concat(root.shellEntries.filter(e => !e.special || Prefs.specials.length > 0));
-				root.loaded = true;
-			}
+		onFinished: (code, out) => {
+			var binds = [];
+			try {
+				binds = JSON.parse(out);
+			} catch (e) {}
+			root.entries = root.parse(binds).concat(root.shellEntries.filter(e => !e.special || Prefs.specials.length > 0));
+			root.loaded = true;
 		}
 	}
 }

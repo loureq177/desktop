@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "widgets"
 
 // Persistent shell preferences (prefs.json), special workspaces (apps.json),
 // launcher usage ranking (usage.json), and hidden desktop entries (X-Shell-Hidden).
@@ -132,8 +133,6 @@ Singleton {
 	// --- Hidden desktop entries (X-Shell-Hidden in ~/.local/share/applications)
 	property var hiddenApps: []
 	readonly property var hiddenAppIds: hiddenApps.map(a => a.id)
-	property var hideQueue: []
-	property bool hiddenRefreshPending: false
 
 	function hideApp(id: string): void {
 		enqueueHide('mkdir -p "$1"; dest="$1/$2.desktop"; mark() { sed "/^NoDisplay=/d; /^\\[Desktop Entry\\]/a NoDisplay=true\\nX-Shell-Hidden=$1"; }; '
@@ -147,51 +146,30 @@ Singleton {
 	}
 
 	function enqueueHide(script: string, id: string): void {
-		hideQueue.push(["sh", "-c", script, "sh", root.appsDataDir, id]);
-		pumpHide();
-	}
-
-	function pumpHide(): void {
-		if (hideChanger.running || hideQueue.length === 0)
-			return;
-		hideChanger.command = hideQueue.shift();
-		hideChanger.running = true;
+		hideChanger.run(["sh", "-c", script, "sh", root.appsDataDir, id]);
 	}
 
 	function refreshHiddenApps(): void {
-		if (hideLister.running)
-			hiddenRefreshPending = true;
-		else
-			hideLister.running = true;
+		hideLister.run();
 	}
 
 	Component.onCompleted: refreshHiddenApps()
 
-	Process {
+	CommandRunner {
 		id: hideChanger
-		onExited: {
-			if (root.hideQueue.length > 0)
-				Qt.callLater(root.pumpHide);
-			else
-				root.refreshHiddenApps();
-		}
+		mode: "queue"
+		onSettled: root.refreshHiddenApps()
 	}
 
-	Process {
+	CommandRunner {
 		id: hideLister
 		command: ["sh", "-c", 'for f in "$1"/*.desktop; do grep -q "^X-Shell-Hidden=" "$f" 2>/dev/null || continue; '
 			+ 'printf "%s\\t%s\\n" "$(basename "$f" .desktop)" "$(grep -m1 "^Name=" "$f" | cut -d= -f2-)"; done', "sh", root.appsDataDir]
-		onExited: {
-			if (root.hiddenRefreshPending) {
-				root.hiddenRefreshPending = false;
-				Qt.callLater(root.refreshHiddenApps);
-			}
-		}
-		stdout: StdioCollector {
-			onStreamFinished: root.hiddenApps = this.text.split("\n").filter(l => l.includes("\t")).map(l => {
+		onFinished: (code, out) => {
+			root.hiddenApps = out.split("\n").filter(l => l.includes("\t")).map(l => {
 				var [id, name] = l.split("\t");
 				return { id: id, name: name || id };
-			}).sort((a, b) => a.name.localeCompare(b.name))
+			}).sort((a, b) => a.name.localeCompare(b.name));
 		}
 	}
 }

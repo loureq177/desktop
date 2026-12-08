@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
+import "widgets"
 
 // The backlight in percent, -1 when there is none; sysfs reports no changes, so
 // whatever changes it calls read().
@@ -63,11 +64,10 @@ Singleton {
 	// One brightnessctl at a time: a level set meanwhile (a slider drag, a held key) goes
 	// out as it ends, so the last one sticks.
 	function write(): void {
-		if (writer.running || percent === written)
+		if (percent === written)
 			return;
 		written = percent;
-		writer.command = ["brightnessctl", "-q", "-c", "backlight", "set", percent + "%"];
-		writer.running = true;
+		writer.run(["brightnessctl", "-q", "-c", "backlight", "set", percent + "%"]);
 	}
 
 	Component.onCompleted: read()
@@ -86,9 +86,8 @@ Singleton {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: writer
-		onExited: root.write()
 	}
 
 	// What the keys press (binds.lua): no process for a step. SHIFT: half the step.

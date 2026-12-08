@@ -1,8 +1,8 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
-import Quickshell.Io
 import QtQuick
+import "widgets"
 
 // What the shell asks of Hyprland: Lua dispatches, strings through quote(); apps
 // start through Hyprland, with the session's environment.
@@ -39,17 +39,13 @@ Singleton {
 
 	// Called once the reload being run is done.
 	property var afterReload: []
-	property bool reloadAgain: false
 
 	// Hyprland reads its config again; then `done`.
 	// One asked for meanwhile runs after, so it reads what was written since.
 	function reload(done): void {
 		if (done)
 			afterReload = afterReload.concat([done]);
-		if (reloader.running)
-			reloadAgain = true;
-		else
-			reloader.running = true;
+		reloader.run();
 	}
 
 	// A Lua string literal.
@@ -110,34 +106,17 @@ Singleton {
 	}
 
 	// Serialized Lua dispatch returning Hyprland's stdout ("ok" or error) to `done(said)`.
-	property var evalQueue: []
+	readonly property alias evalBusy: evalProc.busy
 
 	function evalLua(lua: string, done): void {
-		evalQueue.push({ lua: lua, done: done ?? null });
-		pumpEval();
+		evalProc.run(["hyprctl", "dispatch", "function() " + lua + " end"], {
+			done: done ? (code, out) => done(out.trim()) : null,
+		});
 	}
 
-	function pumpEval(): void {
-		if (evalProc.running || evalQueue.length === 0)
-			return;
-		var next = evalQueue.shift();
-		evalProc.done = next.done;
-		evalProc.command = ["hyprctl", "dispatch", "function() " + next.lua + " end"];
-		evalProc.running = true;
-	}
-
-	Process {
+	CommandRunner {
 		id: evalProc
-		property var done: null
-		stdout: StdioCollector { id: evalOut }
-		onExited: {
-			var cb = evalProc.done;
-			evalProc.done = null;
-			if (cb)
-				cb(evalOut.text.trim());
-			if (root.evalQueue.length > 0)
-				Qt.callLater(root.pumpEval);
-		}
+		mode: "queue"
 	}
 
 	// SUPER + SHIFT + Q: first press arms & emits killPrompt(name), second press kills the process.
@@ -173,14 +152,11 @@ Singleton {
 
 	// Asked again after each event that may change them: one made before the shell
 	// listened (the hidden Gmail) would be missed otherwise.
-	property bool workspacesPending: false
-
 	function askWorkspaces(): void {
-		if (workspacesList.running)
-			workspacesPending = true;
-		else
-			workspacesAsk.restart();
+		workspacesAsk.restart();
 	}
+
+	Component.onCompleted: workspacesList.run()
 
 	Connections {
 		target: Hyprland
@@ -214,59 +190,40 @@ Singleton {
 	Timer {
 		id: workspacesAsk
 		interval: 10
-		onTriggered: {
-			if (workspacesList.running)
-				root.workspacesPending = true;
-			else
-				workspacesList.running = true;
-		}
+		onTriggered: workspacesList.run()
 	}
 
-	Process {
+	CommandRunner {
 		id: workspacesList
-		running: true
 		// The workspaces, then the windows, each as one JSON array.
 		command: ["hyprctl", "--batch", "-j", "workspaces; clients"]
-		onExited: {
-			if (root.workspacesPending) {
-				root.workspacesPending = false;
-				workspacesAsk.restart();
+		onFinished: (code, out) => {
+			var parts = [];
+			try {
+				parts = out.split(/\n\s*\n/).filter(s => s.trim()).map(s => JSON.parse(s));
+			} catch (e) {
+				return;
 			}
-		}
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var parts = [];
-				try {
-					parts = this.text.split(/\n\s*\n/).filter(s => s.trim()).map(s => JSON.parse(s));
-				} catch (e) {
-					return;
-				}
-				var all = Array.isArray(parts[0]) ? parts[0] : [];
-				var clients = Array.isArray(parts[1]) ? parts[1] : [];
-				var tiled = {};
-				for (const c of clients)
-					if (c.mapped && !c.hidden && !c.floating && c.workspace)
-						tiled[c.workspace.id] = (tiled[c.workspace.id] ?? 0) + 1;
-				var special = w => String(w.name).startsWith("special:");
-				var names = all.filter(special).map(w => w.name.slice(8));
-				if (names.join("\n") !== root.specials.join("\n"))
-					root.specials = names;
-				var normal = all.filter(w => !special(w)).map(w => ({ id: w.id, monitor: w.monitor, hasFullscreen: w.hasfullscreen, tiled: tiled[w.id] ?? 0 })).sort((a, b) => a.id - b.id);
-				if (JSON.stringify(normal) !== JSON.stringify(root.workspaces))
-					root.workspaces = normal;
-			}
+			var all = Array.isArray(parts[0]) ? parts[0] : [];
+			var clients = Array.isArray(parts[1]) ? parts[1] : [];
+			var tiled = {};
+			for (const c of clients)
+				if (c.mapped && !c.hidden && !c.floating && c.workspace)
+					tiled[c.workspace.id] = (tiled[c.workspace.id] ?? 0) + 1;
+			var special = w => String(w.name).startsWith("special:");
+			var names = all.filter(special).map(w => w.name.slice(8));
+			if (names.join("\n") !== root.specials.join("\n"))
+				root.specials = names;
+			var normal = all.filter(w => !special(w)).map(w => ({ id: w.id, monitor: w.monitor, hasFullscreen: w.hasfullscreen, tiled: tiled[w.id] ?? 0 })).sort((a, b) => a.id - b.id);
+			if (JSON.stringify(normal) !== JSON.stringify(root.workspaces))
+				root.workspaces = normal;
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: reloader
 		command: ["hyprctl", "reload"]
-		onExited: {
-			if (root.reloadAgain) {
-				root.reloadAgain = false;
-				running = true;
-				return;
-			}
+		onSettled: {
 			var done = root.afterReload;
 			root.afterReload = [];
 			done.forEach(f => f());

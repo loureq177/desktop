@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
+import "widgets"
 
 // What the session's scripts switched on, from their files in $XDG_RUNTIME_DIR,
 // plus screen sharing (Hyprland) and night light (hyprsunset).
@@ -126,15 +127,8 @@ Singleton {
 	}
 
 	// Single-flight hyprsunset command: slider drags and ramp steps coalesce to the latest value.
-	property string nightLightPending: ""
-
 	function sendNightLight(cmd: string): void {
-		if (nightLightApply.running) {
-			nightLightPending = cmd;
-			return;
-		}
-		nightLightApply.command = ["sh", "-c", cmd];
-		nightLightApply.running = true;
+		nightLightApply.run(["sh", "-c", cmd]);
 	}
 
 	function secondsOfDay(hhmm: string): int {
@@ -205,16 +199,8 @@ Singleton {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: nightLightApply
-		onExited: {
-			if (root.nightLightPending !== "") {
-				var next = root.nightLightPending;
-				root.nightLightPending = "";
-				command = ["sh", "-c", next];
-				running = true;
-			}
-		}
 	}
 
 	// Until the schedule's next change, fading smoothly so the eyes adapt.

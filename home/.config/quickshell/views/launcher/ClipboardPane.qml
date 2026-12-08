@@ -17,8 +17,6 @@ LauncherPane {
 	property bool loaded: false
 	property var snippets: ({})
 	property bool expanded: false
-	property bool listPending: false
-	property var insertQueue: []
 
 	icon: "clipboard"
 	view: list
@@ -80,10 +78,7 @@ LauncherPane {
 	}
 
 	function refreshList(): void {
-		if (listProc.running)
-			listPending = true;
-		else
-			listProc.running = true;
+		listProc.run();
 	}
 
 	function opened(): void {
@@ -159,11 +154,7 @@ LauncherPane {
 			return;
 		edited = false;
 		decodedText = wholeText.text;
-		if (saver.running) {
-			saver.queued = { id: current.id, text: wholeText.text };
-			return;
-		}
-		saver.send([Commands.bin + "clipboard", "replace", current.id], wholeText.text);
+		saver.run([Commands.bin + "clipboard", "replace", current.id], { stdin: wholeText.text });
 	}
 
 	// Pastes the edited text via stdin (storing it as newest) and drops the old entry.
@@ -174,10 +165,7 @@ LauncherPane {
 		edited = false;
 		decodedText = wholeText.text;
 		Panels.close("launcher");
-		if (inserter.running)
-			insertQueue.push(wholeText.text);
-		else
-			inserter.send([Commands.bin + "clipboard", "insert", "-"], wholeText.text);
+		inserter.run([Commands.bin + "clipboard", "insert", "-"], { stdin: wholeText.text });
 	}
 
 	function removeValue(): void {
@@ -225,52 +213,14 @@ LauncherPane {
 	}
 	onDecodedIdChanged: Qt.callLater(startEdit)
 
-	Process {
+	CommandRunner {
 		id: inserter
-		property string payload: ""
-		stdinEnabled: true
-		function send(cmd: var, text: string): void {
-			payload = text;
-			command = cmd;
-			running = true;
-		}
-		onStarted: {
-			write(payload);
-			payload = "";
-			stdinEnabled = false;
-		}
-		onExited: {
-			stdinEnabled = true;
-			if (pane.insertQueue.length > 0) {
-				var next = pane.insertQueue.shift();
-				Qt.callLater(() => send([Commands.bin + "clipboard", "insert", "-"], next));
-			}
-		}
+		mode: "queue"
 	}
 
-	Process {
+	CommandRunner {
 		id: saver
-		property string payload: ""
-		property var queued: null
-		stdinEnabled: true
-		function send(cmd: var, text: string): void {
-			payload = text;
-			command = cmd;
-			running = true;
-		}
-		onStarted: {
-			write(payload);
-			payload = "";
-			stdinEnabled = false;
-		}
-		onExited: {
-			stdinEnabled = true;
-			if (queued) {
-				var next = queued;
-				queued = null;
-				Qt.callLater(() => send([Commands.bin + "clipboard", "replace", next.id], next.text));
-				return;
-			}
+		onSettled: {
 			if (!pane.visible)
 				return;
 			pane.openNewest = true;
@@ -282,41 +232,32 @@ LauncherPane {
 		id: wipeConfirm
 	}
 
-	Process {
+	CommandRunner {
 		id: listProc
 		command: ["cliphist", "list"]
-		onExited: code => {
-			pane.failed = code !== 0 && !listErr.text.includes("store something first");
-			if (pane.listPending) {
-				pane.listPending = false;
-				Qt.callLater(pane.refreshList);
-			}
-		}
-		stderr: StdioCollector { id: listErr }
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var all = this.text.split("\n").filter(l => l.includes("\t")).map(l => {
-					var tab = l.indexOf("\t");
-					return { id: l.substring(0, tab), preview: l.substring(tab + 1) };
-				});
-				snipper.then = () => {
-					pane.entries = all;
-					pane.loaded = true;
-					if (pane.openNewest) {
-						pane.openNewest = false;
-						var i = all.length > 0 ? pane.items.findIndex(e => e.id === all[0].id) : -1;
-						if (i < 0)
-							pane.expanded = false;
-						else
-							list.currentIndex = i;
-					}
-				};
-				all.slice(0, 12).forEach(e => pane.want(e));
-				if (!snipper.running && snipper.wanted.length === 0) {
-					const done = snipper.then;
-					snipper.then = null;
-					done();
+		onFinished: (code, out, err) => {
+			pane.failed = code !== 0 && !err.includes("store something first");
+			var all = out.split("\n").filter(l => l.includes("\t")).map(l => {
+				var tab = l.indexOf("\t");
+				return { id: l.substring(0, tab), preview: l.substring(tab + 1) };
+			});
+			snipper.then = () => {
+				pane.entries = all;
+				pane.loaded = true;
+				if (pane.openNewest) {
+					pane.openNewest = false;
+					var i = all.length > 0 ? pane.items.findIndex(e => e.id === all[0].id) : -1;
+					if (i < 0)
+						pane.expanded = false;
+					else
+						list.currentIndex = i;
 				}
+			};
+			all.slice(0, 12).forEach(e => pane.want(e));
+			if (!snipper.running && snipper.wanted.length === 0) {
+				const done = snipper.then;
+				snipper.then = null;
+				done();
 			}
 		}
 	}

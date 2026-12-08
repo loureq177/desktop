@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
+import "widgets"
 import "LuaStore.js" as LuaStore
 
 // What the settings list can change: displays (displays.lua), look (apply-ui),
@@ -198,10 +199,10 @@ Singleton {
 			presets: !!meta.presets,
 			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : meta.sub === "Lock screen" ? "lock" : "app-window"),
 			isChanged: () => v.before !== undefined && v.before !== null,
-			reset: () => uiApply.run(["--reset=" + name], name),
+			reset: () => uiApply.run([Commands.bin + "apply-ui", "--reset=" + name], { key: name }),
 			apply: val => {
 				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name ? Object.assign({}, x, { value: val, before: x.before ?? v.value }) : x);
-				uiApply.run(["--set=" + name + "=" + String(val)], name);
+				uiApply.run([Commands.bin + "apply-ui", "--set=" + name + "=" + String(val)], { key: name });
 			}
 		};
 	})
@@ -433,7 +434,7 @@ Singleton {
 
 	function setBedtime(at: string): void {
 		root.bedtime = Object.assign({}, root.bedtime, { at: at });
-		bedtimeSet.run(["set", at]);
+		bedtimeSet.run([root.bedtimeBin, "set", at]);
 	}
 
 	readonly property var wallpaperEntries: Theme.wallpapers.length === 0 ? [] : [{
@@ -580,54 +581,18 @@ Singleton {
 			writeIdle();
 		}
 		if (uiEntries.some(e => changed(e)))
-			uiApply.run(["--reset-all"], "*");
+			uiApply.run([Commands.bin + "apply-ui", "--reset-all"], { key: "*" });
 		if (Modes.nightStart !== Modes.defaultNightStart || Modes.dayStart !== Modes.defaultDayStart)
 			Modes.setSchedule(Modes.defaultNightStart, Modes.defaultDayStart);
 		if (root.bedtime && root.bedtime.at !== root.bedtime.def)
 			setBedtime(root.bedtime.def);
 	}
 
-	// Single-flight Process that coalesces overlapping calls per key so distinct changes are never dropped.
-	component CoalescedProc: Process {
-		property string executable: ""
-		property var queue: []
-		signal settled(int code)
-
-		function run(args: var, key): void {
-			var k = key ?? "";
-			if (running) {
-				if (k === "*") {
-					queue = [{ key: k, args: args }];
-				} else {
-					var rest = queue.filter(e => e.key !== k);
-					rest.push({ key: k, args: args });
-					queue = rest;
-				}
-				return;
-			}
-			command = [executable].concat(args);
-			running = true;
-		}
-
-		onExited: code => {
-			if (queue.length > 0) {
-				var next = queue.shift();
-				command = [executable].concat(next.args);
-				running = true;
-			} else {
-				settled(code);
-			}
-		}
-	}
-
-	CoalescedProc {
+	CommandRunner {
 		id: uiApply
-		executable: Commands.bin + "apply-ui"
-		stderr: StdioCollector {
-			onStreamFinished: {
-				if (this.text.trim() !== "")
-					root.lastError = this.text.trim().split("\n").pop();
-			}
+		onFinished: (code, out, err) => {
+			if (err.trim() !== "")
+				root.lastError = err.trim().split("\n").pop();
 		}
 		onSettled: code => {
 			if (code !== 0)
@@ -637,9 +602,8 @@ Singleton {
 		}
 	}
 
-	CoalescedProc {
+	CommandRunner {
 		id: bedtimeSet
-		executable: root.bedtimeBin
 		onSettled: {
 			if (!bedtimeGet.running)
 				bedtimeGet.running = true;
@@ -682,7 +646,7 @@ Singleton {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 				describe.answer = undefined;
 			}
-			if (Hypr.evalQueue.length === 0 && !describe.running)
+			if (!Hypr.evalBusy && !describe.running)
 				describe.running = true;
 		});
 	}

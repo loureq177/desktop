@@ -17,7 +17,6 @@ DeviceList {
 	readonly property bool enterprise: promptItem?.enterprise === true
 	property var certFiles: []
 	property int certPick: 0
-	property string joinSecret: ""
 	// The form's fields while the page is away (to fetch the certificate): it opens with them
 	// again. Cancel or a sign-in drops them, and so do 10 minutes.
 	property var draft: null
@@ -109,27 +108,12 @@ DeviceList {
 		item.net.connect();
 	}
 
-	property int shareGen: 0
-	property var sharePending: null
-	property int joinGen: 0
-
-	function startShare(item): void {
-		if (shareRun.running) {
-			sharePending = item;
-			return;
-		}
-		shareRun.gen = shareGen;
-		shareRun.command = [Commands.bin + "wifi", "share", item.name, shareFile];
-		shareRun.running = true;
-	}
-
 	function openShare(item): void {
 		closePrompt();
-		shareGen++;
 		shareItem = item;
 		qrImage.source = "";
 		errorMessage = "";
-		startShare(item);
+		shareRun.run([Commands.bin + "wifi", "share", item.name, shareFile]);
 		// Its keys reach the page's handler, not the list's Enter.
 		shareCard.forceActiveFocus();
 	}
@@ -137,8 +121,7 @@ DeviceList {
 	function closeShare(): void {
 		if (shareItem === null)
 			return;
-		shareGen++;
-		sharePending = null;
+		shareRun.cancel();
 		shareItem = null;
 		qrImage.source = "";
 		errorMessage = "";
@@ -171,10 +154,7 @@ DeviceList {
 	}
 
 	function closePrompt(): void {
-		joinGen++;
-		if (joinRun.running)
-			joinRun.running = false;
-		joinSecret = "";
+		joinRun.cancel();
 		draft = null;
 		promptItem = null;
 		errorMessage = "";
@@ -224,15 +204,13 @@ DeviceList {
 			certField.input.forceActiveFocus();
 			return;
 		}
-		if (joinRun.running)
+		if (joinRun.busy)
 			return;
 		errorMessage = "";
 		startPending(promptItem.key, "Signing in…");
-		joinGen++;
-		joinRun.gen = joinGen;
-		joinSecret = passField.text;
-		joinRun.command = [Commands.bin + "wifi", "join", promptItem.name, userField.text.trim(), cert];
-		joinRun.running = true;
+		joinRun.run([Commands.bin + "wifi", "join", promptItem.name, userField.text.trim(), cert], {
+			stdin: passField.text + "\n",
+		});
 	}
 
 	// Tab and Shift+Tab go round the fields; in the certificate's, Tab takes the match picked.
@@ -284,10 +262,7 @@ DeviceList {
 		item.net.forget();
 	}
 	onTimedOut: {
-		joinGen++;
-		if (joinRun.running)
-			joinRun.running = false;
-		joinSecret = "";
+		joinRun.cancel();
 		if (promptItem !== null)
 			passField.input.forceActiveFocus();
 	}
@@ -347,48 +322,28 @@ DeviceList {
 	}
 
 	// The password goes on its stdin, never on a command line.
-	Process {
+	CommandRunner {
 		id: joinRun
-		property int gen: 0
-		stdinEnabled: true
-		stderr: StdioCollector {
-			id: joinErr
-		}
-		onStarted: {
-			write(root.joinSecret + "\n");
-			root.joinSecret = "";
-		}
-		onExited: code => {
-			root.joinSecret = "";
-			if (gen !== root.joinGen)
-				return;
+		mode: "replace"
+		onFinished: (code, out, err) => {
 			root.clearPending();
 			if (code === 0)
 				root.closePrompt();
 			else
-				root.errorMessage = root.said(joinErr.text, "wifi") || "Couldn't sign in";
+				root.errorMessage = root.said(err, "wifi") || "Couldn't sign in";
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: shareRun
-		property int gen: 0
-		stderr: StdioCollector {
-			id: shareErr
-		}
-		onExited: code => {
-			if (root.sharePending !== null) {
-				var next = root.sharePending;
-				root.sharePending = null;
-				Qt.callLater(() => root.startShare(next));
-				return;
-			}
-			if (root.shareItem === null || gen !== root.shareGen)
+		mode: "replace"
+		onFinished: (code, out, err) => {
+			if (root.shareItem === null)
 				return;
 			if (code === 0)
 				qrImage.source = "file://" + root.shareFile;
 			else
-				root.errorMessage = root.said(shareErr.text, "wifi") || "Couldn't make the code";
+				root.errorMessage = root.said(err, "wifi") || "Couldn't make the code";
 		}
 	}
 

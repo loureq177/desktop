@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, LuaStore.js, Input.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, LuaStore.js, Input.js, CommandQueue.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -255,6 +255,108 @@ test("LuaStore quotes, formats, and round-trips flat, raw, and nested tables", (
 	same(LuaStore.parseTable(nestedLua, false), nested);
 	// Tolerates missing trailing commas on the last field.
 	same(LuaStore.parseTable('return {\n\t["a"] = { x = 1, y = "ok" }\n}\n', false), { a: { x: 1, y: "ok" } });
+});
+
+// --- CommandQueue.js ---------------------------------------------------------
+const CommandQueue = loadQmlJs("widgets/CommandQueue.js");
+
+test("CommandQueue FIFO mode runs requests in order and clears busy when drained", () => {
+	const st = CommandQueue.create("queue");
+	assert.equal(CommandQueue.isBusy(st), false);
+
+	const r1 = CommandQueue.submit(st, { argv: ["echo", "1"], stdin: "in1", done: () => "d1" });
+	assert.equal(r1.action, "start");
+	assert.equal(r1.entry.stdin, "in1");
+	assert.equal(CommandQueue.isBusy(st), true);
+
+	const r2 = CommandQueue.submit(st, { argv: ["echo", "2"], done: () => "d2" });
+	assert.equal(r2.action, "queued");
+	const r3 = CommandQueue.submit(st, { argv: ["echo", "3"] });
+	assert.equal(r3.action, "queued");
+
+	const f1 = CommandQueue.finish(st, r1.entry.gen, 0);
+	assert.equal(f1.action, "start");
+	assert.equal(f1.stale, false);
+	assert.equal(f1.settled, false);
+	assert.equal(f1.done(), "d1");
+	same(f1.entry.argv, ["echo", "2"]);
+	assert.equal(CommandQueue.isBusy(st), true);
+
+	const f2 = CommandQueue.finish(st, f1.entry.gen, 0);
+	assert.equal(f2.action, "start");
+	assert.equal(f2.done(), "d2");
+	same(f2.entry.argv, ["echo", "3"]);
+
+	const f3 = CommandQueue.finish(st, f2.entry.gen, 0);
+	assert.equal(f3.action, "idle");
+	assert.equal(f3.settled, true);
+	assert.equal(f3.settledCode, 0);
+	assert.equal(CommandQueue.isBusy(st), false);
+});
+
+test("CommandQueue latest mode coalesces per key, supports '*', and preserves batch errors", () => {
+	const st = CommandQueue.create("latest");
+	const r1 = CommandQueue.submit(st, { argv: ["apply-ui", "--set=a=1"], key: "a" });
+	assert.equal(r1.action, "start");
+
+	// Distinct keys both stay queued; duplicate key keeps only the newest value.
+	CommandQueue.submit(st, { argv: ["apply-ui", "--set=a=2"], key: "a" });
+	CommandQueue.submit(st, { argv: ["apply-ui", "--set=b=1"], key: "b" });
+	CommandQueue.submit(st, { argv: ["apply-ui", "--set=a=3"], key: "a" });
+
+	// Earlier failure (code 2) must not be masked when later queued runs exit 0.
+	const f1 = CommandQueue.finish(st, r1.entry.gen, 2);
+	assert.equal(f1.action, "start");
+	same(f1.entry.argv, ["apply-ui", "--set=b=1"]);
+
+	// Wildcard "*" clears pending distinct keys.
+	CommandQueue.submit(st, { argv: ["apply-ui", "--reset-all"], key: "*" });
+	const f2 = CommandQueue.finish(st, f1.entry.gen, 0);
+	assert.equal(f2.action, "start");
+	same(f2.entry.argv, ["apply-ui", "--reset-all"]);
+
+	const f3 = CommandQueue.finish(st, f2.entry.gen, 0);
+	assert.equal(f3.action, "idle");
+	assert.equal(f3.settled, true);
+	assert.equal(f3.settledCode, 2);
+
+	// Next fresh batch resets batchError back to 0.
+	const rNext = CommandQueue.submit(st, { argv: ["apply-ui", "--set=c=1"], key: "c" });
+	const fNext = CommandQueue.finish(st, rNext.entry.gen, 0);
+	assert.equal(fNext.settledCode, 0);
+});
+
+test("CommandQueue replace mode and cancel suppress stale exits and start replacement", () => {
+	const st = CommandQueue.create("replace");
+	assert.equal(CommandQueue.cancel(st).action, "noop");
+
+	const r1 = CommandQueue.submit(st, { argv: ["fd", "a"], done: () => "stale" });
+	const r2 = CommandQueue.submit(st, { argv: ["fd", "ab"], done: () => "fresh" });
+	assert.equal(r2.action, "kill");
+	assert.equal(CommandQueue.isBusy(st), true);
+
+	// Dying process exit is marked stale (done skipped), and immediately launches replacement.
+	const f1 = CommandQueue.finish(st, r1.entry.gen, 15);
+	assert.equal(f1.stale, true);
+	assert.equal(f1.done, null);
+	assert.equal(f1.action, "start");
+	same(f1.entry.argv, ["fd", "ab"]);
+
+	// Replacement completes normally without inheriting the killed run's exit code.
+	const f2 = CommandQueue.finish(st, f1.entry.gen, 0);
+	assert.equal(f2.stale, false);
+	assert.equal(f2.done(), "fresh");
+	assert.equal(f2.settled, true);
+	assert.equal(f2.settledCode, 0);
+
+	// Explicit cancel invalidates active run and suppresses settled on exit.
+	const r3 = CommandQueue.submit(st, { argv: ["wifi", "join"], stdin: "secret\n" });
+	assert.equal(CommandQueue.cancel(st).action, "kill");
+	assert.equal(CommandQueue.isBusy(st), false);
+	const f3 = CommandQueue.finish(st, r3.entry.gen, 15);
+	assert.equal(f3.stale, true);
+	assert.equal(f3.settled, false);
+	assert.equal(f3.action, "idle");
 });
 
 console.log(`unit_js: ${passed} tests passed`);

@@ -204,7 +204,6 @@ LauncherPane {
 		property var paths: []
 		property string found: ""
 		property bool failed: false
-		property bool killed: false
 		readonly property bool searching: wanted !== "" && found !== wanted && !failed
 		readonly property string wanted: words.reduce((a, w) => w.length > a.length ? w : a, "")
 
@@ -231,8 +230,7 @@ LauncherPane {
 				return;
 			}
 			searchSoon.stop();
-			files.killed = fd.running;
-			fd.running = false;
+			fd.cancel();
 			paths = [];
 			found = "";
 			failed = false;
@@ -241,22 +239,7 @@ LauncherPane {
 		property Timer searchSoon: Timer {
 			interval: 60
 			onTriggered: {
-				if (fdProc.running) {
-					files.killed = true;
-					fdProc.running = false;
-				} else {
-					fdProc.search();
-				}
-			}
-		}
-
-		property Process fd: Process {
-			id: fdProc
-			property string word: ""
-
-			function search(): void {
-				word = files.wanted;
-				files.killed = false;
+				var word = files.wanted;
 				if (word === "") {
 					files.paths = [];
 					files.found = "";
@@ -266,32 +249,29 @@ LauncherPane {
 				var cmd = ["fd", "--hidden", "--no-ignore-vcs", "--one-file-system", "--full-path", "--fixed-strings", "--ignore-case", "--max-results", "1000"];
 				for (var d of files.skipped)
 					cmd.push("--exclude", d);
-				command = cmd.concat(["--", word, files.home]);
-				running = true;
+				fdProc.run(cmd.concat(["--", word, files.home]), {
+					done: (code, out) => {
+						if (word !== files.wanted)
+							return;
+						files.failed = code !== 0 && code !== 1;
+						var prefix = files.home + "/";
+						files.paths = out.split("\n").filter(l => l !== "").map(p => {
+							var folder = p.endsWith("/");
+							var full = folder ? p.slice(0, -1) : p;
+							var rel = full.startsWith(prefix) ? full.slice(prefix.length) : full;
+							var parts = rel.split("/");
+							var hidden = parts.slice(0, -1).some(x => x.startsWith("."));
+							return { full: full, rel: rel, low: rel.toLowerCase(), name: parts[parts.length - 1], depth: parts.length, folder: folder, hidden: hidden };
+						});
+						files.found = word;
+					},
+				});
 			}
+		}
 
-			onExited: code => {
-				files.failed = !files.killed && code !== 0 && code !== 1 && word === files.wanted;
-				if (word !== files.wanted)
-					search();
-			}
-
-			stdout: StdioCollector {
-				onStreamFinished: {
-					if (fdProc.word !== files.wanted)
-						return;
-					var prefix = files.home + "/";
-					files.paths = this.text.split("\n").filter(l => l !== "").map(p => {
-						var folder = p.endsWith("/");
-						var full = folder ? p.slice(0, -1) : p;
-						var rel = full.startsWith(prefix) ? full.slice(prefix.length) : full;
-						var parts = rel.split("/");
-						var hidden = parts.slice(0, -1).some(x => x.startsWith("."));
-						return { full: full, rel: rel, low: rel.toLowerCase(), name: parts[parts.length - 1], depth: parts.length, folder: folder, hidden: hidden };
-					});
-					files.found = fdProc.word;
-				}
-			}
+		property CommandRunner fd: CommandRunner {
+			id: fdProc
+			mode: "replace"
 		}
 
 		readonly property var matches: {
