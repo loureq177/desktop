@@ -145,8 +145,7 @@ Singleton {
 		if (!describe.running)
 			describe.running = true;
 		Hyprland.refreshMonitors();
-		if (!uiDump.running)
-			uiDump.running = true;
+		refreshUi(true);
 		Theme.refreshWallpapers();
 		if (!bedtimeGet.running)
 			bedtimeGet.running = true;
@@ -526,8 +525,7 @@ Singleton {
 		onSettled: code => {
 			if (code !== 0)
 				uiDump.answer = undefined;
-			if (!uiDump.running)
-				uiDump.running = true;
+			root.refreshUi(Object.keys(root.uiChoices).length === 0);
 		}
 	}
 
@@ -655,22 +653,26 @@ Singleton {
 		}
 	}
 
-	Process {
+	function refreshUi(withChoices: bool): void {
+		uiDump.run([Commands.bin + "apply-ui", withChoices ? "--dump" : "--dump-values"]);
+	}
+
+	CommandRunner {
 		id: uiDump
 		property var answer
-		command: [Commands.bin + "apply-ui", "--dump"]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				if (this.text === uiDump.answer)
-					return;
-				try {
-					var d = JSON.parse(this.text);
-					root.uiValues = d.values;
+		onFinished: (code, out) => {
+			if (code !== 0 || out === uiDump.answer)
+				return;
+			try {
+				var d = JSON.parse(out);
+				root.uiValues = d.values;
+				if (d.choices)
 					root.uiChoices = d.choices;
-					uiDump.answer = this.text;
-				} catch (e) {
-					root.lastError = "apply-ui --dump: " + e;
-				}
+				else if (d.accents)
+					root.uiChoices = Object.assign({}, root.uiChoices, { accents: d.accents });
+				uiDump.answer = out;
+			} catch (e) {
+				root.lastError = "apply-ui --dump: " + e;
 			}
 		}
 	}

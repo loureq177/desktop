@@ -150,6 +150,13 @@ class TestApplyUi(unittest.TestCase):
             self.assertEqual(len(theme["palette"]), 7)
             self.assertTrue(theme["wallpaper"])
 
+        r_fast = self.run_apply_ui("--dump-values")
+        self.assertEqual(r_fast.returncode, 0, r_fast.stderr)
+        fast = json.loads(r_fast.stdout)
+        self.assertEqual(fast["values"], data["values"])
+        self.assertEqual(fast["accents"], data["choices"]["accents"])
+        self.assertNotIn("choices", fast)
+
     def test_all_themes_define_full_color_palette(self):
         valid_accents = {"blue", "teal", "green", "yellow", "orange", "red", "pink", "purple", "slate"}
         wall_stems = {p.stem for p in (REPO / "home/.config/hypr/wallpapers").iterdir() if p.is_file()}

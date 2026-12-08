@@ -14,6 +14,13 @@ return {
         gaps_out = 0,
         fill_single = true,
     },
+    bar = {
+        height = 30,
+        margin_y = 2,
+        gap_trim = 2,
+        top_gap = 4,
+        offset = 34,
+    },
     opacity = {
         active = 1.0,
         inactive = 1.0,

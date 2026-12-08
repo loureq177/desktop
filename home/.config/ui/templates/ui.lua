@@ -11,6 +11,13 @@ return {
         gaps_out = @spacing_gaps_out@,
         fill_single = @spacing_fill_single@,
     },
+    bar = {
+        height = @bar_height@,
+        margin_y = @bar_margin_y@,
+        gap_trim = @bar_gap_trim@,
+        top_gap = @bar_top_gap@,
+        offset = @bar_offset@,
+    },
     opacity = {
         active = @opacity_active@,
         inactive = @opacity_inactive@,

@@ -52,6 +52,11 @@ load helpers
     run "$HOME/.local/bin/wallpaper" list
     assert_status 0
     [[ "$output" == *"hyprland.webp"* ]] || fail "wallpaper list missed stowed default wallpaper:" "$output"
+
+    export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
+    run "$HOME/.local/bin/wallpaper" set hyprland
+    assert_status 0
+    [[ "$(cat "$XDG_CACHE_HOME/wallpaper/current")" == *"hyprland.webp" ]] || fail "wallpaper set stem did not resolve hyprland.webp"
 }
 
 @test "wallpaper thumbs emits path-thumb pairs and caches thumbnails when ffmpeg is available" {

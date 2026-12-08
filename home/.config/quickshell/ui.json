@@ -50,5 +50,14 @@
         "teal": "#39c5cf",
         "pink": "#f778ba",
         "orange": "#db6d28"
+    },
+    "derived": {
+        "rounding_element": 8,
+        "rounding_subtle": 5,
+        "bar_height": 30,
+        "bar_margin_y": 2,
+        "bar_gap_trim": 2,
+        "bar_top_gap": 4,
+        "bar_offset": 34
     }
 }

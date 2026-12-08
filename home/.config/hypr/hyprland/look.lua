@@ -6,9 +6,9 @@ local ui = require("ui")
 hl.config({
 	general = {
 		gaps_in = ui.spacing.gaps_in,
-		-- Top: the bar's barMarginY + barGapTrim on top, as much below the bar as above (Bar.qml).
+		-- Top: the bar's margin + gap trim on top, as much below the bar as above.
 		gaps_out = {
-			top = ui.spacing.gaps_out + 4,
+			top = ui.spacing.gaps_out + ui.bar.top_gap,
 			right = ui.spacing.gaps_out,
 			bottom = ui.spacing.gaps_out,
 			left = ui.spacing.gaps_out,
@@ -70,7 +70,7 @@ hl.config({
 if ui.spacing.fill_single then
 	hl.workspace_rule({
 		workspace = "w[tv1]s[false]",
-		gaps_out = { top = 4, right = 0, bottom = 0, left = 0 },
+		gaps_out = { top = ui.bar.top_gap, right = 0, bottom = 0, left = 0 },
 		gaps_in = 0,
 		no_shadow = true,
 	})
@@ -145,15 +145,15 @@ hl.window_rule({
 	idle_inhibit = "fullscreen",
 })
 
--- Floating windows stay within the usable space below the bar (Bar.qml exclusiveZone 30,
--- gaps_out.top adds 4, borders on both sides).
+-- Floating windows stay within the usable space below the bar (apply-ui bar.offset,
+-- plus outer gaps and borders on both sides).
 hl.window_rule({
 	name = "max-floating-size",
 	match = { float = true, fullscreen = false },
 	max_size = string.format(
 		"monitor_w-%d monitor_h-%d",
 		2 * ui.spacing.gaps_out + 2 * ui.border.size,
-		34 + 2 * ui.spacing.gaps_out + 2 * ui.border.size
+		ui.bar.offset + 2 * ui.spacing.gaps_out + 2 * ui.border.size
 	),
 })
 

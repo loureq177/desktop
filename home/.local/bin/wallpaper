@@ -61,10 +61,22 @@ init() {
     apply "$saved"
 }
 
-# One of list's (the settings pick from it), or any picture.
+# One of list's (full path or stem), or any picture file.
 set_path() {
-    [[ -f "${1:-}" ]] || die "no such picture: ${1:-}"
-    apply "$1"
+    local target="${1:-}" f base stem
+    [[ -n "$target" ]] || die "no such picture: "
+    if [[ ! -f "$target" ]]; then
+        while IFS= read -r f; do
+            base="${f##*/}"
+            stem="${base%.*}"
+            if [[ "$stem" == "$target" || "$base" == "$target" ]]; then
+                target="$f"
+                break
+            fi
+        done < <(list_files)
+    fi
+    [[ -f "$target" ]] || die "no such picture: $target"
+    apply "$target"
 }
 
 # Print "path<TAB>thumb" for each wallpaper, caching 640x360 Lanczos JPEGs

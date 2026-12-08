@@ -54,10 +54,9 @@ Singleton {
 	readonly property int roundingWindow: ui.rounding.window
 	// The corner a window shows: Hyprland grows the radius by power / 2, the border adds its own.
 	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui.rounding.power ?? 2) / 2 + borderSize : 0
-	// Each level of nesting two thirds of the one around it: a card (the windows'), what is
-	// on it (tiles, rows), what is on those (icon boxes, buttons, the sliders' tracks).
-	readonly property int roundingElement: Math.max(6, Math.round(roundingWindow * 2 / 3))
-	readonly property int roundingSubtle: Math.max(3, Math.round(roundingElement * 0.6))
+	// Derived by apply-ui from rounding.window (two thirds, then 0.6 of that).
+	readonly property int roundingElement: ui.derived?.rounding_element ?? Math.max(6, Math.round(roundingWindow * 2 / 3))
+	readonly property int roundingSubtle: ui.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))
 	readonly property int paddingCard: 16
 	// Buttons: in a header or a form, and inside a row.
 	readonly property int controlHeight: 30
@@ -82,13 +81,13 @@ Singleton {
 	// Titles and the search field.
 	readonly property int fontSizeLarge: 18
 
-	// Bar geometry: a single translucent strip with hover-highlighted modules.
-	readonly property int barHeight: 30
+	// Bar geometry: shared with Hyprland (look.lua) via apply-ui.
+	readonly property int barHeight: ui.derived?.bar_height ?? 30
 	// Tracks outer window gaps, keeping a tight 6 px margin when windows sit flush to the edges.
 	readonly property int barMarginX: Math.max(6, ui.spacing.gaps_out)
-	readonly property int barMarginY: 2
+	readonly property int barMarginY: ui.derived?.bar_margin_y ?? 2
 	// How much of the windows' outer gap the bar gives back on its side.
-	readonly property int barGapTrim: 2
+	readonly property int barGapTrim: ui.derived?.bar_gap_trim ?? 2
 
 	// The drawers, the toasts and the OSD: below the bar, the drawers and the
 	// toasts at its right end.
