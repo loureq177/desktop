@@ -93,14 +93,16 @@ Singleton {
 	// The drawers, the toasts and the OSD: below the bar, the drawers and the
 	// toasts at its right end.
 	readonly property int drawerWidth: 500
+	// Matches a NotificationCenter card's width inside the drawer so text wraps identically.
+	readonly property int toastWidth: drawerWidth - paddingCard * 2
 	// Tracks outer window gaps, keeping 10 px breathing room when windows sit flush.
 	readonly property int panelMargin: Math.max(10, ui.spacing.gaps_out)
 	readonly property int panelTop: barMarginY * 2 + barHeight + panelMargin
 	// One tiled window alone fills the screen below the bar (look.lua).
 	readonly property bool fillSingle: ui.spacing.fill_single ?? false
 	// Inside a notification card.
-	readonly property int notifPadV: 10
-	readonly property int notifPadH: 14
+	readonly property int notifPadV: 14
+	readonly property int notifPadH: 16
 
 	function alpha(c, a) {
 		var q = Qt.color(c);

@@ -10,7 +10,7 @@ PanelWindow {
 	id: win
 
 	readonly property bool shown: Notifications.toasts.count > 0 && Panels.active === ""
-	readonly property int offscreen: Theme.drawerWidth + Theme.panelMargin
+	readonly property int offscreen: Theme.toastWidth + Theme.panelMargin + 32
 	property int slide: offscreen
 	// Above the screen's bottom as far as the cards are below the windows' top.
 	readonly property int room: height - Theme.panelTop - Theme.panelMargin
@@ -67,6 +67,10 @@ PanelWindow {
 			slideOut.start();
 	}
 
+	readonly property bool animating: slideIn.running || slideOut.running
+	onAnimatingChanged: System.boostGpu("toasts", animating)
+	Component.onDestruction: System.boostGpu("toasts", false)
+
 	NumberAnimation {
 		id: slideIn
 		target: win
@@ -96,11 +100,11 @@ PanelWindow {
 			id: stack
 			x: win.width - width - Theme.panelMargin + win.slide
 			y: Theme.panelTop
-			width: Theme.drawerWidth
+			width: Theme.toastWidth
 			height: contentHeight
 			onCountChanged: Qt.callLater(win.fit)
 			interactive: false
-			spacing: 8
+			spacing: 10
 			model: Notifications.toasts
 
 			delegate: NotificationCard {
@@ -156,6 +160,10 @@ PanelWindow {
 					interval: 200
 					onTriggered: card.startEnter()
 				}
+				readonly property bool animating: enter.running || slideAway.running || sinkAway.running
+				onAnimatingChanged: System.boostGpu("toast " + card.nid, animating)
+				Component.onDestruction: System.boostGpu("toast " + card.nid, false)
+
 				ParallelAnimation {
 					id: enter
 					NumberAnimation { target: card; property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }

@@ -108,8 +108,8 @@ Singleton {
 
 	// --- AMD iGPU clock boost while panels animate on battery ----------------
 	property var gpuHolders: ({})
+	property string gpuLevelPath: ""
 	readonly property bool gpuBoostWanted: Battery.onBattery && Object.keys(gpuHolders).length > 0
-	readonly property string drmCard: (Quickshell.env("AQ_DRM_DEVICES") || "/dev/dri/card0").split(":")[0].split("/").pop()
 
 	function boostGpu(name: string, on: bool): void {
 		if (!!gpuHolders[name] === on)
@@ -122,15 +122,50 @@ Singleton {
 		gpuHolders = next;
 	}
 
-	onGpuBoostWantedChanged: gpuLevel.setText(gpuBoostWanted ? "high" : "auto")
+	onGpuBoostWantedChanged: {
+		if (gpuLevelPath !== "")
+			gpuLevel.setText(gpuBoostWanted ? "high" : "auto");
+	}
+
+	// Resolve the rendering AMD card once: AQ_DRM_DEVICES may be unset (single GPU / dgpu off)
+	// or a udev symlink (/dev/dri/amd-igpu), and simpledrm leaves the iGPU at card1.
+	Process {
+		id: findGpuLevel
+		running: true
+		command: [
+			"sh", "-c",
+			"first=\"${AQ_DRM_DEVICES%%:*}\"\n" +
+			"if [ -n \"$first\" ] && resolved=$(readlink -f \"$first\" 2>/dev/null) && [ -n \"$resolved\" ]; then\n" +
+			"  p=\"/sys/class/drm/${resolved##*/}/device/power_dpm_force_performance_level\"\n" +
+			"  [ -w \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+			"fi\n" +
+			"for p in /sys/class/drm/card[0-9]*/device/power_dpm_force_performance_level; do\n" +
+			"  [ -w \"$p\" ] || continue\n" +
+			"  [ -s \"${p%/*}/mem_info_vram_vendor\" ] && continue\n" +
+			"  printf '%s\\n' \"$p\"; exit 0\n" +
+			"done\n" +
+			"for p in /sys/class/drm/card[0-9]*/device/power_dpm_force_performance_level; do\n" +
+			"  [ -w \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
+			"done\n"
+		]
+		stdout: StdioCollector {
+			onStreamFinished: {
+				var p = this.text.trim();
+				if (p !== "")
+					root.gpuLevelPath = p;
+			}
+		}
+	}
 
 	FileView {
 		id: gpuLevel
-		path: "/sys/class/drm/" + root.drmCard + "/device/power_dpm_force_performance_level"
+		path: root.gpuLevelPath
 		atomicWrites: false
 		printErrors: false
 		onLoaded: {
-			if (!root.gpuBoostWanted && this.text().trim() === "high")
+			if (root.gpuBoostWanted)
+				setText("high");
+			else if (this.text().trim() === "high")
 				setText("auto");
 		}
 	}

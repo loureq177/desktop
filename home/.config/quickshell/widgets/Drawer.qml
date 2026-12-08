@@ -69,7 +69,10 @@ FocusScope {
 		easing.bezierCurve: Theme.easeOutQuint
 		onRunningChanged: System.boostGpu("drawer " + root.name, running)
 	}
-	Component.onDestruction: System.boostGpu("drawer " + root.name, false)
+	Component.onDestruction: {
+		System.boostGpu("drawer " + root.name, false);
+		System.boostGpu("drawer-h " + root.name, false);
+	}
 
 	RectangularShadow {
 		x: cardRect.x
@@ -109,6 +112,7 @@ FocusScope {
 				duration: Theme.animNormal
 				easing.type: Easing.BezierSpline
 				easing.bezierCurve: Theme.easeOutQuint
+				onRunningChanged: System.boostGpu("drawer-h " + root.name, running)
 			}
 		}
 

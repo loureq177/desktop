@@ -195,7 +195,7 @@ Drawer {
 					RowLayout {
 						anchors.fill: parent
 						anchors.bottomMargin: 4
-						anchors.rightMargin: 6
+						anchors.rightMargin: Theme.notifPadH - 5
 						spacing: 8
 
 						IconImage {
@@ -213,7 +213,7 @@ Drawer {
 							font.pixelSize: Theme.fontSizeTiny
 							font.bold: true
 							font.letterSpacing: 1
-							color: Theme.textMuted
+							color: Theme.textDim
 							elide: Text.ElideRight
 						}
 

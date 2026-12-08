@@ -86,6 +86,10 @@ PanelWindow {
 
 	implicitHeight: Theme.barHeight
 
+	readonly property bool animating: reveal.running || nudge.running
+	onAnimatingChanged: System.boostGpu("osd", animating)
+	Component.onDestruction: System.boostGpu("osd", false)
+
 	NumberAnimation {
 		id: reveal
 		target: win

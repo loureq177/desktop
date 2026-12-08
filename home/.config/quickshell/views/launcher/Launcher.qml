@@ -29,7 +29,10 @@ StandbyWindow {
 	WlrLayershell.namespace: "quickshell"
 
 	onAnimatingChanged: System.boostGpu("modal", animating)
-	Component.onDestruction: System.boostGpu("modal", false)
+	Component.onDestruction: {
+		System.boostGpu("modal", false);
+		System.boostGpu("modal-h", false);
+	}
 
 	onShownChanged: {
 		if (shown) {
@@ -147,7 +150,11 @@ StandbyWindow {
 
 			Behavior on height {
 				enabled: root.shown && !root.animating
-				NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+				NumberAnimation {
+					duration: Theme.animFast
+					easing.type: Easing.OutCubic
+					onRunningChanged: System.boostGpu("modal-h", running)
+				}
 			}
 
 			// Clicks on the card stay on it, not on the dim behind.

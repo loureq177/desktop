@@ -198,6 +198,15 @@ Singleton {
 		return entry?.name || raw;
 	}
 
+	// Browser notifications put the origin domain on line 1; drop it once it became the app name.
+	function displayBody(body: string): string {
+		if (!specialForBody(body))
+			return body || "";
+		var trimmed = (body || "").trim();
+		var nl = trimmed.indexOf("\n");
+		return nl < 0 ? "" : trimmed.slice(nl + 1).trim();
+	}
+
 	function row(n, when: double): var {
 		var now = Date.now();
 		return {
@@ -206,7 +215,7 @@ Singleton {
 			rawApp: n.appName || n.desktopEntry || "",
 			desktopEntry: n.desktopEntry || "",
 			summary: n.summary || "",
-			body: n.body || "",
+			body: root.displayBody(n.body),
 			urgency: n.urgency,
 			image: n.image || "",
 			appIcon: n.appIcon || "",

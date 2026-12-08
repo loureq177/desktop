@@ -31,8 +31,14 @@ PanelWindow {
 	// The bar slides up off the screen and back, as Hyprland moves the window (windows, easeOutQuint).
 	property real shown: !overFullscreen || peeking ? 1 : 0
 	Behavior on shown {
-		NumberAnimation { duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+		NumberAnimation {
+			duration: Theme.animNormal
+			easing.type: Easing.BezierSpline
+			easing.bezierCurve: Theme.easeOutQuint
+			onRunningChanged: System.boostGpu("bar " + bar.screenName, running)
+		}
 	}
+	Component.onDestruction: System.boostGpu("bar " + bar.screenName, false)
 	// A window alone fills the screen below the bar (look.lua). The bar stays on the wallpaper;
 	// in Focus it sits on a band joined to the window.
 	readonly property bool lone: Theme.fillSingle && Hypr.loneOn(modelData) && Notifications.focusWallpaper

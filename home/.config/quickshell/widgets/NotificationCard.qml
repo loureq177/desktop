@@ -2,6 +2,7 @@ import ".."
 import "."
 import Quickshell.Widgets
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 
 // A delegate for Notifications.history and .toasts: the properties are the
@@ -44,24 +45,39 @@ Rectangle {
 	// Synced imperatively from picImg.sourceSize so switching fillMode never loops bigPicture.
 	property size picNatural: Qt.size(0, 0)
 	readonly property real picAspect: picNatural.height > 0 ? picNatural.width / picNatural.height : 1
-	// A screenshot, wide or tall, shows whole below the text; avatars stay a 64px square beside it.
+	// A screenshot, wide or tall, shows whole below the text; avatars stay a 44px square beside it.
 	readonly property bool bigPicture: hasPicture && picNatural.width > 0 && (picAspect >= 1.2 || Math.max(picNatural.width, picNatural.height) > 256)
-	readonly property int sidePicSize: hasPicture && picNatural.width > 0 && !bigPicture ? 64 : 0
+	readonly property int sidePicSize: hasPicture && picNatural.width > 0 && !bigPicture ? 44 : 0
+
+	readonly property bool hasHeader: isToast && appName !== ""
+	readonly property bool hasTitle: summary !== "" || !isToast
+	readonly property string cleanBody: body.replace(/\n\s*\n/g, "\n")
+	readonly property bool hasBody: cleanBody !== ""
 
 	signal activated()
 	signal dismissed()
 
-	implicitHeight: Math.max(bodyCol.implicitHeight, sidePicSize) + Theme.notifPadV * 2
+	implicitHeight: cardCol.implicitHeight + Theme.notifPadV * 2
 	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.surfaceHover : Theme.surface) : Theme.raised
 	readonly property color edge: isToast ? Theme.tileBorderHover : Theme.tileBorder
 	color: isToast ? "transparent" : face
 	border.color: isToast ? "transparent" : edge
 	border.width: isToast ? 0 : Theme.hairline
 	radius: Theme.roundingElement
-	clip: true
+	clip: !isToast
 
 	Behavior on color { ColorAnimation { duration: Theme.animFast } }
 	Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+	RectangularShadow {
+		visible: root.isToast
+		anchors.fill: parent
+		z: -2
+		radius: Theme.roundingShown
+		offset.y: 6
+		blur: 24
+		color: Theme.alpha(Theme.shadow, 0.45)
+	}
 
 	Squircle {
 		visible: root.isToast
@@ -91,20 +107,20 @@ Rectangle {
 	}
 
 	ColumnLayout {
-		id: bodyCol
+		id: cardCol
 		anchors.left: parent.left
-		anchors.leftMargin: root.sidePicSize > 0 ? Theme.notifPadH + root.sidePicSize + 12 : Theme.notifPadH
 		anchors.right: parent.right
-		anchors.rightMargin: Theme.notifPadH
 		anchors.top: parent.top
-		anchors.topMargin: Theme.notifPadV + Math.max(0, (root.sidePicSize - implicitHeight) / 2)
-		spacing: 4
+		anchors.leftMargin: Theme.notifPadH
+		anchors.rightMargin: Theme.notifPadH
+		anchors.topMargin: Theme.notifPadV
+		spacing: 8
 
 		RowLayout {
 			Layout.fillWidth: true
 			Layout.rightMargin: closeBtn.width
 			spacing: 6
-			visible: root.isToast && root.appName !== ""
+			visible: root.hasHeader
 
 			IconImage {
 				readonly property string path: Notifications.appIconFor(root.desktopEntry, root.appName, root.appIcon)
@@ -120,77 +136,106 @@ Rectangle {
 				font.pixelSize: Theme.fontSizeTiny
 				font.bold: true
 				font.letterSpacing: 1
-				color: Theme.textMuted
+				color: Theme.textDim
 				elide: Text.ElideRight
 			}
 		}
 
 		RowLayout {
+			id: contentRow
 			Layout.fillWidth: true
-			Layout.rightMargin: !root.isToast || root.appName === "" ? closeBtn.width : 0
-			spacing: 8
-			visible: root.summary !== "" || !root.isToast
+			spacing: 12
+			visible: root.sidePicSize > 0 || root.hasTitle || root.hasBody
 
-			StyledText {
+			Item {
+				id: sideSlot
+				visible: root.sidePicSize > 0
+				Layout.preferredWidth: root.sidePicSize
+				Layout.preferredHeight: root.sidePicSize
+				Layout.alignment: Qt.AlignTop
+				Layout.topMargin: 2
+			}
+
+			ColumnLayout {
 				Layout.fillWidth: true
-				text: root.summary
-				font.bold: true
-				color: Theme.textMain
-				elide: Text.ElideRight
-			}
+				Layout.alignment: Qt.AlignVCenter
+				spacing: 3
 
-			StyledText {
-				visible: !root.isToast
-				text: Notifications.clockText(root.time)
-				mono: true
-				font.pixelSize: Theme.fontSizeSmall
-				color: Theme.textDim
-			}
-		}
+				RowLayout {
+					Layout.fillWidth: true
+					Layout.rightMargin: !root.hasHeader ? closeBtn.width : 0
+					spacing: 8
+					visible: root.hasTitle
 
-		StyledText {
-			id: bodyText
-			Layout.fillWidth: true
-			text: root.body.replace(/\n\s*\n/g, "\n")
-			color: Theme.textDim
-			wrapMode: Text.Wrap
-			maximumLineCount: root.expanded ? 24 : 3
-			elide: Text.ElideRight
-			visible: text !== ""
-		}
+					StyledText {
+						Layout.fillWidth: true
+						text: root.summary
+						font.bold: true
+						color: Theme.textMain
+						wrapMode: Text.Wrap
+						maximumLineCount: 2
+						elide: Text.ElideRight
+					}
 
-		StyledText {
-			visible: root.expandable
-			text: root.expanded ? "Show less" : "Show more"
-			font.pixelSize: Theme.fontSizeTiny
-			font.bold: true
-			color: expandArea.containsMouse ? Theme.textMain : Theme.accentBlue
+					StyledText {
+						visible: !root.isToast
+						Layout.alignment: Qt.AlignTop
+						Layout.topMargin: 2
+						text: Notifications.clockText(root.time)
+						mono: true
+						font.pixelSize: Theme.fontSizeSmall
+						color: Theme.textDim
+					}
+				}
 
-			MouseArea {
-				id: expandArea
-				anchors.fill: parent
-				anchors.margins: -4
-				hoverEnabled: true
-				cursorShape: Qt.PointingHandCursor
-				onClicked: root.expanded = !root.expanded
+				StyledText {
+					id: bodyText
+					Layout.fillWidth: true
+					Layout.rightMargin: !root.hasHeader && !root.hasTitle ? closeBtn.width : 0
+					text: root.cleanBody
+					font.pixelSize: Theme.fontSizeSmall
+					lineHeight: 1.25
+					color: Theme.textDim
+					wrapMode: Text.Wrap
+					maximumLineCount: root.expanded ? 24 : 3
+					elide: Text.ElideRight
+					visible: root.hasBody
+				}
+
+				StyledText {
+					visible: root.expandable
+					Layout.topMargin: 2
+					text: root.expanded ? "Show less" : "Show more"
+					font.pixelSize: Theme.fontSizeTiny
+					font.bold: true
+					color: expandArea.containsMouse ? Theme.textMain : Theme.accentBlue
+
+					MouseArea {
+						id: expandArea
+						anchors.fill: parent
+						anchors.margins: -4
+						hoverEnabled: true
+						cursorShape: Qt.PointingHandCursor
+						onClicked: root.expanded = !root.expanded
+					}
+				}
 			}
 		}
 
 		// Reserves layout space below the text when the single picture switches to large mode.
 		Item {
 			id: bigSlot
-			readonly property real shownHeight: Math.min(360, bodyCol.width / root.picAspect)
+			readonly property real shownHeight: Math.min(360, cardCol.width / root.picAspect)
 			visible: root.bigPicture
-			Layout.topMargin: 6
 			Layout.alignment: Qt.AlignHCenter
-			Layout.preferredWidth: Math.min(bodyCol.width, shownHeight * root.picAspect)
+			Layout.preferredWidth: Math.min(cardCol.width, shownHeight * root.picAspect)
 			Layout.preferredHeight: shownHeight
 		}
 
 		RowLayout {
 			Layout.fillWidth: true
-			Layout.topMargin: 4
-			spacing: 6
+			Layout.topMargin: 2
+			spacing: 8
 			visible: (root.actions?.count ?? 0) > 0
 
 			Repeater {
@@ -201,19 +246,21 @@ Rectangle {
 					required text
 
 					Layout.fillWidth: true
+					subtle: true
+					radius: root.isToast ? Theme.roundingElement : Theme.roundingSubtle
 					onClicked: Notifications.invoke(root.nid, identifier)
 				}
 			}
 		}
 	}
 
-	// Single decoded Image: sits beside the text as a 64px avatar, or fills bigSlot for screenshots.
+	// Single decoded Image: sits beside the text as a 44px avatar, or fills bigSlot for screenshots.
 	ClippingRectangle {
 		visible: root.hasPicture && root.picNatural.width > 0
-		x: root.bigPicture ? bodyCol.x + bigSlot.x : Theme.notifPadH
-		y: root.bigPicture ? bodyCol.y + bigSlot.y : Theme.notifPadV
-		width: root.bigPicture ? bigSlot.width : 64
-		height: root.bigPicture ? bigSlot.height : 64
+		x: root.bigPicture ? cardCol.x + bigSlot.x : cardCol.x + contentRow.x + sideSlot.x
+		y: root.bigPicture ? cardCol.y + bigSlot.y : cardCol.y + contentRow.y + sideSlot.y
+		width: root.bigPicture ? bigSlot.width : root.sidePicSize
+		height: root.bigPicture ? bigSlot.height : root.sidePicSize
 		radius: root.bigPicture ? Theme.roundingElement : Math.abs(root.picAspect - 1) < 0.15 ? width / 2 : Theme.roundingElement
 		color: root.bigPicture ? Theme.bgMain : "transparent"
 
@@ -240,7 +287,8 @@ Rectangle {
 		id: closeBtn
 		anchors.top: parent.top
 		anchors.right: parent.right
-		anchors.margins: 6
+		anchors.topMargin: root.hasHeader ? Theme.notifPadV - 4 : Theme.notifPadV - 2
+		anchors.rightMargin: Theme.notifPadH - 5
 		implicitWidth: Theme.controlHeightSmall
 		implicitHeight: Theme.controlHeightSmall
 		icon: "x"
