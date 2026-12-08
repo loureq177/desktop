@@ -181,7 +181,7 @@ Rectangle {
 						visible: !root.isToast
 						Layout.alignment: Qt.AlignTop
 						Layout.topMargin: 2
-						text: Notifications.clockText(root.time)
+						text: Modes.clockText(root.time)
 						mono: true
 						font.pixelSize: Theme.fontSizeSmall
 						color: Theme.textDim

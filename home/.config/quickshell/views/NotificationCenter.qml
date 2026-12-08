@@ -103,6 +103,8 @@ Drawer {
 				required property string desktopEntry
 				required property var actions
 				required property double time
+				required property bool groupHead
+				required property int groupCount
 				readonly property bool expandable: card.expandable
 				property alias expanded: card.expanded
 				property bool heads: true
@@ -138,7 +140,7 @@ Drawer {
 				// Kept as it was while the row is on its way out.
 				Binding on heads {
 					when: row.index >= 0
-					value: Notifications.historyRev >= 0 && (row.index === 0 || Notifications.history.get(row.index - 1)?.appName !== row.appName)
+					value: row.groupHead
 					restoreMode: Binding.RestoreNone
 				}
 
@@ -175,7 +177,7 @@ Drawer {
 				Item {
 					id: group
 					readonly property string section: row.appName
-					readonly property int count: Notifications.historyRev >= 0 ? Notifications.countOf(section) : 0
+					readonly property int count: row.groupCount
 
 					visible: row.headShown
 					width: parent.width

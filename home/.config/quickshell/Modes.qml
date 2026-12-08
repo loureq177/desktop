@@ -6,11 +6,77 @@ import QtQuick
 import "widgets"
 
 // What the session's scripts switched on, from their files in $XDG_RUNTIME_DIR,
-// plus screen sharing (Hyprland) and night light (hyprsunset).
+// plus Focus mode, screen sharing (Hyprland), and night light (hyprsunset).
 Singleton {
 	id: root
 
 	readonly property string runDir: Quickshell.env("XDG_RUNTIME_DIR")
+	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
+
+	// Focus: silences non-critical notifications and optionally dims other windows / blackens wallpaper.
+	property bool focus: false
+	property double focusFrom: 0
+	property double focusUntil: 0
+	property int focusLeft: 0
+	readonly property bool focusWallpaper: focus && Prefs.values.focusWallpaper
+	// Focus or screen share holds toasts back so people watching don't read them.
+	readonly property bool quiet: focus || sharing
+
+	onFocusChanged: {
+		focusSave.restart();
+		if (!focus) {
+			focusUntil = 0;
+			focusLeft = 0;
+		}
+		dimOthers(focus && Prefs.values.focusDim);
+	}
+	onFocusUntilChanged: focusSave.restart()
+
+	function dimOthers(on: bool): void {
+		Hypr.dispatch("function() require(\"hyprland.util\").focus_dim(" + (on ? "true" : "false") + ") end");
+	}
+
+	// On for `minutes`, or until turned off with 0; `until` a time of its own instead.
+	function focusFor(minutes: int, until: double): void {
+		focusFrom = Date.now();
+		focusUntil = until > 0 ? until : minutes > 0 ? focusFrom + minutes * 60000 : 0;
+		focus = true;
+		tickFocus();
+	}
+
+	function tickFocus(): void {
+		if (focusUntil <= 0)
+			return;
+		var left = Math.ceil((focusUntil - Date.now()) / 1000);
+		if (left <= 0)
+			focus = false;
+		else
+			focusLeft = Math.max(0, left);
+	}
+
+	// A time of day as the bar's clock writes it.
+	function clockText(ms: double): string {
+		return Qt.formatDateTime(new Date(ms), "hh:mm");
+	}
+
+	Timer {
+		id: focusSave
+		interval: 300
+		onTriggered: focusFile.setText(JSON.stringify({ dnd: root.focus, from: root.focusFrom, until: root.focusUntil }))
+	}
+	FileView {
+		id: focusFile
+		path: root.stateDir + "/focus.json"
+		blockLoading: true
+		printErrors: false
+	}
+	Connections {
+		target: Prefs.values
+		function onFocusDimChanged() {
+			if (root.focus)
+				root.dimOthers(Prefs.values.focusDim);
+		}
+	}
 	readonly property bool batteryCareSupported: batteryCareMarker.loaded
 	readonly property bool batteryCare: batteryCareMarker.loaded && batteryCareMarker.state === "on"
 	// The NVIDIA GPU of the next boot (`dgpu`); only where it can be switched.
@@ -180,19 +246,21 @@ Singleton {
 		onTriggered: root.stepNightLightRamp()
 	}
 
-	// Start the scheduled fade nightLightRampSec early so it lands right on hyprsunset.conf's profile.
+	// Shared 1 Hz clock: ticks Focus countdown and triggers scheduled night-light ramps.
 	Connections {
 		target: Panels
 		function onNowChanged() {
+			root.tickFocus();
 			var now = Panels.now;
 			var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
 			var dayPrefix = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":";
 			var nightAt = (root.secondsOfDay(root.nightStart) - root.nightLightRampSec + 86400) % 86400;
 			var dayAt = (root.secondsOfDay(root.dayStart) - root.nightLightRampSec + 86400) % 86400;
-			if (sec === nightAt && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
+			var inWindow = (s, target) => (s - target + 86400) % 86400 < 5;
+			if (inWindow(sec, nightAt) && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
 				root.lastScheduleTrigger = dayPrefix + "night";
 				root.startNightLightRamp(true, root.nightLightRampSec * 1000);
-			} else if (sec === dayAt && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
+			} else if (inWindow(sec, dayAt) && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
 				root.lastScheduleTrigger = dayPrefix + "day";
 				root.startNightLightRamp(false, root.nightLightRampSec * 1000);
 			}
@@ -347,6 +415,18 @@ Singleton {
 
 	// UPower keeps the charge limit across reboots; the marker is per session.
 	Component.onCompleted: {
+		var saved = null;
+		try {
+			saved = JSON.parse(focusFile.text());
+		} catch (e) {}
+		if (saved && saved.dnd && (saved.until === 0 || saved.until > Date.now())) {
+			focusFrom = saved.from;
+			focusUntil = saved.until;
+			focus = true;
+			tickFocus();
+		} else {
+			dimOthers(false);
+		}
 		Quickshell.execDetached([Commands.bin + "battery-care", "--sync"]);
 		readNightLight();
 	}

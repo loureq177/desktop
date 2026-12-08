@@ -10,12 +10,12 @@ SubViewPage {
 	id: root
 
 	title: "Focus"
-	subtitle: !Notifications.dnd ? "" : Notifications.dndUntil > 0
-		? "Until " + Notifications.clockText(Notifications.dndUntil) : "Until turned off"
-	enabledState: Notifications.dnd
+	subtitle: !Modes.focus ? "" : Modes.focusUntil > 0
+		? "Until " + Modes.clockText(Modes.focusUntil) : "Until turned off"
+	enabledState: Modes.focus
 	tone: Theme.warning
 	toggleKey: "F"
-	onToggleRequested: Notifications.dnd = !Notifications.dnd
+	onToggleRequested: Modes.focus = !Modes.focus
 
 	readonly property double now: visible ? Panels.now.getTime() : 0
 	readonly property var choices: [
@@ -40,7 +40,7 @@ SubViewPage {
 	}
 
 	function pick(c): void {
-		Notifications.focusFor(c.minutes ?? 0, c.until ?? 0);
+		Modes.focusFor(c.minutes ?? 0, c.until ?? 0);
 		root.backRequested();
 	}
 
@@ -100,7 +100,7 @@ SubViewPage {
 
 	Keys.onPressed: event => {
 		if (event.key === Qt.Key_Space || event.key === Qt.Key_F) {
-			event.isAutoRepeat || (Notifications.dnd = !Notifications.dnd);
+			event.isAutoRepeat || (Modes.focus = !Modes.focus);
 		} else if (event.key === Qt.Key_W || event.key === Qt.Key_D) {
 			event.isAutoRepeat || root.flip(event.key === Qt.Key_W ? "focusWallpaper" : "focusDim");
 		} else if (ListNav.back(event)) {
@@ -152,7 +152,7 @@ SubViewPage {
 
 				StyledText {
 					visible: row.end > 0
-					text: "Until " + Notifications.clockText(row.end)
+					text: "Until " + Modes.clockText(row.end)
 					mono: true
 					font.pixelSize: Theme.fontSizeSmall
 					color: Theme.textDim

@@ -15,6 +15,15 @@ PanelWindow {
 	// Above the screen's bottom as far as the cards are below the windows' top.
 	readonly property int room: height - Theme.panelTop - Theme.panelMargin
 
+	// Track overflowed toast nids locally so removal animation state never lives in Notifications.
+	property var overflowIds: ({})
+	Connections {
+		target: Notifications
+		function onToastOverflowed(nid) {
+			win.overflowIds[nid] = true;
+		}
+	}
+
 	// The oldest that would cross the bottom go at once; the newest stays.
 	function fit(): void {
 		var bottom = 0;
@@ -109,8 +118,6 @@ PanelWindow {
 
 			delegate: NotificationCard {
 				id: card
-				// Pushed past the fourth by a newer one (Notifications.showToast()).
-				required property bool overflow
 				// 0 to 1 as an overflowed card sinks away under the others.
 				property real sink: 0
 
@@ -178,7 +185,9 @@ PanelWindow {
 					if (card.y + card.height > win.room)
 						return;
 					card.ListView.delayRemove = true;
-					(card.overflow ? sinkAway : slideAway).start();
+					var sunk = !!win.overflowIds[card.nid];
+					delete win.overflowIds[card.nid];
+					(sunk ? sinkAway : slideAway).start();
 				}
 				ParallelAnimation {
 					id: slideAway

@@ -23,15 +23,15 @@ PanelWindow {
 		: kind === "mic" ? (muted ? "mic-off" : "mic")
 		: kind === "wallpaper" ? "image"
 		: kind === "timer" ? "timer"
-		: kind === "focus" ? (Notifications.dnd ? "bell-off" : "bell")
+		: kind === "focus" ? (Modes.focus ? "bell-off" : "bell")
 		: kind === "kill" ? "circle-x"
 		: muted ? "volume-x" : Audio.icon
-	readonly property color tone: muted ? Theme.textDim : kind === "focus" && Notifications.dnd ? Theme.warning : kind === "kill" ? Theme.critical : Theme.accentBlue
+	readonly property color tone: muted ? Theme.textDim : kind === "focus" && Modes.focus ? Theme.warning : kind === "kill" ? Theme.critical : Theme.accentBlue
 	readonly property bool hasLevel: kind === "volume" || kind === "brightness" || kind === "timer"
 	readonly property bool fixedNumeric: kind === "volume" || kind === "brightness"
 	readonly property string labelText: fixedNumeric ? (muted ? "Muted" : value + "%")
 		: kind === "timer" ? Modes.timerText(Modes.timerLeft)
-		: kind === "focus" ? (!Notifications.dnd ? "Focus off" : Notifications.dndUntil > 0 ? "Focus until " + Notifications.clockText(Notifications.dndUntil) : "Focus")
+		: kind === "focus" ? (!Modes.focus ? "Focus off" : Modes.focusUntil > 0 ? "Focus until " + Modes.clockText(Modes.focusUntil) : "Focus")
 		: kind === "kill" ? (Keybinds.prose(Keybinds.chordFor("Windows: Kill window")) || "Press") + " again to kill " + killName + ", all its windows"
 		: kind === "mic" ? (muted ? "Muted" : "On")
 		: kind === "wallpaper" ? Theme.wallpaperName
@@ -220,13 +220,13 @@ PanelWindow {
 	}
 
 	Connections {
-		target: Notifications
-		function onDndChanged() {
+		target: Modes
+		function onFocusChanged() {
 			if (Panels.active !== "actions")
 				win.show("focus");
 		}
-		function onDndUntilChanged() {
-			if (Notifications.dnd && Panels.active !== "actions")
+		function onFocusUntilChanged() {
+			if (Modes.focus && Panels.active !== "actions")
 				win.show("focus");
 		}
 	}

@@ -134,7 +134,7 @@ Variants {
 			anchors.fill: parent
 			z: 3
 			color: Theme.bgDeep
-			opacity: Notifications.focusWallpaper ? 1 : 0
+			opacity: Modes.focusWallpaper ? 1 : 0
 
 			Behavior on opacity {
 				NumberAnimation { duration: 600; easing.type: Easing.InOutSine }

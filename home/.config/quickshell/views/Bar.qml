@@ -41,7 +41,7 @@ PanelWindow {
 	Component.onDestruction: System.boostGpu("bar " + bar.screenName, false)
 	// A window alone fills the screen below the bar (look.lua). The bar stays on the wallpaper;
 	// in Focus it sits on a band joined to the window.
-	readonly property bool lone: Theme.fillSingle && Hypr.loneOn(modelData) && Notifications.focusWallpaper
+	readonly property bool lone: Theme.fillSingle && Hypr.loneOn(modelData) && Modes.focusWallpaper
 	// The band stays solid while the bar slides: over the lone window, and back over a fullscreen one.
 	property bool peekBand: false
 	onPeekingChanged: {
@@ -462,7 +462,7 @@ PanelWindow {
 	}
 	// Focus paints the wallpaper bgMain, which the windows share: a band of the deeper
 	// bgDeep keeps the bar apart.
-	property color bandColor: Notifications.focusWallpaper ? Theme.bgDeep : Theme.bgMain
+	property color bandColor: Modes.focusWallpaper ? Theme.bgDeep : Theme.bgMain
 	Behavior on bandColor {
 		ColorAnimation { duration: 600; easing.type: Easing.InOutSine }
 	}
@@ -716,13 +716,13 @@ PanelWindow {
 		// Focus that ends on its own counts down there too, while the timer is off.
 		// Click opens Focus controls; right-click turns Focus off.
 		BarCountdown {
-			wanted: Notifications.focusLeft > 0 && Modes.timerLeft === 0 && Panels.osdScreen !== bar.screenName
-			secondsLeft: Notifications.focusLeft
-			total: (Notifications.dndUntil - Notifications.dndFrom) / 1000
+			wanted: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Panels.osdScreen !== bar.screenName
+			secondsLeft: Modes.focusLeft
+			total: (Modes.focusUntil - Modes.focusFrom) / 1000
 			icon: "bell-off"
 			tone: Theme.warning
 			onActivated: Panels.toggle("actions", "focus")
-			onRightClicked: Notifications.dnd = false
+			onRightClicked: Modes.focus = false
 		}
 
 		// What comes and goes stands first: the row grows to the left, so the rest stays put.
@@ -1061,7 +1061,7 @@ PanelWindow {
 				panel: "notifications"
 				onActivated: Panels.toggle("notifications")
 				onCountChanged: {
-					if (count > seen && !Notifications.quiet)
+					if (count > seen && !Modes.quiet)
 						arrived.restart();
 					seen = count;
 				}
@@ -1094,7 +1094,7 @@ PanelWindow {
 					width: 6
 					height: 6
 					radius: 3
-					visible: kept && !Notifications.quiet
+					visible: kept && !Modes.quiet
 					color: Theme.accentBlue
 
 					// Pops once as one comes in.

@@ -10,52 +10,11 @@ import QtQuick
 Singleton {
 	id: root
 
-	// Focus: toasts and their sound held back, all but critical ones.
-	property bool dnd: false
-	// When Focus started and ends on its own (ms since the epoch); 0 while it waits to be turned off.
-	property double dndFrom: 0
-	property double dndUntil: 0
-	// Seconds left of a Focus that ends on its own, the bar's countdown.
-	property int focusLeft: 0
-	// Focus or screen share holds toasts back so people watching don't read them.
-	readonly property bool quiet: dnd || Modes.sharing
-	// Non-critical notifications suppressed while quiet; flushed when quiet ends if still alive.
+	// Non-critical notifications suppressed while Modes.quiet; flushed when quiet ends if still alive.
 	property var heldDuringQuiet: []
-	onQuietChanged: {
-		if (!quiet && Panels.active === "" && heldDuringQuiet.length > 0)
-			flushHeld();
-	}
-	readonly property bool focusWallpaper: dnd && Prefs.values.focusWallpaper
-	onDndChanged: {
-		focusSave.restart();
-		if (!dnd) {
-			dndUntil = 0;
-			focusLeft = 0;
-		}
-		dimOthers(dnd && Prefs.values.focusDim);
-	}
-
-	// The windows not in use darker while Focus is on, though dimming is off; Hyprland's own back after.
-	function dimOthers(on: bool): void {
-		Hypr.dispatch("function() require(\"hyprland.util\").focus_dim(" + (on ? "true" : "false") + ") end");
-	}
-	// Focus outlives a reload and a restart of the shell: kept in the state dir (created by quickshell.service).
 	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
-	function saveFocus(): void {
-		focusFile.setText(JSON.stringify({ dnd: root.dnd, from: root.dndFrom, until: root.dndUntil }));
-	}
-	onDndUntilChanged: focusSave.restart()
-	Timer {
-		id: focusSave
-		interval: 300
-		onTriggered: root.saveFocus()
-	}
-	FileView {
-		id: focusFile
-		path: root.stateDir + "/focus.json"
-		blockLoading: true
-		printErrors: false
-	}
+	// Emitted just before a toast is removed for overflow so the toast view can sink it away.
+	signal toastOverflowed(int nid)
 
 	// The center outlives a restart too: its rows kept in the state dir. A reload keeps the
 	// live notifications (keepOnReload), which take over their saved rows in place; the rest
@@ -94,6 +53,7 @@ Singleton {
 			if (r.nid > 0)
 				root.restoredIds[r.nid] = -(i + 1);
 		}
+		root.syncGroups();
 	}
 	Timer {
 		id: historySave
@@ -106,33 +66,15 @@ Singleton {
 		blockLoading: true
 		printErrors: false
 	}
-	Component.onCompleted: {
-		var saved = null;
-		try {
-			saved = JSON.parse(focusFile.text());
-		} catch (e) {}
-		if (saved && saved.dnd && (saved.until === 0 || saved.until > Date.now())) {
-			dndFrom = saved.from;
-			dndUntil = saved.until;
-			dnd = true;
-			focusTick.tick();
-		} else {
-			dimOthers(false);
-		}
-		root.restoreHistory();
-	}
+	Component.onCompleted: root.restoreHistory()
 
-	// Changed on the Focus page while Focus is on.
-	Connections {
-		target: Prefs.values
-		function onFocusDimChanged() {
-			if (root.dnd)
-				root.dimOthers(Prefs.values.focusDim);
-		}
-	}
-	// The ones already up go too; the center keeps them.
+	// Observe Modes.quiet / Modes.sharing: flush held notifications when quiet ends, clear toasts on share.
 	Connections {
 		target: Modes
+		function onQuietChanged() {
+			if (!Modes.quiet && Panels.active === "" && root.heldDuringQuiet.length > 0)
+				root.flushHeld();
+		}
 		function onSharingChanged() {
 			for (var i = root.toasts.count - 1; Modes.sharing && i >= 0; i--) {
 				if (root.toasts.get(i).urgency !== NotificationUrgency.Critical)
@@ -141,24 +83,7 @@ Singleton {
 		}
 	}
 
-	// On for `minutes`, or until turned off with 0; `until` a time of its own instead.
-	function focusFor(minutes: int, until: double): void {
-		dndFrom = Date.now();
-		dndUntil = until > 0 ? until : minutes > 0 ? dndFrom + minutes * 60000 : 0;
-		dnd = true;
-		focusTick.tick();
-	}
-
-	// A time of day as the bar's clock writes it.
-	function clockText(ms: double): string {
-		return Qt.formatDateTime(new Date(ms), "hh:mm");
-	}
-
-	// Bumped on every history mutation (including in-place replacements and moves).
-	property int historyRev: 0
-	readonly property ListModel history: ListModel {
-		onCountChanged: root.historyRev++
-	}
+	readonly property ListModel history: ListModel {}
 	readonly property ListModel toasts: ListModel {}
 	readonly property int historyLimit: 100
 	readonly property int maxToasts: 4
@@ -226,8 +151,9 @@ Singleton {
 			timeout: root.toastTimeoutFor(n),
 			// For a toast: under the pointer, which keeps it (see holdToast()).
 			held: false,
-			// For a toast: pushed out by a newer one, which its way out shows.
-			overflow: false
+			// Precomputed group metadata for history rows (updated by syncGroups()).
+			groupHead: false,
+			groupCount: 0
 		};
 	}
 
@@ -308,7 +234,7 @@ Singleton {
 	// The toasts from `from` on sink away under the newer ones.
 	function overflowToasts(from: int): void {
 		for (var j = root.toasts.count - 1; j >= from; j--) {
-			root.toasts.setProperty(j, "overflow", true);
+			root.toastOverflowed(root.toasts.get(j).nid);
 			root.toasts.remove(j);
 		}
 	}
@@ -342,7 +268,7 @@ Singleton {
 					nid: h.nid, appName: h.appName, rawApp: h.rawApp, desktopEntry: h.desktopEntry,
 					summary: h.summary, body: h.body, urgency: h.urgency, image: h.image, appIcon: h.appIcon,
 					actions: [], time: h.time, shownAt: now, timeout: root.toastTimeoutMs,
-					held: false, overflow: false
+					held: false, groupHead: false, groupCount: 0
 				});
 				play = true;
 			}
@@ -353,7 +279,7 @@ Singleton {
 	}
 
 	function showToast(n): void {
-		if (root.quiet && n.urgency !== NotificationUrgency.Critical) {
+		if (Modes.quiet && n.urgency !== NotificationUrgency.Critical) {
 			if (!root.heldDuringQuiet.includes(n.id))
 				root.heldDuringQuiet = root.heldDuringQuiet.concat([n.id]);
 			return;
@@ -398,9 +324,29 @@ Singleton {
 				root.history.insert(0, root.row(n));
 			}
 			root.regroup();
-			root.historyRev++;
+			root.syncGroups();
 			historySave.restart();
 			root.showToast(n);
+		}
+	}
+
+	// Recomputes pre-baked groupHead and groupCount roles on history rows in one O(N) pass.
+	function syncGroups(): void {
+		var counts = {};
+		for (var i = 0; i < root.history.count; i++) {
+			var a = root.history.get(i).appName;
+			counts[a] = (counts[a] ?? 0) + 1;
+		}
+		var prev = "";
+		for (var j = 0; j < root.history.count; j++) {
+			var r = root.history.get(j);
+			var head = j === 0 || r.appName !== prev;
+			var cnt = counts[r.appName] ?? 0;
+			if (r.groupHead !== head)
+				root.history.setProperty(j, "groupHead", head);
+			if (r.groupCount !== cnt)
+				root.history.setProperty(j, "groupCount", cnt);
+			prev = r.appName;
 		}
 	}
 
@@ -441,18 +387,12 @@ Singleton {
 		}
 	}
 
-	function countOf(appName: string): int {
-		var n = 0;
-		for (var i = 0; i < root.history.count; i++)
-			n += root.history.get(i).appName === appName ? 1 : 0;
-		return n;
-	}
-
 	function dismiss(nid): void {
 		root.live(nid)?.dismiss();
 		root.unhold(nid);
 		root.removeFrom(root.toasts, nid);
 		root.removeFrom(root.history, nid);
+		root.syncGroups();
 		root.releaseImage(nid);
 		historySave.restart();
 	}
@@ -541,25 +481,8 @@ Singleton {
 				root.heldDuringQuiet = [];
 			if (Panels.active !== "")
 				root.toasts.clear();
-			else if (!root.quiet && root.heldDuringQuiet.length > 0)
+			else if (!Modes.quiet && root.heldDuringQuiet.length > 0)
 				root.flushHeld();
-		}
-	}
-
-	// Against the clock each second: a sleep stops the timer, not the time.
-	Timer {
-		id: focusTick
-		running: root.dndUntil > 0
-		interval: 1000
-		repeat: true
-		onTriggered: tick()
-
-		function tick(): void {
-			var left = Math.ceil((root.dndUntil - Date.now()) / 1000);
-			if (root.dndUntil > 0 && left <= 0)
-				root.dnd = false;
-			else
-				root.focusLeft = Math.max(0, left);
 		}
 	}
 
@@ -610,7 +533,6 @@ Singleton {
 			if (at >= 0) {
 				root.history.set(at, root.row(n, root.history.get(at).time));
 				delete root.restoredIds[id];
-				root.historyRev++;
 			} else {
 				root.removeFrom(root.history, id);
 				root.history.insert(0, root.row(n));
@@ -623,6 +545,7 @@ Singleton {
 				root.history.remove(root.historyLimit);
 				root.releaseImage(old);
 			}
+			root.syncGroups();
 			// Kept over a reload: already seen, so no toast this time.
 			if (!n.lastGeneration)
 				root.showToast(n);

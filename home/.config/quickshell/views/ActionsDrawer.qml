@@ -452,7 +452,7 @@ Drawer {
 				key: "F"
 				command: "dnd"
 				icon: active ? "bell-off" : "bell"
-				subtitle: Notifications.dndUntil > 0 ? "Until " + Notifications.clockText(Notifications.dndUntil)
+				subtitle: Modes.focusUntil > 0 ? "Until " + Modes.clockText(Modes.focusUntil)
 					: !active && Modes.sharing ? "Screen shared" : ""
 				page: "focus"
 			}
