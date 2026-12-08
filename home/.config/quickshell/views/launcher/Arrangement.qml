@@ -1,5 +1,6 @@
 import "../.."
 import "../../widgets"
+import "../../SettingsModel.js" as M
 import QtQuick
 
 // The screens as they stand on the desk, in logical pixels: arrows move the chosen one to the
@@ -28,15 +29,15 @@ Item {
 	readonly property real originX: (width - box.w * zoom) / 2 - box.x * zoom
 	readonly property real originY: (height - 24 - box.h * zoom) / 2 - box.y * zoom
 	// A screen touching none of the others: the pointer could not reach it.
-	readonly property bool apart: draft.some((d, i) => draft.length > 1 && !draft.some((o, j) => j !== i && touching(d, o)))
+	readonly property bool apart: M.apart(draft)
 
 	function load(): void {
 		var list = Settings.monitors.filter(m => m.x > -10000).map(m => {
 			var turned = m.transform % 2 === 1;
 			return {
 				name: m.name,
-				output: Settings.displayOutput(m),
-				label: Settings.displayName(m),
+				output: M.displayOutput(m),
+				label: M.displayName(m),
 				x: m.x,
 				y: m.y,
 				w: Math.round((turned ? m.height : m.width) / m.scale),
@@ -49,22 +50,11 @@ Item {
 		dirty = false;
 	}
 
-	function overlaps(a: var, b: var): bool {
-		return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-	}
-
-	function touching(a: var, b: var): bool {
-		var side = (a.x + a.w === b.x || b.x + b.w === a.x) && a.y < b.y + b.h && b.y < a.y + a.h;
-		var stacked = (a.y + a.h === b.y || b.y + b.h === a.y) && a.x < b.x + b.w && b.x < a.x + a.w;
-		return side || stacked;
-	}
-
 	function place(i: int, x: int, y: int): bool {
-		var moved = Object.assign({}, draft[i], { x: x, y: y });
-		if (draft.some((o, j) => j !== i && overlaps(moved, o)))
+		if (!M.canPlace(draft, i, x, y))
 			return false;
 		var next = draft.slice();
-		next[i] = moved;
+		next[i] = Object.assign({}, draft[i], { x: x, y: y });
 		draft = next;
 		dirty = true;
 		return true;
@@ -72,25 +62,9 @@ Item {
 
 	// The next place along one axis: beside another screen, or level with its edges.
 	function move(dx: int, dy: int): void {
-		var s = draft[selected];
-		if (!s || draft.length < 2)
-			return;
-		var horizontal = dx !== 0;
-		var dir = horizontal ? dx : dy;
-		var at = horizontal ? s.x : s.y;
-		var size = horizontal ? s.w : s.h;
-		var stops = [];
-		for (const o of draft) {
-			if (o === s)
-				continue;
-			var start = horizontal ? o.x : o.y, length = horizontal ? o.w : o.h;
-			stops.push(start - size, start, start + length - size, start + length);
-		}
-		stops = stops.filter(v => dir > 0 ? v > at : v < at).sort((a, b) => dir > 0 ? a - b : b - a);
-		for (const v of stops) {
-			if (place(selected, horizontal ? v : s.x, horizontal ? s.y : v))
-				return;
-		}
+		var stop = M.moveStop(draft, selected, dx, dy);
+		if (stop)
+			place(selected, stop.x, stop.y);
 	}
 
 	function choose(delta: int): void {
@@ -102,18 +76,11 @@ Item {
 	readonly property int snap: 14
 
 	function snapped(i: int, x: real, y: real): var {
-		var s = draft[i], reach = snap / zoom, bestX = null, bestY = null;
-		for (const o of draft) {
-			if (o === s)
-				continue;
-			for (const v of [o.x - s.w, o.x, o.x + o.w - s.w, o.x + o.w])
-				if (Math.abs(v - x) < reach && (bestX === null || Math.abs(v - x) < Math.abs(bestX - x)))
-					bestX = v;
-			for (const v of [o.y - s.h, o.y, o.y + o.h - s.h, o.y + o.h])
-				if (Math.abs(v - y) < reach && (bestY === null || Math.abs(v - y) < Math.abs(bestY - y)))
-					bestY = v;
-		}
-		return { x: Math.round(bestX ?? x), y: Math.round(bestY ?? y) };
+		return M.snapped(draft, i, x, y, snap / zoom);
+	}
+
+	function places(): var {
+		return M.normalizePlaces(draft);
 	}
 
 	Repeater {

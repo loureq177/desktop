@@ -4,7 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
 import "widgets"
-import "LuaStore.js" as LuaStore
+import "SettingsModel.js" as M
 
 // What the settings list can change: displays (displays.lua), look (apply-ui),
 // shell prefs (Prefs), hypridle timeouts (idle.conf), and Hyprland options (settings.lua);
@@ -239,38 +239,9 @@ Singleton {
 			choices: choices, icon: cur?.icon ?? hyprIcons[parts[0]] ?? "code",
 			isChanged: () => root.saved[o.name] !== undefined,
 			reset: () => root.resetHyprOption(o.name),
-			apply: val => root.setHyprOption(o.name, kind === "color" ? hyprColorInput(String(val)) : val)
+			apply: val => root.setHyprOption(o.name, kind === "color" ? M.hyprColorInput(String(val)) : val)
 		};
 	}).sort((a, b) => a.order - b.order)
-
-	function displayOutput(m: var): string {
-		return m.description ? "desc:" + m.description : m.name;
-	}
-
-	// Scales Hyprland takes without a warning: whole logical pixels, in 1/120 steps.
-	function scales(m: var): var {
-		var out = [];
-		for (var lw = Math.ceil(m.width / 3); lw <= m.width; lw++) {
-			if ((m.height * lw) % m.width === 0 && (120 * m.width) % lw === 0)
-				out.push(m.width / lw);
-		}
-		return out.reverse();
-	}
-
-	function currentMode(m: var): string {
-		return m.width + "x" + m.height + "@" + m.refreshRate.toFixed(2);
-	}
-
-	function builtIn(m: var): bool {
-		return /^(eDP|LVDS|DSI)/.test(m.name);
-	}
-
-	function displayName(m: var): string {
-		if (builtIn(m))
-			return "Built-in display";
-		var named = [m.make, m.model].filter(t => t && t !== "Unknown").join(" ").trim();
-		return named || m.description || m.name;
-	}
 
 	// Separated from displayEntries so brightness key/slider ticks do not recompute scales(m).
 	readonly property var brightnessEntry: Brightness.percent < 0 ? [] : [{
@@ -309,18 +280,19 @@ Singleton {
 			id: "display:arrangement", source: "display", name: "Arrangement", section: "displays", sub: "",
 			group: "Displays", label: "Arrangement", desc: "Where the screens stand to each other",
 			keywords: "monitors screens layout position arrange", kind: "arrange", icon: "layout-grid",
-			value: activeMonitors.slice().sort((a, b) => a.x - b.x || a.y - b.y).map(m => displayName(m)).join(" · "),
+			value: activeMonitors.slice().sort((a, b) => a.x - b.x || a.y - b.y).map(m => M.displayName(m)).join(" · "),
 			isChanged: () => root.displayChanged("", ["position"]),
 			reset: () => root.resetDisplayFields("", ["position"])
 		}] : [];
 		return root.monitors.reduce((list, m) => {
-			var output = displayOutput(m);
-			var validScales = root.scales(m);
+			var output = M.displayOutput(m);
+			var validScales = M.scales(m);
 			var snapScale = v => validScales.find(s => Math.abs(s - v) < 0.001) ?? v;
+			var modeNow = M.currentMode(m);
 			var modes = (m.availableModes ?? []).map(s => s.replace(/Hz$/, ""));
-			if (!modes.includes(currentMode(m)))
-				modes.unshift(currentMode(m));
-			var sub = displayName(m);
+			if (!modes.includes(modeNow))
+				modes.unshift(modeNow);
+			var sub = M.displayName(m);
 			var saved = root.savedDisplays[output] ?? {};
 			var item = (extra, fields) => Object.assign({
 				source: "display", keywords: "monitors screens", output: output, section: "displays", sub: sub,
@@ -332,7 +304,7 @@ Singleton {
 			return list.concat([
 				item({
 					id: "display:" + m.name + ":mode", name: m.name + " mode", label: "Resolution and refresh",
-					value: currentMode(m), icon: "monitor",
+					value: modeNow, icon: "monitor",
 					choices: modes.map(s => ({ label: s.replace("x", "×").replace("@", " · ").replace(/\.00$/, "") + " Hz", value: s })),
 					apply: v => root.setDisplay(m, { mode: v, scale: snapScale(m.scale) })
 				}, ["mode", "scale"]),
@@ -349,7 +321,7 @@ Singleton {
 						n = n >= 10 ? n / 100 : n;
 						return validScales.reduce((best, v) => Math.abs(v - n) < Math.abs(best - n) ? v : best, 1);
 					},
-					apply: v => root.setDisplay(m, { mode: currentMode(m), scale: snapScale(v) })
+					apply: v => root.setDisplay(m, { mode: modeNow, scale: snapScale(v) })
 				}, ["mode", "scale"]),
 				item({
 					id: "display:" + m.name + ":rotation", name: m.name + " rotation", label: "Rotation",
@@ -476,78 +448,23 @@ Singleton {
 
 	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
-	function display(e: var): string {
-		if (e.valueText !== undefined)
-			return e.valueText;
-		if (e.kind === "bool")
-			return e.value ? "On" : "Off";
-		if (e.kind === "enum")
-			return String((e.choices ?? []).find(c => c.value === e.value)?.label ?? e.value);
-		if (e.unit === "%" && (e.kind === "int" || e.kind === "float"))
-			return Math.round(Number(e.value) * (e.max !== null && e.max <= 1 ? 100 : 1)) + "%";
-		if (e.unit && (e.kind === "int" || e.kind === "float"))
-			return Number(Number(e.value).toFixed(3)) + (/^[a-z]/.test(e.unit) ? " " : "") + e.unit;
-		if (e.kind === "float")
-			return String(Number(Number(e.value).toFixed(3)));
-		if (e.kind === "color" && e.source === "hyprland")
-			return hyprColorInput(String(e.value));
-		return ["", "[[EMPTY]]"].includes(String(e.value)) ? (e.emptyLabel ?? "None") : String(e.value);
-	}
+	function display(e: var): string { return M.display(e); }
+	function inputText(e: var): string { return M.inputText(e); }
+	function range(e: var): string { return M.range(e); }
+	function describe(e: var): string { return M.describe(e); }
+	function swatch(e: var): string { return M.swatch(e); }
+	function changed(e: var): bool { return e.isChanged ? e.isChanged() : false; }
+	function stepped(e: var, delta: int): var { return M.stepped(e, delta); }
+	function clearError(): void { root.lastError = ""; }
 
-	function hyprColorInput(reported: string): string {
-		var m = /^([0-9a-f]{2})([0-9a-f]{6})\b/i.exec(reported.trim());
-		return m ? "rgba(" + m[2] + m[1] + ")" : reported;
-	}
-
-	function swatch(e: var): string {
-		if (e.presets)
-			return String(e.value);
-		if (e.kind !== "color")
-			return "";
-		var v = String(e.value).trim();
-		var m = /^([0-9a-f]{2})([0-9a-f]{6})\b/i.exec(v);
-		if (e.source === "hyprland" && m)
-			return "#" + m[1] + m[2];
-		var rgba = /^rgba\(([0-9a-f]{6})([0-9a-f]{2})\)$/i.exec(v);
-		return rgba ? "#" + rgba[2] + rgba[1] : /^#[0-9a-f]{6}$/i.test(v) ? v : "";
-	}
-
-	function changed(e: var): bool {
-		return e.isChanged ? e.isChanged() : false;
-	}
-
-	function parse(e: var, text: string): var {
-		var t = text.trim();
-		if (e.kind !== "int" && e.kind !== "float")
-			return t;
-		var n = Number(t.replace(",", "."));
-		if (t === "" || isNaN(n))
-			return undefined;
-		if ((e.min !== null && e.min !== undefined && n < e.min) || (e.max !== null && e.max !== undefined && n > e.max))
-			return undefined;
-		return e.kind === "int" ? Math.round(n) : Number(n.toFixed(4));
-	}
-
-	function clamp(e: var, n: real): real {
-		if (e.min !== null && e.min !== undefined)
-			n = Math.max(e.min, n);
-		if (e.max !== null && e.max !== undefined)
-			n = Math.min(e.max, n);
-		return e.kind === "float" ? Number(n.toFixed(4)) : n;
-	}
-
-	function stepped(e: var, delta: int): var {
-		if (e.kind === "bool")
-			return delta > 0;
-		if (e.kind === "enum") {
-			if (!e.choices || e.choices.length === 0)
-				return undefined;
-			var i = e.choices.findIndex(c => c.value === e.value);
-			return e.choices[Math.max(0, Math.min(e.choices.length - 1, i + delta))].value;
+	function commitText(e: var, raw: string): bool {
+		var value = M.parse(e, raw);
+		if (value === undefined) {
+			root.lastError = "Not a value " + e.label.toLowerCase() + " can take" + M.range(e);
+			return false;
 		}
-		if (e.kind === "int" || e.kind === "float")
-			return clamp(e, Number(e.value) + delta * e.step);
-		return undefined;
+		set(e, value);
+		return true;
 	}
 
 	function set(e: var, value: var): void {
@@ -621,22 +538,16 @@ Singleton {
 	}
 
 	function writeIdle(): void {
-		idleFile.setText("# Written by the shell's settings (SUPER + S): hypridle's times in seconds, over\n"
-			+ "# hypridle.conf's. A line taken out goes back to it.\n"
-			+ Object.keys(root.idleSaved).sort().map(k => "$" + k + " = " + root.idleSaved[k] + "\n").join(""));
+		idleFile.setText(M.formatIdle(root.idleSaved));
 	}
 
 	property bool reloadWhenSaved: false
 	property var pendingForget: []
 
-	function luaTree(name: string, value: string): string {
-		return name.split(/[:.]/).reverse().reduce((inner, part) => "{ [" + LuaStore.quote(part) + "] = " + inner + " }", value);
-	}
-
 	function setHyprOption(name: string, value: var): void {
 		root.hyprOptions = root.hyprOptions.map(o => o.name === name ? Object.assign({}, o, { current: value }) : o);
-		var lit = LuaStore.literal(value);
-		Hypr.evalLua("hl.config(" + luaTree(name, lit) + ")", said => {
+		var lit = M.literal(value);
+		Hypr.evalLua("hl.config(" + M.luaTree(name, lit) + ")", said => {
 			if (said === "ok") {
 				var next = Object.assign({}, root.saved);
 				next[name] = lit;
@@ -659,17 +570,9 @@ Singleton {
 		write();
 	}
 
-	function monitorCall(m: var, change: var): string {
-		var out = displayOutput(m);
-		var f = Object.assign({ mode: currentMode(m), position: m.x + "x" + m.y, scale: m.scale, transform: m.transform },
-			root.savedDisplays[out]?.vrr !== undefined ? { vrr: root.savedDisplays[out].vrr } : {}, change);
-		return "hl.monitor({ output = " + LuaStore.quote(out) + ", mode = " + LuaStore.quote(f.mode) + ", position = " + LuaStore.quote(f.position)
-			+ ", scale = " + f.scale + ", transform = " + f.transform + (f.vrr !== undefined ? ", vrr = " + f.vrr : "") + " })";
-	}
-
 	function setDisplay(m: var, change: var): void {
-		var out = displayOutput(m);
-		Hypr.evalLua(monitorCall(m, change), said => {
+		var out = M.displayOutput(m);
+		Hypr.evalLua(M.monitorCall(m, root.savedDisplays, change), said => {
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
 				next[out] = Object.assign({}, next[out], change);
@@ -683,7 +586,8 @@ Singleton {
 	}
 
 	function arrange(places: var): void {
-		var calls = root.monitors.filter(m => places[displayOutput(m)] !== undefined).map(m => monitorCall(m, { position: places[displayOutput(m)] }));
+		var calls = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined)
+			.map(m => M.monitorCall(m, root.savedDisplays, { position: places[M.displayOutput(m)] }));
 		Hypr.evalLua(calls.join(" "), said => {
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
@@ -699,13 +603,13 @@ Singleton {
 	}
 
 	function writeDisplays(): void {
-		displaysFile.setText(LuaStore.formatTable(
+		displaysFile.setText(M.formatTable(
 			"-- Written by the shell's settings (SUPER + S): each screen's mode, scale, place, rotation\n"
 			+ "-- and VRR (hyprland/monitors.lua). A line taken out goes back to the config's.\n", root.savedDisplays, false));
 	}
 
 	function write(): void {
-		savedFile.setText(LuaStore.formatTable(
+		savedFile.setText(M.formatTable(
 			"-- Written by the shell's settings (SUPER + S): Hyprland's options changed\n"
 			+ "-- there (hyprland.lua). A line taken out goes back to the config's.\n", root.saved, true));
 	}
@@ -775,9 +679,9 @@ Singleton {
 				return;
 			var outputs = root.pendingForget;
 			root.pendingForget = [];
-			Hypr.evalLua("local m = require(\"hyprland.monitors\") " + outputs.map(o => "m.forget(" + LuaStore.quote(o) + ")").join(" "), () => monitorsAfter.restart());
+			Hypr.evalLua("local m = require(\"hyprland.monitors\") " + outputs.map(o => "m.forget(" + M.quote(o) + ")").join(" "), () => monitorsAfter.restart());
 		}
-		onLoaded: root.savedDisplays = LuaStore.parseTable(this.text(), false)
+		onLoaded: root.savedDisplays = M.parseTable(this.text(), false)
 	}
 
 	FileView {
@@ -791,24 +695,14 @@ Singleton {
 				Hypr.reload(() => { if (!describe.running) describe.running = true; });
 			}
 		}
-		onLoaded: root.saved = LuaStore.parseTable(this.text(), true)
-	}
-
-	function idleTimes(text: string): var {
-		var found = {};
-		for (const line of text.split("\n")) {
-			var m = /^\$(\w+)\s*=\s*(\d+)\s*$/.exec(line);
-			if (m)
-				found[m[1]] = Number(m[2]);
-		}
-		return found;
+		onLoaded: root.saved = M.parseTable(this.text(), true)
 	}
 
 	FileView {
 		path: root.configDir + "/hypr/hypridle.conf"
 		blockLoading: true
 		printErrors: false
-		onLoaded: root.idleDefaults = root.idleTimes(this.text())
+		onLoaded: root.idleDefaults = M.parseIdle(this.text())
 	}
 
 	FileView {
@@ -816,7 +710,7 @@ Singleton {
 		path: root.configDir + "/hypr/idle.conf"
 		blockLoading: true
 		printErrors: false
-		onLoaded: root.idleSaved = root.idleTimes(this.text())
+		onLoaded: root.idleSaved = M.parseIdle(this.text())
 		onSaved: { if (!idleRestart.running) idleRestart.running = true; }
 	}
 
@@ -830,11 +724,6 @@ Singleton {
 	FileView {
 		path: "/usr/share/X11/xkb/rules/base.lst"
 		printErrors: false
-		onLoaded: {
-			var text = this.text();
-			var start = text.indexOf("! layout"), end = text.indexOf("!", start + 1);
-			root.layouts = text.slice(start, end).split("\n").slice(1).map(l => /^\s+(\S+)\s+(.+)$/.exec(l)).filter(m => m)
-				.map(m => ({ label: m[2].trim(), value: m[1] })).sort((a, b) => a.label.localeCompare(b.label));
-		}
+		onLoaded: root.layouts = M.parseXkbLayouts(this.text())
 	}
 }

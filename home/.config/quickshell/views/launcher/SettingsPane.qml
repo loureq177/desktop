@@ -34,7 +34,7 @@ LauncherPane {
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
 		: pickingTheme ? "Switch theme…"
 		: mode === "choose" ? "Pick " + editing.label.toLowerCase() + (editing.customHint ? ", " + editing.customHint : "") + "…"
-		: mode === "type" ? "A value for " + editing.label.toLowerCase() + range(editing)
+		: mode === "type" ? "A value for " + editing.label.toLowerCase() + Settings.range(editing)
 		: !Settings.loaded ? "Loading settings…"
 		: section !== "" ? "Search " + sectionLabel.toLowerCase() + "…"
 		: "Search settings…"
@@ -44,18 +44,6 @@ LauncherPane {
 
 	function score(e: var): int {
 		return Search.settingScore(e, q, true);
-	}
-
-	// What it does; in Advanced also its name and default.
-	function desc(e: var): string {
-		var more = e.section !== "advanced" ? ""
-			: e.source === "hyprland" ? e.name + range(e) + " · default " + Settings.display(Object.assign({}, e, { value: e.defaultValue }))
-			: e.source === "ui" ? e.name + " in ui.toml" : "";
-		return [e.desc || "", more].filter(t => t !== "").join(" · ");
-	}
-
-	function range(e: var): string {
-		return e && e.min !== null && e.min !== undefined && e.max !== null && e.max !== undefined ? " (" + e.min + "–" + e.max + ")" : "";
 	}
 
 	function step(delta: int, repeat: bool): void {
@@ -102,14 +90,8 @@ LauncherPane {
 			list.activate();
 			return;
 		}
-		if (arrangement.dirty) {
-			// The top left at 0,0, as Hyprland's "auto" would start.
-			var x0 = Math.min(...arrangement.draft.map(d => d.x)), y0 = Math.min(...arrangement.draft.map(d => d.y));
-			var places = {};
-			for (const d of arrangement.draft)
-				places[d.output] = (d.x - x0) + "x" + (d.y - y0);
-			Settings.arrange(places);
-		}
+		if (arrangement.dirty)
+			Settings.arrange(arrangement.places());
 		leave();
 	}
 
@@ -179,7 +161,7 @@ LauncherPane {
 		section = "";
 		origin = "";
 		originSection = "";
-		Settings.lastError = "";
+		Settings.clearError();
 		Settings.refresh();
 		Brightness.read();
 		list.rewind();
@@ -195,12 +177,8 @@ LauncherPane {
 
 	function enter(e: var): void {
 		if (mode === "type") {
-			var value = Settings.parse(editing, query);
-			if (value === undefined) {
-				Settings.lastError = "Not a value " + editing.label.toLowerCase() + " can take" + range(editing);
+			if (!Settings.commitText(editing, query))
 				return;
-			}
-			Settings.set(editing, value);
 			leave();
 			return;
 		}
@@ -214,7 +192,7 @@ LauncherPane {
 		if (e.kind === "arrange") {
 			arrangement.load();
 			mode = "arrange";
-			Settings.lastError = "";
+			Settings.clearError();
 			pane.queryRequested("");
 			return;
 		}
@@ -231,8 +209,8 @@ LauncherPane {
 					list.currentIndex = now;
 				}
 			});
-		Settings.lastError = "";
-		pane.queryRequested(mode === "type" ? (e.kind === "color" && e.source === "hyprland" ? Settings.hyprColorInput(String(e.value)) : String(e.value)) : "");
+		Settings.clearError();
+		pane.queryRequested(mode === "type" ? Settings.inputText(e) : "");
 		if (mode === "type")
 			Qt.callLater(() => pane.selectAllRequested());
 	}
@@ -376,7 +354,7 @@ LauncherPane {
 			return links.concat(pages, shown.map(e => ({
 				label: e.label,
 				subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
-				desc: pane.mode === "browse" ? () => pane.desc(e) : "",
+				desc: pane.mode === "browse" ? () => Settings.describe(e) : "",
 				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
 				lineIcon: e.icon,
 				setting: e,

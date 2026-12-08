@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Hyprland
 import QtQuick
 import "widgets"
+import "SettingsModel.js" as SettingsModel
 
 // What the shell asks of Hyprland: Lua dispatches, strings through quote(); apps
 // start through Hyprland, with the session's environment.
@@ -50,7 +51,7 @@ Singleton {
 
 	// A Lua string literal.
 	function quote(text: string): string {
-		return '"' + text.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
+		return SettingsModel.quote(text);
 	}
 
 	function dispatch(lua: string): void {

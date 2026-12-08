@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, LuaStore.js, Input.js, CommandQueue.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, Input.js, CommandQueue.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -233,28 +233,89 @@ test("Pointer tracks movement threshold, hold window, and pick/scrolling flags",
 	assert.equal(Pointer.picking, false);
 });
 
-// --- LuaStore.js -------------------------------------------------------------
-const LuaStore = loadQmlJs("LuaStore.js");
+// --- SettingsModel.js --------------------------------------------------------
+const SettingsModel = loadQmlJs("SettingsModel.js");
 
-test("LuaStore quotes, formats, and round-trips flat, raw, and nested tables", () => {
-	assert.equal(LuaStore.quote('a "b" \\c\nd'), '"a \\"b\\" \\\\c\\nd"');
-	assert.equal(LuaStore.unquote('"a \\"b\\" \\\\c\\nd"'), 'a "b" \\c\nd');
-	assert.equal(LuaStore.literal(true), "true");
-	assert.equal(LuaStore.literal(-1.5), "-1.5");
-	assert.equal(LuaStore.literal('hi "there"'), '"hi \\"there\\""');
+test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua tables", () => {
+	assert.equal(SettingsModel.quote('a "b" \\c\nd'), '"a \\"b\\" \\\\c\\nd"');
+	assert.equal(SettingsModel.unquote('"a \\"b\\" \\\\c\\nd"'), 'a "b" \\c\nd');
+	assert.equal(SettingsModel.literal(true), "true");
+	assert.equal(SettingsModel.literal(-1.5), "-1.5");
+	assert.equal(SettingsModel.literal('hi "there"'), '"hi \\"there\\""');
 
 	const raw = { "general:layout": '"dwindle"', "input:sensitivity": "-0.5", "misc:vrr": "1" };
-	const rawLua = LuaStore.formatTable("-- header\n", raw, true);
-	same(LuaStore.parseTable(rawLua, true), raw);
+	const rawLua = SettingsModel.formatTable("-- header\n", raw, true);
+	same(SettingsModel.parseTable(rawLua, true), raw);
 
 	const nested = {
 		'desc:LG "Ultra"': { mode: "2560x1440@144.00", scale: 1.25, vrr: 2, active: true },
 		"eDP-1": { mode: "1920x1080@60.00", scale: 1, transform: 0 },
 	};
-	const nestedLua = LuaStore.formatTable("-- displays\n", nested, false);
-	same(LuaStore.parseTable(nestedLua, false), nested);
+	const nestedLua = SettingsModel.formatTable("-- displays\n", nested, false);
+	same(SettingsModel.parseTable(nestedLua, false), nested);
 	// Tolerates missing trailing commas on the last field.
-	same(LuaStore.parseTable('return {\n\t["a"] = { x = 1, y = "ok" }\n}\n', false), { a: { x: 1, y: "ok" } });
+	same(SettingsModel.parseTable('return {\n\t["a"] = { x = 1, y = "ok" }\n}\n', false), { a: { x: 1, y: "ok" } });
+
+	assert.equal(SettingsModel.luaTree("decoration:blur:passes", "3"), '{ ["decoration"] = { ["blur"] = { ["passes"] = 3 } } }');
+	const mon = { name: "DP-1", description: "Dell U27", width: 2560, height: 1440, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 };
+	assert.equal(
+		SettingsModel.monitorCall(mon, { "desc:Dell U27": { vrr: 2 } }, { scale: 1.25 }),
+		'hl.monitor({ output = "desc:Dell U27", mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
+	);
+});
+
+test("SettingsModel parses idle.conf, XKB layouts, and display 1/120 scales", () => {
+	const idleText = SettingsModel.formatIdle({ lock: 300, dim: 180 });
+	same(SettingsModel.parseIdle(idleText), { dim: 180, lock: 300 });
+
+	const xkb = "! model\n  pc105  PC\n! layout\n  pl  Polish\n  us  English (US)\n! variant\n  foo  Bar\n";
+	same(SettingsModel.parseXkbLayouts(xkb), [
+		{ label: "English (US)", value: "us" },
+		{ label: "Polish", value: "pl" },
+	]);
+
+	const scales1080 = SettingsModel.scales({ width: 1920, height: 1080 });
+	assert.ok(scales1080.includes(1));
+	assert.ok(scales1080.includes(1.25));
+	assert.ok(scales1080.includes(1.5));
+	assert.ok(scales1080.every((s) => Number.isInteger(Math.round((1920 / s) * 1e6) / 1e6)));
+	assert.equal(SettingsModel.displayName({ name: "eDP-1", make: "BOE", model: "X" }), "Built-in display");
+	assert.equal(SettingsModel.displayName({ name: "DP-1", make: "LG", model: "UltraFine" }), "LG UltraFine");
+});
+
+test("SettingsModel formats, parses, clamps, steps, and describes settings entries", () => {
+	const col = { kind: "color", source: "hyprland", section: "advanced", name: "general:col", value: "ff388bfd", defaultValue: "ee33ccff", desc: "Border" };
+	assert.equal(SettingsModel.display(col), "rgba(388bfdff)");
+	assert.equal(SettingsModel.inputText(col), "rgba(388bfdff)");
+	assert.equal(SettingsModel.swatch(col), "#ff388bfd");
+	assert.ok(SettingsModel.describe(col).includes("general:col"));
+	assert.ok(SettingsModel.describe(col).includes("default rgba(33ccffee)"));
+
+	const num = { kind: "float", min: 0, max: 1, step: 0.1, unit: "%", value: 0.5 };
+	assert.equal(SettingsModel.display(num), "50%");
+	assert.equal(SettingsModel.parse(num, "0,75"), 0.75);
+	assert.equal(SettingsModel.parse(num, "1.5"), undefined);
+	assert.equal(SettingsModel.stepped(num, 1), 0.6);
+	assert.equal(SettingsModel.stepped({ kind: "float", min: 0, max: 1, step: 0.5, value: 0.8 }, 1), 1);
+	assert.equal(SettingsModel.stepped({ kind: "bool", value: false }, 1), true);
+});
+
+test("SettingsModel handles 2D monitor arrangement overlap, touching, stops, snapping, and normalization", () => {
+	const a = { output: "eDP-1", x: 0, y: 0, w: 1920, h: 1080 };
+	const b = { output: "DP-1", x: 1920, y: 0, w: 2560, h: 1440 };
+	const gap = { output: "DP-1", x: 2000, y: 0, w: 2560, h: 1440 };
+	assert.equal(SettingsModel.overlaps(a, b), false);
+	assert.equal(SettingsModel.touching(a, b), true);
+	assert.equal(SettingsModel.apart([a, b]), false);
+	assert.equal(SettingsModel.apart([a, gap]), true);
+
+	same(SettingsModel.moveStop([a, b], 0, 0, 1), { x: 0, y: 360 });
+	same(SettingsModel.snapped([a, b], 0, 10, 5, 15), { x: 0, y: 0 });
+	same(SettingsModel.snapped([a, b], 0, 30, 5, 15), { x: 30, y: 0 });
+	same(SettingsModel.normalizePlaces([{ output: "eDP-1", x: -1920, y: 360 }, { output: "DP-1", x: 0, y: 0 }]), {
+		"eDP-1": "0x360",
+		"DP-1": "1920x0",
+	});
 });
 
 // --- CommandQueue.js ---------------------------------------------------------

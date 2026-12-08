@@ -1,0 +1,284 @@
+.pragma library
+
+// Pure domain model for Settings, Hyprland Lua/idle/XKB codecs, and display arrangement geometry.
+
+// --- Lua & config codecs -----------------------------------------------------
+
+function quote(text) {
+	return '"' + String(text).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
+}
+
+function unquote(lit) {
+	return lit.slice(1, -1).replace(/\\(["\\nt])/g, (_, c) => c === "n" ? "\n" : c === "t" ? "\t" : c);
+}
+
+function literal(v) {
+	return typeof v === "boolean" || typeof v === "number" ? String(v) : quote(v);
+}
+
+// Formats a `return { ... }` Lua table. With `raw`, values are already Lua expressions;
+// otherwise values are plain objects formatted as `{ k = v, ... }` (skipping undefined/null).
+function formatTable(header, map, raw) {
+	var lines = Object.keys(map).sort().map(k => {
+		var v = map[k];
+		var body = raw ? String(v) : "{ " + Object.keys(v).filter(f => v[f] !== undefined && v[f] !== null)
+			.map(f => f + " = " + literal(v[f])).join(", ") + " }";
+		return "\t[" + quote(k) + "] = " + body + ",";
+	});
+	return header + "return {\n" + lines.join("\n") + (lines.length > 0 ? "\n" : "") + "}\n";
+}
+
+// Parses a `return { ["k"] = ... }` Lua table. With `raw`, keeps values as raw Lua strings;
+// otherwise parses `{ field = "str"|num|bool, ... }` subtables into JS objects.
+function parseTable(text, raw) {
+	var found = {};
+	for (const line of String(text || "").split("\n")) {
+		var m = /^\s*\[("(?:[^"\\]|\\.)*")\]\s*=\s*(.+?)\s*,?\s*$/.exec(line);
+		if (!m)
+			continue;
+		var key = unquote(m[1]);
+		if (raw) {
+			found[key] = m[2];
+			continue;
+		}
+		var body = /^\{(.*)\}$/.exec(m[2]);
+		if (!body)
+			continue;
+		var entry = {};
+		var re = /(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false|-?\d+(?:\.\d+)?)/g, f;
+		while ((f = re.exec(body[1])) !== null) {
+			var v = f[2];
+			entry[f[1]] = v.startsWith('"') ? unquote(v) : v === "true" ? true : v === "false" ? false : Number(v);
+		}
+		found[key] = entry;
+	}
+	return found;
+}
+
+function luaTree(name, value) {
+	return name.split(/[:.]/).reverse().reduce((inner, part) => "{ [" + quote(part) + "] = " + inner + " }", value);
+}
+
+function monitorCall(m, savedDisplays, change) {
+	var out = displayOutput(m);
+	var saved = savedDisplays && savedDisplays[out];
+	var f = Object.assign({ mode: currentMode(m), position: m.x + "x" + m.y, scale: m.scale, transform: m.transform },
+		saved && saved.vrr !== undefined ? { vrr: saved.vrr } : {}, change);
+	return "hl.monitor({ output = " + quote(out) + ", mode = " + quote(f.mode) + ", position = " + quote(f.position)
+		+ ", scale = " + f.scale + ", transform = " + f.transform + (f.vrr !== undefined ? ", vrr = " + f.vrr : "") + " })";
+}
+
+function parseIdle(text) {
+	var found = {};
+	for (const line of String(text || "").split("\n")) {
+		var m = /^\$(\w+)\s*=\s*(\d+)\s*$/.exec(line);
+		if (m)
+			found[m[1]] = Number(m[2]);
+	}
+	return found;
+}
+
+function formatIdle(map) {
+	return "# Written by the shell's settings (SUPER + S): hypridle's times in seconds, over\n"
+		+ "# hypridle.conf's. A line taken out goes back to it.\n"
+		+ Object.keys(map).sort().map(k => "$" + k + " = " + map[k] + "\n").join("");
+}
+
+function parseXkbLayouts(text) {
+	var raw = String(text || "");
+	var start = raw.indexOf("! layout");
+	if (start < 0)
+		return [];
+	var end = raw.indexOf("!", start + 1);
+	var block = end < 0 ? raw.slice(start) : raw.slice(start, end);
+	return block.split("\n").slice(1).map(l => /^\s+(\S+)\s+(.+)$/.exec(l)).filter(m => m)
+		.map(m => ({ label: m[2].trim(), value: m[1] })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
+// --- Display helpers ---------------------------------------------------------
+
+function displayOutput(m) {
+	return m.description ? "desc:" + m.description : m.name;
+}
+
+// Scales Hyprland takes without a warning: whole logical pixels, in 1/120 steps.
+function scales(m) {
+	var out = [];
+	for (var lw = Math.ceil(m.width / 3); lw <= m.width; lw++) {
+		if ((m.height * lw) % m.width === 0 && (120 * m.width) % lw === 0)
+			out.push(m.width / lw);
+	}
+	return out.reverse();
+}
+
+function currentMode(m) {
+	return m.width + "x" + m.height + "@" + m.refreshRate.toFixed(2);
+}
+
+function builtIn(m) {
+	return /^(eDP|LVDS|DSI)/.test(m.name);
+}
+
+function displayName(m) {
+	if (builtIn(m))
+		return "Built-in display";
+	var named = [m.make, m.model].filter(t => t && t !== "Unknown").join(" ").trim();
+	return named || m.description || m.name;
+}
+
+// --- Entry formatting, parsing, stepping & colors ----------------------------
+
+function hyprColorInput(reported) {
+	var m = /^([0-9a-f]{2})([0-9a-f]{6})\b/i.exec(String(reported).trim());
+	return m ? "rgba(" + m[2] + m[1] + ")" : String(reported);
+}
+
+function display(e) {
+	if (e.valueText !== undefined)
+		return e.valueText;
+	if (e.kind === "bool")
+		return e.value ? "On" : "Off";
+	if (e.kind === "enum")
+		return String((e.choices ?? []).find(c => c.value === e.value)?.label ?? e.value);
+	if (e.unit === "%" && (e.kind === "int" || e.kind === "float"))
+		return Math.round(Number(e.value) * (e.max !== null && e.max <= 1 ? 100 : 1)) + "%";
+	if (e.unit && (e.kind === "int" || e.kind === "float"))
+		return Number(Number(e.value).toFixed(3)) + (/^[a-z]/.test(e.unit) ? " " : "") + e.unit;
+	if (e.kind === "float")
+		return String(Number(Number(e.value).toFixed(3)));
+	if (e.kind === "color" && e.source === "hyprland")
+		return hyprColorInput(e.value);
+	return ["", "[[EMPTY]]"].includes(String(e.value)) ? (e.emptyLabel ?? "None") : String(e.value);
+}
+
+function inputText(e) {
+	return e.kind === "color" && e.source === "hyprland" ? hyprColorInput(e.value) : String(e.value);
+}
+
+function range(e) {
+	return e && e.min !== null && e.min !== undefined && e.max !== null && e.max !== undefined ? " (" + e.min + "–" + e.max + ")" : "";
+}
+
+function describe(e) {
+	var more = e.section !== "advanced" ? ""
+		: e.source === "hyprland" ? e.name + range(e) + " · default " + display(Object.assign({}, e, { value: e.defaultValue }))
+		: e.source === "ui" ? e.name + " in ui.toml" : "";
+	return [e.desc || "", more].filter(t => t !== "").join(" · ");
+}
+
+function swatch(e) {
+	if (e.presets)
+		return String(e.value);
+	if (e.kind !== "color")
+		return "";
+	var v = String(e.value).trim();
+	var m = /^([0-9a-f]{2})([0-9a-f]{6})\b/i.exec(v);
+	if (e.source === "hyprland" && m)
+		return "#" + m[1] + m[2];
+	var rgba = /^rgba\(([0-9a-f]{6})([0-9a-f]{2})\)$/i.exec(v);
+	return rgba ? "#" + rgba[2] + rgba[1] : /^#[0-9a-f]{6}$/i.test(v) ? v : "";
+}
+
+function parse(e, text) {
+	var t = String(text).trim();
+	if (e.kind !== "int" && e.kind !== "float")
+		return t;
+	var n = Number(t.replace(",", "."));
+	if (t === "" || isNaN(n))
+		return undefined;
+	if ((e.min !== null && e.min !== undefined && n < e.min) || (e.max !== null && e.max !== undefined && n > e.max))
+		return undefined;
+	return e.kind === "int" ? Math.round(n) : Number(n.toFixed(4));
+}
+
+function clamp(e, n) {
+	if (e.min !== null && e.min !== undefined)
+		n = Math.max(e.min, n);
+	if (e.max !== null && e.max !== undefined)
+		n = Math.min(e.max, n);
+	return e.kind === "float" ? Number(n.toFixed(4)) : n;
+}
+
+function stepped(e, delta) {
+	if (e.kind === "bool")
+		return delta > 0;
+	if (e.kind === "enum") {
+		if (!e.choices || e.choices.length === 0)
+			return undefined;
+		var i = e.choices.findIndex(c => c.value === e.value);
+		return e.choices[Math.max(0, Math.min(e.choices.length - 1, i + delta))].value;
+	}
+	if (e.kind === "int" || e.kind === "float")
+		return clamp(e, Number(e.value) + delta * e.step);
+	return undefined;
+}
+
+// --- 2D monitor arrangement geometry -----------------------------------------
+
+function overlaps(a, b) {
+	return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+function touching(a, b) {
+	var side = (a.x + a.w === b.x || b.x + b.w === a.x) && a.y < b.y + b.h && b.y < a.y + a.h;
+	var stacked = (a.y + a.h === b.y || b.y + b.h === a.y) && a.x < b.x + b.w && b.x < a.x + a.w;
+	return side || stacked;
+}
+
+function apart(draft) {
+	return draft.length > 1 && draft.some((d, i) => !draft.some((o, j) => j !== i && touching(d, o)));
+}
+
+function canPlace(draft, i, x, y) {
+	var moved = Object.assign({}, draft[i], { x: x, y: y });
+	return !draft.some((o, j) => j !== i && overlaps(moved, o));
+}
+
+function moveStop(draft, selected, dx, dy) {
+	var s = draft[selected];
+	if (!s || draft.length < 2)
+		return null;
+	var horizontal = dx !== 0;
+	var dir = horizontal ? dx : dy;
+	var at = horizontal ? s.x : s.y;
+	var size = horizontal ? s.w : s.h;
+	var stops = [];
+	for (const o of draft) {
+		if (o === s)
+			continue;
+		var start = horizontal ? o.x : o.y, length = horizontal ? o.w : o.h;
+		stops.push(start - size, start, start + length - size, start + length);
+	}
+	stops = stops.filter(v => dir > 0 ? v > at : v < at).sort((a, b) => dir > 0 ? a - b : b - a);
+	for (const v of stops) {
+		var nx = horizontal ? v : s.x, ny = horizontal ? s.y : v;
+		if (canPlace(draft, selected, nx, ny))
+			return { x: nx, y: ny };
+	}
+	return null;
+}
+
+function snapped(draft, i, x, y, reach) {
+	var s = draft[i], bestX = null, bestY = null;
+	for (const o of draft) {
+		if (o === s)
+			continue;
+		for (const v of [o.x - s.w, o.x, o.x + o.w - s.w, o.x + o.w])
+			if (Math.abs(v - x) < reach && (bestX === null || Math.abs(v - x) < Math.abs(bestX - x)))
+				bestX = v;
+		for (const v of [o.y - s.h, o.y, o.y + o.h - s.h, o.y + o.h])
+			if (Math.abs(v - y) < reach && (bestY === null || Math.abs(v - y) < Math.abs(bestY - y)))
+				bestY = v;
+	}
+	return { x: Math.round(bestX ?? x), y: Math.round(bestY ?? y) };
+}
+
+function normalizePlaces(draft) {
+	if (draft.length === 0)
+		return {};
+	var x0 = Math.min(...draft.map(d => d.x)), y0 = Math.min(...draft.map(d => d.y));
+	var places = {};
+	for (const d of draft)
+		places[d.output] = (d.x - x0) + "x" + (d.y - y0);
+	return places;
+}
