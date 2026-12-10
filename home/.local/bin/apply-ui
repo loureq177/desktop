@@ -32,6 +32,23 @@ TEMPLATES = {
     "qt6ct-colors.conf": "qt6ct/colors/ui.conf",
     "ghostty.conf": "ghostty/ui.conf",
     "gtk4.css": "gtk-4.0/gtk.css",
+    "delta.conf": "git/delta-ui.conf",
+}
+
+# Fast live-preview subset: terminal and editor pick up colours on SIGUSR2/SIGUSR1;
+# Hyprland window borders update live via `hyprctl --batch` without a full reload.
+PREVIEW_TEMPLATES = ("ghostty.conf", "nvim.lua")
+
+# Built-in (or ~/.config/bat/themes) bat syntax theme closest to each desktop theme.
+BAT_THEMES = {
+    "github": "github-dark",
+    "catppuccin": "Catppuccin Mocha",
+    "gruvbox": "gruvbox-dark",
+    "nord": "Nord",
+    "tokyo-night": "TwoDark",
+    "kanagawa": "TwoDark",
+    "everforest": "gruvbox-dark",
+    "matte-black": "OneHalfDark",
 }
 
 COMMENT = {".lua": "--"}
@@ -68,12 +85,11 @@ def render(template, values):
 
 def atomic_write(path, content):
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Write atomically so watchers (e.g. Quickshell's Theme.qml on ui.json) never see a truncated file;
-    # resolve symlinks first so stow links stay intact instead of being replaced by regular files.
-    target = path.resolve() if path.is_symlink() else path
-    tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+    # Write atomically so watchers (e.g. Quickshell's Theme.qml on ui.json) never see a truncated file.
+    # Never resolve symlinks: replacing a link with a real file keeps runtime theme switches out of the repo.
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
     tmp.write_text(content)
-    os.replace(tmp, target)
+    os.replace(tmp, path)
 
 
 def write(path, content):
@@ -286,6 +302,7 @@ def dump(values_only=False):
                 "value": stem,
                 "swatch": t.get("colors", {}).get("accent_blue", ""),
                 "wallpaper": t.get("wallpaper", ""),
+                "colors": t.get("colors", {}),
                 "palette": [
                     t["colors"][k]
                     for k in ("bg_main", "bg_card", "accent_blue", "accent_purple", "accent_green", "warning", "critical")
@@ -301,18 +318,86 @@ def dump(values_only=False):
     print(json.dumps({"values": values, "choices": choices}))
 
 
+def build_values(cfg):
+    values = {f"{section}_{key}": v for section, table in cfg.items() for key, v in table.items()}
+    values |= cfg["colors"]
+    c = cfg["colors"]
+    # The terminal's selection (accent over background) and the accents' midpoint.
+    values["selection"] = mix_hex(c["bg_main"], c["accent_blue"], 0.3)
+    values["accent_mid"] = mix_hex(c["accent_blue"], c["accent_purple"], 0.5)
+    # Subtle tinted diff backgrounds so CodeDiff / vimdiff / delta keep syntax highlighting readable.
+    values["diff_add_bg"] = mix_hex(c["bg_main"], c["accent_green"], 0.18)
+    values["diff_del_bg"] = mix_hex(c["bg_main"], c["critical"], 0.18)
+    values["diff_add_emph"] = mix_hex(c["bg_main"], c["accent_green"], 0.36)
+    values["diff_del_emph"] = mix_hex(c["bg_main"], c["critical"], 0.36)
+    values["diff_chg_bg"] = mix_hex(c["bg_main"], c["accent_blue"], 0.14)
+    values["diff_txt_bg"] = mix_hex(c["bg_main"], c["warning"], 0.28)
+    values["bat_theme"] = BAT_THEMES.get(cfg["theme"]["name"], "github-dark")
+    # "Adwaita Sans 12" as Qt reads a font: "Adwaita Sans,12".
+    family, _, size = cfg["font"]["ui"].rpartition(" ")
+    values["font_ui_qt"] = f"{family},{size}" if family else size
+    # The shell's smaller corners and shared bar geometry (consumed by Theme.qml and look.lua).
+    element = max(6, round(cfg["rounding"]["window"] * 2 / 3))
+    subtle = max(3, round(element * 0.6))
+    derived = {
+        "rounding_element": element,
+        "rounding_subtle": subtle,
+        "bar_height": BAR_HEIGHT,
+        "bar_margin_y": BAR_MARGIN_Y,
+        "bar_gap_trim": BAR_GAP_TRIM,
+        "bar_top_gap": BAR_TOP_GAP,
+        "bar_offset": BAR_OFFSET,
+    }
+    values |= derived
+    return values, derived
+
+
+def preview_theme(theme_name, reload=True):
+    cfg = load_ui()
+    if theme_name is not None:
+        theme = load_theme(theme_name)
+        cfg = {**cfg, "theme": {**cfg["theme"], "name": theme_name}, "colors": {**cfg["colors"], **theme["colors"]}}
+    values, _ = build_values(cfg)
+    for template in PREVIEW_TEMPLATES:
+        atomic_write(CONFIG_DIR / TEMPLATES[template], render(template, values))
+    if not reload:
+        return
+    c = cfg["colors"]
+    if subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
+        ab = c["accent_blue"].lstrip("#")
+        ap = c["accent_purple"].lstrip("#")
+        bd = c["border"].lstrip("#")
+        sh = c["shadow"].lstrip("#")
+        lua = (
+            f"hl.config({{ general = {{ col = {{ active_border = {{ colors = {{ 'rgba({ab}ee)', 'rgba({ap}ee)' }}, angle = 45 }}, "
+            f"inactive_border = 'rgba({bd}ee)' }} }}, decoration = {{ shadow = {{ color = 'rgba({sh}ee)' }} }} }})"
+        )
+        subprocess.run(["hyprctl", "eval", lua], capture_output=True)
+    subprocess.run(["pkill", "-USR2", "-x", "ghostty"], capture_output=True)
+    subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "nvim"], capture_output=True)
+
+
 def main():
     args = sys.argv[1:]
     for arg in args:
         if arg in ("-h", "--help"):
-            print("usage: apply-ui [--dump|--dump-values] [--gtk] [--no-reload] [--set=section.key=value] [--reset=section.key] [--reset-all]")
+            print("usage: apply-ui [--dump|--dump-values] [--gtk] [--no-reload] [--preview=NAME|--preview-restore] [--set=section.key=value] [--reset=section.key] [--reset-all]")
             return
-        if arg not in ("--dump", "--dump-values", "--gtk", "--no-reload", "--reset-all") and not arg.startswith(("--set=", "--reset=")):
+        if arg not in ("--dump", "--dump-values", "--gtk", "--no-reload", "--reset-all", "--preview-restore") and not arg.startswith(("--set=", "--reset=", "--preview=")):
             sys.exit(f"apply-ui: unknown option: {arg}")
 
     if "--dump" in args or "--dump-values" in args:
         dump(values_only="--dump-values" in args and "--dump" not in args)
         return
+
+    reload = "--no-reload" not in args
+    if "--preview-restore" in args:
+        preview_theme(None, reload=reload)
+        return
+    for arg in args:
+        if arg.startswith("--preview="):
+            preview_theme(arg[len("--preview="):], reload=reload)
+            return
 
     was = load_ui()["theme"]["name"]
     for arg in args:
@@ -333,28 +418,7 @@ def main():
         apply_gtk(cfg)
         return
 
-    values = {f"{section}_{key}": v for section, table in cfg.items() for key, v in table.items()}
-    values |= cfg["colors"]
-    c = cfg["colors"]
-    # The terminal's selection (accent over background) and the accents' midpoint.
-    values["selection"] = mix_hex(c["bg_main"], c["accent_blue"], 0.3)
-    values["accent_mid"] = mix_hex(c["accent_blue"], c["accent_purple"], 0.5)
-    # "Adwaita Sans 12" as Qt reads a font: "Adwaita Sans,12".
-    family, _, size = cfg["font"]["ui"].rpartition(" ")
-    values["font_ui_qt"] = f"{family},{size}" if family else size
-    # The shell's smaller corners and shared bar geometry (consumed by Theme.qml and look.lua).
-    element = max(6, round(cfg["rounding"]["window"] * 2 / 3))
-    subtle = max(3, round(element * 0.6))
-    derived = {
-        "rounding_element": element,
-        "rounding_subtle": subtle,
-        "bar_height": BAR_HEIGHT,
-        "bar_margin_y": BAR_MARGIN_Y,
-        "bar_gap_trim": BAR_GAP_TRIM,
-        "bar_top_gap": BAR_TOP_GAP,
-        "bar_offset": BAR_OFFSET,
-    }
-    values |= derived
+    values, derived = build_values(cfg)
 
     # Everything is rendered before anything is written: a bad template
     # leaves the old files in place.

@@ -101,6 +101,11 @@ Singleton {
 		dispatch("function() require(\"hyprland.util\").refresh_pointer() end");
 	}
 
+	// The keyboard to window `address` as soon as no panel holds it.
+	function focusWhenFree(address: string): void {
+		dispatch("function() require(\"hyprland.util\").focus_when_free(" + quote(address) + ") end");
+	}
+
 	// Closes the windows of special `name`, which removes it.
 	function closeSpecial(name: string): void {
 		dispatch("function() require(\"hyprland.util\").close_special(" + quote(name) + ") end");

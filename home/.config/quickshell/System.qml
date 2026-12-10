@@ -127,7 +127,7 @@ Singleton {
 			gpuLevel.setText(gpuBoostWanted ? "high" : "auto");
 	}
 
-	// Resolve the rendering AMD card once: AQ_DRM_DEVICES may be unset (single GPU / dgpu off)
+	// Resolve the rendering AMD card once: AQ_DRM_DEVICES may be unset (single GPU)
 	// or a udev symlink (/dev/dri/amd-igpu), and simpledrm leaves the iGPU at card1.
 	Process {
 		id: findGpuLevel

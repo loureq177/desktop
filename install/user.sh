@@ -60,6 +60,11 @@ if ! command -v claude &>/dev/null; then
     _log_info "Installing Claude Code..."
     curl -fsSL https://claude.ai/install.sh | bash || _log_warn "Could not install Claude Code."
 fi
+# Google's installer, when a special runs the Antigravity CLI: agy in ~/.local/bin.
+if grep -qx 'term = "agy"' "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" 2>/dev/null && ! command -v agy &>/dev/null; then
+    _log_info "Installing the Antigravity CLI..."
+    curl -fsSL https://antigravity.google/cli/install.sh | bash || _log_warn "Could not install the Antigravity CLI."
+fi
 
 # The terminal side (zsh as the login shell, Ghostty, nvim and their packages) is
 # .files'. The session starts without it (/etc/profile.d), so a failure only warns.
@@ -87,6 +92,25 @@ if [ -L "$sunset" ] || [ ! -e "$sunset" ]; then
         cp -f home/.config/hypr/hyprsunset.conf.example "$sunset"
     fi
 fi
+# Theme state (ui.toml and everything apply-ui renders) stays machine-local so switching
+# themes never dirties the repo; migrate any legacy stow symlinks in place.
+cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+ui_toml="$cfg_dir/ui/ui.toml"
+if [ -L "$ui_toml" ] || [ ! -e "$ui_toml" ]; then
+    mkdir -p "$(dirname "$ui_toml")"
+    if [ -e "$ui_toml" ]; then
+        cp --remove-destination "$(readlink -f "$ui_toml")" "$ui_toml"
+    else
+        cp -f home/.config/ui/ui.toml "$ui_toml"
+    fi
+fi
+for rendered in \
+    ui/ui.sh hypr/ui.lua hypr/hyprlock.conf hypr/hyprtoolkit.conf \
+    nvim/after/plugin/ui.lua gtk-3.0/gtk.css gtk-4.0/gtk.css \
+    qt6ct/qt6ct.conf qt6ct/colors/ui.conf ghostty/ui.conf quickshell/ui.json \
+    git/delta-ui.conf; do
+    [ -L "$cfg_dir/$rendered" ] && rm -f "$cfg_dir/$rendered"
+done
 if ! err="$(stow --simulate --restow --target ~ home 2>&1)"; then
     _log_error "stow pre-flight failed (existing files in the way):"
     printf '%s\n' "$err" >&2
@@ -119,6 +143,18 @@ for f in config.json vocab.txt nemo128.onnx decoder_joint-model.int8.onnx encode
         break
     fi
 done
+# Silero VAD trims silence before Parakeet decodes, cutting hallucinations and splitting long pauses.
+vad_dir="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/silero-vad"
+vad_rev=3f6fc3744b9720716e2db68232fedb082c5d03dc
+mkdir -p "$vad_dir"
+if [ ! -s "$vad_dir/silero_vad.onnx" ]; then
+    if curl -fL --retry 2 -o "$vad_dir/silero_vad.onnx.part" "https://huggingface.co/istupakov/silero-vad-onnx/resolve/$vad_rev/silero_vad.onnx"; then
+        mv "$vad_dir/silero_vad.onnx.part" "$vad_dir/silero_vad.onnx"
+    else
+        rm -f "$vad_dir/silero_vad.onnx.part"
+        _log_warn "Could not download silero_vad.onnx - dictation will run without VAD."
+    fi
+fi
 # The whisper.cpp model this replaced.
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"
 

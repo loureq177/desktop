@@ -55,6 +55,23 @@ function M.refresh_pointer()
 	hl.config({ input = { follow_mouse = was } })
 end
 
+-- Focuses window `address` once no layer holds the keyboard: Hyprland refuses it the focus till
+-- then, and a closing panel lets go a frame or two after it was told.
+function M.focus_when_free(address, tries)
+	tries = tries or 30
+	for _, l in ipairs(hl.get_layers() or {}) do
+		if l.keyboard_interactivity == 1 then
+			if tries > 0 then
+				hl.timer(function()
+					M.focus_when_free(address, tries - 1)
+				end, { timeout = 10, type = "oneshot" })
+			end
+			return
+		end
+	end
+	hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
+end
+
 -- Closes every window on special workspace `name`, removing it.
 function M.close_special(name)
 	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name })) do

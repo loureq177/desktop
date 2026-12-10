@@ -12,10 +12,15 @@ Drawer {
 	name: "notifications"
 	// Down to the screen's bottom, as far above it as the toasts sit below the windows' top.
 	tall: true
-	// The list; the drawer's most is the rest.
-	contentHeight: list.showing ? list.contentHeight : 140
+	// The list; keep its height locked while sliding shut after clearing so the card doesn't jump.
+	property int closingHeight: 140
+	contentHeight: list.showing ? list.contentHeight : closeWhenCleared ? closingHeight : 140
+
+	// When an action empties the list, let the cards finish fading out first, then close the drawer.
+	property bool closeWhenCleared: false
 
 	onOpened: {
+		closeWhenCleared = false;
 		list.currentIndex = 0;
 		list.forceActiveFocus();
 	}
@@ -24,6 +29,19 @@ Drawer {
 	function activate(nid): void {
 		Notifications.activate(nid);
 		Panels.close("notifications");
+	}
+
+	function dismissOrClose(remaining: int, action: var): void {
+		if (remaining <= 0) {
+			closingHeight = Math.max(140, list.contentHeight);
+			closeWhenCleared = true;
+		}
+		action();
+	}
+
+	// Clear the list first so the cards visibly fade out, then close once the last one is gone.
+	function clearAll(): void {
+		dismissOrClose(0, () => Notifications.clear());
 	}
 
 	ColumnLayout {
@@ -62,6 +80,8 @@ Drawer {
 				var rows = held;
 				held = [];
 				rows.forEach(r => r.ListView.delayRemove = false);
+				if (win.closeWhenCleared && Notifications.history.count === 0)
+					Panels.close("notifications");
 			}
 			spacing: 8
 			model: Notifications.history
@@ -75,12 +95,12 @@ Drawer {
 				if (event.isAutoRepeat || count === 0)
 					return;
 				if (event.key === Qt.Key_C) {
-					Notifications.clear();
+					win.clearAll();
 					event.accepted = true;
 				} else if (event.key === Qt.Key_X || event.key === Qt.Key_Delete) {
 					var item = currentIndex >= 0 ? Notifications.history.get(currentIndex) : null;
 					if (item)
-						Notifications.dismiss(item.nid);
+						win.dismissOrClose(Notifications.history.count - 1, () => Notifications.dismiss(item.nid));
 					event.accepted = true;
 				} else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Space) {
 					if (currentItem?.expandable)
@@ -152,9 +172,11 @@ Drawer {
 					NumberAnimation { target: row; property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 				}
 
-				// Kept in its place till it has gone: then the rest closes up.
+				// Kept in its place till it has gone: then the rest closes up. Skip off-screen clears.
 				ListView.onRemove: {
 					enter.stop();
+					if (!win.visible)
+						return;
 					row.ListView.delayRemove = true;
 					list.leaving++;
 					list.depart(row);
@@ -227,7 +249,7 @@ Drawer {
 							icon: "list-x"
 							text: "Clear all"
 							key: "C"
-							onClicked: Notifications.clear()
+							onClicked: win.clearAll()
 						}
 
 						StyledText {
@@ -244,7 +266,7 @@ Drawer {
 							icon: "x"
 							iconSize: 14
 							outlined: false
-							onClicked: Notifications.dismissApp(group.section)
+							onClicked: win.dismissOrClose(Notifications.history.count - group.count, () => Notifications.dismissApp(group.section))
 						}
 					}
 				}
@@ -271,14 +293,14 @@ Drawer {
 						list.currentIndex = row.index;
 						win.activate(nid);
 					}
-					onDismissed: Notifications.dismiss(nid)
+					onDismissed: win.dismissOrClose(Notifications.history.count - 1, () => Notifications.dismiss(nid))
 				}
 			}
 
 		}
 
 		Item {
-			visible: !list.showing
+			visible: !list.showing && !win.closeWhenCleared
 			Layout.fillWidth: true
 			Layout.fillHeight: true
 

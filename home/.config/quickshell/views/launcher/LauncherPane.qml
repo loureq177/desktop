@@ -13,7 +13,6 @@ Item {
 	property bool editable: true
 	property string error: ""
 	property bool grid: false
-	property real backdropScale: 1
 
 	signal queryRequested(string text)
 	signal selectAllRequested()

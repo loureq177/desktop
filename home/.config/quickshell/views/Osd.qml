@@ -37,9 +37,11 @@ PanelWindow {
 		: kind === "wallpaper" ? Theme.wallpaperName
 		: ""
 
-	// Actions has sliders for both, which show the change already.
+	// Actions has sliders for both, and LookView already shows the chosen wallpaper live.
 	function show(newKind, newValue, newMuted) {
 		if ((newKind === "volume" || newKind === "brightness") && Panels.active === "actions")
+			return;
+		if (newKind === "wallpaper" && Panels.active === "look")
 			return;
 		// Where it appears stays put while it is up and fading.
 		if (!shown)

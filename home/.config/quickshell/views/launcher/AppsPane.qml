@@ -110,6 +110,8 @@ LauncherPane {
 
 	// Not per key: the headings come in rows, for "/" alone.
 	readonly property var commands: Commands.all.map(c => ({
+		id: c.id,
+		rawName: c.name,
 		label: Commands.label(c),
 		lineIcon: c.icon,
 		group: c.group,
@@ -158,6 +160,10 @@ LauncherPane {
 			run: () => {
 				if (e.kind === "bool") {
 					Settings.set(e, !e.value);
+					return false;
+				}
+				if (e.name === "theme.name" || e.id === "wallpaper") {
+					Panels.open("look", e.id === "wallpaper" ? "wallpaper" : "theme");
 					return false;
 				}
 				Panels.open("launcher", "settings", { edit: e });
@@ -350,7 +356,9 @@ LauncherPane {
 		var appScore = it => it.entry ? Search.appScore(it.entry, pane.q) : Search.itemScore(it, pane.q);
 		var pageScore = it => Search.matchScore([[it.label, 0], [it.keywords, 6]], pane.q);
 		var apps = Search.rank(pane.apps, appScore, byUse);
-		var commands = Search.rank(pane.commands, it => Search.itemScore(it, pane.q), byUse);
+		// Avoid showing a command that duplicates a matched Setting row (the Setting already carries an inline control).
+		var settingNames = new Set(pane.settingRows.map(r => r.label.toLowerCase()));
+		var commands = Search.rank(pane.commands.filter(c => !settingNames.has(c.rawName.toLowerCase())), it => Search.itemScore(it, pane.q), byUse);
 		var settingPages = Search.rank(pages, pageScore);
 		var groups = [
 			{ heading: "apps", rows: apps, score: apps.length ? appScore(apps[0]) : -1 },

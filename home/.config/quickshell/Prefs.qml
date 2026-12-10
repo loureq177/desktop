@@ -28,6 +28,11 @@ Singleton {
 
 	function set(key: string, value: var): void {
 		adapter[key] = value;
+		// Keep at least one battery indicator on the bar so it stays the Actions anchor.
+		if (key === "batteryIcon" && !value && !adapter.batteryPercent)
+			adapter.batteryPercent = true;
+		else if (key === "batteryPercent" && !value && !adapter.batteryIcon)
+			adapter.batteryIcon = true;
 		prefsFile.writeAdapter();
 	}
 
@@ -50,6 +55,7 @@ Singleton {
 		path: root.configDir + "/quickshell/prefs.json"
 		blockLoading: true
 		printErrors: false
+		onLoaded: root.ensureBatteryIndicator()
 
 		JsonAdapter {
 			id: adapter
@@ -61,6 +67,13 @@ Singleton {
 			property string weatherCity: root.defaults.weatherCity
 			property bool focusWallpaper: root.defaults.focusWallpaper
 			property bool focusDim: root.defaults.focusDim
+		}
+	}
+
+	function ensureBatteryIndicator(): void {
+		if (!adapter.batteryIcon && !adapter.batteryPercent) {
+			adapter.batteryIcon = true;
+			prefsFile.writeAdapter();
 		}
 	}
 

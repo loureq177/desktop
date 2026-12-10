@@ -100,6 +100,7 @@ sudo pacman -Syu --noconfirm || {
 }
 
 ((pacman_rc != 0)) || run_step "Local builds" makepkg update_builds
+((pacman_rc != 0)) || run_step "bat theme cache" bat bat cache --build
 run_step "Flatpak apps" flatpak flatpak update -y --noninteractive
 run_step "Firmware" fwupdmgr update_firmware
 run_step "Zsh plugins" zsh update_zsh

@@ -44,6 +44,8 @@ ShellRoot {
 
 	Launcher {}
 
+	LookView {}
+
 	NotificationToasts {}
 
 	Osd {}

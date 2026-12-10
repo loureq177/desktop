@@ -10,6 +10,10 @@ local c = {
 	bg_deep = "#010409",
 	border = "#30363d",
 	selection = "#243e5d",
+	diff_add_bg = "#162f21",
+	diff_del_bg = "#371d20",
+	diff_chg_bg = "#182637",
+	diff_txt_bg = "#44371a",
 	accent = "#58a6ff",
 	accent2 = "#bc8cff",
 	green = "#3fb950",
@@ -176,11 +180,11 @@ local function apply_palette()
 	hi("LspReferenceWrite", { bg = c.bg_hover })
 	hi("LspInlayHint", { fg = c.muted, italic = true })
 
-	-- Git & diffs
-	hi("DiffAdd", { bg = c.bg_card, fg = c.green })
-	hi("DiffChange", { bg = c.bg_card, fg = c.warning })
-	hi("DiffDelete", { bg = c.bg_card, fg = c.critical })
-	hi("DiffText", { bg = c.bg_hover, fg = c.text })
+	-- Git & diffs (tinted backgrounds only so syntax highlighting stays intact)
+	hi("DiffAdd", { bg = c.diff_add_bg })
+	hi("DiffChange", { bg = c.diff_chg_bg })
+	hi("DiffDelete", { bg = c.diff_del_bg })
+	hi("DiffText", { bg = c.diff_txt_bg })
 	hi("Added", { fg = c.green })
 	hi("Changed", { fg = c.warning })
 	hi("Removed", { fg = c.critical })
@@ -194,6 +198,11 @@ local function apply_palette()
 	hi("SnacksDashboardIcon", { fg = c.accent2 })
 	hi("SnacksDashboardDesc", { fg = c.text })
 	hi("SnacksDashboardFooter", { fg = c.dim })
+	hi("SnacksPicker", { fg = c.text, bg = c.bg_deep })
+	hi("SnacksPickerList", { fg = c.text, bg = c.bg_deep })
+	hi("SnacksPickerBorder", { fg = c.border, bg = c.bg_deep })
+	hi("SnacksPickerInput", { fg = c.text, bg = c.bg_deep })
+	hi("SnacksPickerInputBorder", { fg = c.border, bg = c.bg_deep })
 	hi("WhichKey", { fg = c.accent })
 	hi("WhichKeyGroup", { fg = c.pink })
 	hi("WhichKeyDesc", { fg = c.text })

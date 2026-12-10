@@ -1,0 +1,615 @@
+import ".."
+import "../widgets"
+import "../widgets/Input.js" as Pointer
+import Quickshell.Wayland
+import Quickshell.Widgets
+import QtQuick
+import QtQuick.Effects
+import QtQuick.Layouts
+
+// Frameless floating card ribbon at the bottom edge for live Theme and Wallpaper switching:
+// cards float directly over the live wallpaper (no outer dock box), the picked card lifts out
+// of the row, and the radial GLSL bloom erupts directly from that card across the full desktop.
+StandbyWindow {
+	id: root
+
+	// "theme" or "wallpaper"
+	property string mode: "theme"
+	property int currentIndex: 0
+
+	readonly property bool shown: Panels.active === "look"
+	property real progress: 0
+	readonly property bool animating: openAnim.running
+
+	readonly property var themeEntry: Settings.entries.find(e => e.name === "theme.name") ?? null
+	readonly property var wallpaperEntry: Settings.entries.find(e => e.id === "wallpaper") ?? null
+	readonly property var activeEntry: mode === "theme" ? themeEntry : wallpaperEntry
+
+	readonly property var items: {
+		if (!root.open)
+			return [];
+		var entry = root.activeEntry;
+		if (!entry || !Array.isArray(entry.choices))
+			return [];
+		if (root.mode === "theme") {
+			return entry.choices.map(c => ({
+				label: String(c.label),
+				value: String(c.value),
+				thumb: c.thumb ?? "",
+				wallpaperPath: c.wallpaperPath ?? "",
+				colors: c.colors ?? null
+			}));
+		}
+		return entry.choices.map(c => ({
+			label: String(c.label),
+			value: String(c.value),
+			thumb: c.thumb ?? "",
+			wallpaperPath: String(c.value),
+			colors: null
+		}));
+	}
+
+	readonly property string committedValue: mode === "theme"
+		? (Theme.committedTheme !== "" ? Theme.committedTheme : (Theme.ui?.theme?.name ?? ""))
+		: (Theme.committedWallpaper !== "" ? Theme.committedWallpaper : Theme.wallpaperPath)
+
+	readonly property var currentItem: items[currentIndex] ?? null
+	readonly property bool isCurrentCommitted: !!currentItem && currentItem.value === committedValue
+
+	// Card & strip geometry: large enough to read every option at a glance while keeping >82% of the wallpaper open.
+	readonly property int cardW: root.fullWidth >= 2200 ? 196 : 172
+	readonly property int cardH: Math.round(cardW * 9 / 16)
+	readonly property int cardSpacing: 16
+	readonly property int cardTopPad: 26
+	readonly property int cardBottomPad: 38
+	readonly property int stripH: cardTopPad + cardH + cardBottomPad
+	readonly property int pillH: Theme.barHeight
+	readonly property int pillBottomMargin: Theme.panelMargin + 6
+
+	open: shown || progress > 0
+	backdropOpacity: 0
+	backdropEnabled: true
+	onBackdropPressed: closeOrBack()
+	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+	WlrLayershell.namespace: "quickshell"
+
+	onAnimatingChanged: System.boostGpu("look", animating)
+	Component.onDestruction: {
+		System.boostGpu("look", false);
+		Theme.clearPreview();
+	}
+
+	onShownChanged: {
+		if (shown) {
+			screen = Panels.screen;
+			Pointer.hold(Theme.animNormal);
+		} else {
+			previewTimer.stop();
+			Theme.clearPreview();
+		}
+		openAnim.stop();
+		openAnim.to = shown ? 1 : 0;
+		openAnim.duration = shown ? Theme.animNormal : Theme.animFast;
+		openAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
+		openAnim.start();
+	}
+
+	onItemsChanged: {
+		if (items.length === 0) {
+			currentIndex = 0;
+			return;
+		}
+		if (currentIndex >= items.length)
+			currentIndex = items.length - 1;
+	}
+
+	function setRevealOrigin(nx: real, ny: real): void {
+		Theme.wallpaperRevealOrigin = Qt.point(
+			Math.max(0.05, Math.min(0.95, nx)),
+			Math.max(0.05, Math.min(0.95, ny))
+		);
+	}
+
+	function originForIndex(idx: int): void {
+		if (root.fullWidth <= 0 || root.fullHeight <= 0)
+			return;
+		var del = strip.itemAtIndex(idx);
+		if (del) {
+			var pt = del.mapToItem(stage, del.width * 0.5, root.cardTopPad + root.cardH * 0.5);
+			setRevealOrigin(pt.x / root.fullWidth, pt.y / root.fullHeight);
+		} else {
+			setRevealOrigin(0.5, (strip.y + root.cardTopPad + root.cardH * 0.5) / root.fullHeight);
+		}
+	}
+
+	function selectIndex(idx: int, previewNow: bool): void {
+		var n = root.items.length;
+		if (n === 0)
+			return;
+		var next = ((idx % n) + n) % n;
+		currentIndex = next;
+		strip.positionViewAtIndex(next, ListView.Contain);
+		originForIndex(next);
+		if (previewNow) {
+			previewTimer.stop();
+			applyLivePreview();
+		} else {
+			previewTimer.restart();
+		}
+	}
+
+	function step(delta: int): void {
+		selectIndex(currentIndex + delta, false);
+	}
+
+	function jumpToCommitted(): void {
+		var target = root.committedValue;
+		var i = root.items.findIndex(it => it.value === target);
+		currentIndex = i >= 0 ? i : 0;
+		strip.positionViewAtIndex(currentIndex, ListView.Center);
+	}
+
+	function applyLivePreview(): void {
+		if (!root.shown)
+			return;
+		var item = root.currentItem;
+		if (!item)
+			return;
+		if (root.mode === "theme") {
+			if (item.value === (Theme.ui?.theme?.name ?? ""))
+				Theme.clearPreview();
+			else
+				Theme.setPreview(item.colors ?? null, item.wallpaperPath ?? "", item.value);
+		} else {
+			if (item.value === Theme.wallpaperPath)
+				Theme.clearPreview();
+			else
+				Theme.setPreview(null, item.value, "");
+		}
+	}
+
+	function commitCurrent(): void {
+		var item = root.currentItem;
+		var entry = root.activeEntry;
+		if (!item || !entry)
+			return;
+		// Pressing Enter (or clicking) again on the already-committed item closes cleanly.
+		if (item.value === root.committedValue && Theme.previewColors === null && Theme.previewWallpaperPath === "") {
+			closeOrBack();
+			return;
+		}
+		if (root.mode === "theme")
+			Theme.commitPreview(item.value, item.wallpaperPath ?? "");
+		else
+			Theme.commitPreview("", item.value);
+		Settings.set(entry, item.value);
+	}
+
+	function closeOrBack(): void {
+		previewTimer.stop();
+		Theme.clearPreview();
+		if (!Panels.goBack())
+			Panels.close("look");
+	}
+
+	Timer {
+		id: previewTimer
+		interval: 45
+		onTriggered: root.applyLivePreview()
+	}
+
+	NumberAnimation {
+		id: openAnim
+		target: root
+		property: "progress"
+		easing.bezierCurve: Theme.easeOutQuint
+	}
+
+	Connections {
+		target: Panels
+		function onOpened(name, newMode) {
+			if (name !== "look")
+				return;
+			Settings.refresh();
+			root.mode = newMode === "wallpaper" ? "wallpaper" : "theme";
+			Qt.callLater(() => {
+				root.jumpToCommitted();
+				root.originForIndex(root.currentIndex);
+				stage.forceActiveFocus();
+			});
+		}
+	}
+
+	FocusScope {
+		id: stage
+		width: root.fullWidth
+		height: root.fullHeight
+		visible: root.open
+		focus: true
+		opacity: root.progress
+
+		Keys.onPressed: event => {
+			var key = event.key;
+			if (key === Qt.Key_Escape || key === Qt.Key_Q) {
+				if (!event.isAutoRepeat)
+					root.closeOrBack();
+			} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
+				if (!event.isAutoRepeat)
+					root.commitCurrent();
+			} else if (key === Qt.Key_Right || key === Qt.Key_L || key === Qt.Key_Down || key === Qt.Key_J) {
+				root.step(1);
+			} else if (key === Qt.Key_Left || key === Qt.Key_H || key === Qt.Key_Up || key === Qt.Key_K) {
+				root.step(-1);
+			} else {
+				return;
+			}
+			event.accepted = true;
+		}
+
+		// Wheel anywhere on the open desktop flips cleanly through the ribbon.
+		WheelSteps {
+			enabled: strip.contentWidth <= strip.width
+			onStepped: delta => root.step(-delta)
+		}
+
+		// Frameless floating card ribbon: no enclosing dock box — the wallpaper breathes between cards.
+		ListView {
+			id: strip
+			readonly property int maxW: Math.max(root.cardW + 32, root.fullWidth - Theme.panelMargin * 4)
+			readonly property int naturalW: root.items.length > 0
+				? root.items.length * root.cardW + (root.items.length - 1) * root.cardSpacing + 32
+				: root.cardW + 32
+
+			anchors.horizontalCenter: parent.horizontalCenter
+			y: microPill.y - height - 4 + (1 - root.progress) * 26
+			width: Math.min(maxW, naturalW)
+			height: root.stripH
+			orientation: ListView.Horizontal
+			spacing: root.cardSpacing
+			leftMargin: 16
+			rightMargin: 16
+			clip: contentWidth > width
+			boundsBehavior: Flickable.StopAtBounds
+			highlightRangeMode: ListView.ApplyRange
+			preferredHighlightBegin: Math.min(120, width * 0.2)
+			preferredHighlightEnd: Math.max(width - 120, width * 0.8)
+			model: root.items
+			currentIndex: root.currentIndex
+
+			WheelScroll {
+				flickable: strip
+				horizontal: true
+			}
+
+			delegate: Item {
+				id: slot
+				required property var modelData
+				required property int index
+
+				readonly property bool isCurrent: index === root.currentIndex
+				readonly property bool isCommitted: modelData.value === root.committedValue
+				readonly property bool isTheme: root.mode === "theme"
+				readonly property var c: modelData.colors ?? null
+				readonly property color cBgMain: c?.bg_main ?? Theme.bgMain
+				readonly property color cBorder: c?.border ?? Theme.border
+				readonly property color cBlue: c?.accent_blue ?? Theme.accentBlue
+				readonly property color cPurple: c?.accent_purple ?? Theme.accentPurple
+				readonly property color cGreen: c?.accent_green ?? Theme.accentGreen
+				readonly property color cWarn: c?.warning ?? Theme.warning
+				readonly property color cCrit: c?.critical ?? Theme.critical
+				readonly property color cText: c?.text_main ?? Theme.textMain
+
+				width: root.cardW
+				height: root.stripH
+				z: isCurrent ? 10 : hoverSel.hovered ? 5 : 1
+
+				Item {
+					id: cardWrap
+					x: 0
+					y: root.cardTopPad + (slot.isCurrent ? -10 : hoverSel.hovered ? -4 : 0)
+					width: root.cardW
+					height: root.cardH
+					scale: slot.isCurrent ? 1.07 : hoverSel.hovered ? 1.025 : 1.0
+					opacity: slot.isCurrent ? 1.0 : hoverSel.hovered ? 0.98 : 0.88
+
+					Behavior on y {
+						NumberAnimation { duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+					}
+					Behavior on scale {
+						NumberAnimation { duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+					}
+					Behavior on opacity {
+						NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+					}
+
+					RectangularShadow {
+						anchors.fill: parent
+						radius: Theme.roundingElement
+						offset.y: slot.isCurrent ? 14 : 6
+						blur: slot.isCurrent ? 28 : 14
+						color: Theme.alpha(Theme.shadow, slot.isCurrent ? 0.54 : 0.32)
+					}
+
+					ClippingRectangle {
+						anchors.fill: parent
+						radius: Theme.roundingElement
+						color: slot.cBgMain
+
+						Image {
+							anchors.fill: parent
+							source: slot.modelData.thumb ?? ""
+							sourceSize: Qt.size(640, 360)
+							fillMode: Image.PreserveAspectCrop
+							asynchronous: true
+							mipmap: true
+						}
+
+						// Theme card: paired wallpaper + airy mini frosted window + 5-color palette bar.
+						Item {
+							visible: slot.isTheme
+							anchors.fill: parent
+
+							Rectangle {
+								anchors.fill: parent
+								gradient: Gradient {
+									GradientStop { position: 0.0; color: Theme.alpha(slot.cBgMain, 0.14) }
+									GradientStop { position: 0.65; color: Theme.alpha(slot.cBgMain, 0.45) }
+									GradientStop { position: 1.0; color: Theme.alpha(slot.cBgMain, 0.90) }
+								}
+							}
+
+							// Compact miniature frosted window showing real bg_main, accent border, typography & syntax.
+							Rectangle {
+								anchors.horizontalCenter: parent.horizontalCenter
+								y: 12
+								width: Math.round(parent.width * 0.66)
+								height: Math.round(parent.height * 0.52)
+								radius: Theme.roundingSubtle
+								color: Theme.alpha(slot.cBgMain, 0.90)
+								border.color: slot.cBlue
+								border.width: 1.5
+
+								RowLayout {
+									anchors.fill: parent
+									anchors.margins: 8
+									spacing: 8
+
+									StyledText {
+										text: "Aa"
+										font.pixelSize: 16
+										font.bold: true
+										color: slot.cText
+									}
+
+									Column {
+										Layout.fillWidth: true
+										spacing: 4
+
+										Row {
+											spacing: 3
+											Rectangle { width: 18; height: 4; radius: 2; color: slot.cPurple }
+											Rectangle { width: 26; height: 4; radius: 2; color: slot.cBlue }
+										}
+										Row {
+											spacing: 3
+											Rectangle { width: 24; height: 4; radius: 2; color: slot.cGreen }
+											Rectangle { width: 16; height: 4; radius: 2; color: Theme.alpha(slot.cText, 0.75) }
+										}
+										Row {
+											spacing: 3
+											Rectangle { width: 14; height: 4; radius: 2; color: slot.cWarn }
+											Rectangle { width: 22; height: 4; radius: 2; color: slot.cBorder }
+										}
+									}
+								}
+							}
+
+							// Bold 5-color palette bar along the bottom edge.
+							RowLayout {
+								anchors {
+									left: parent.left
+									right: parent.right
+									bottom: parent.bottom
+									leftMargin: 10
+									rightMargin: 10
+									bottomMargin: 8
+								}
+								height: 7
+								spacing: 3
+
+								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cBlue }
+								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cPurple }
+								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cGreen }
+								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cWarn }
+								Rectangle { Layout.fillWidth: true; Layout.fillHeight: true; radius: 3.5; color: slot.cCrit }
+							}
+						}
+
+						// Quiet active check jewel in top-right corner when committed.
+						Rectangle {
+							visible: slot.isCommitted
+							anchors {
+								top: parent.top
+								right: parent.right
+								topMargin: 7
+								rightMargin: 7
+							}
+							width: 20
+							height: 20
+							radius: 10
+							color: Theme.alpha(slot.isTheme ? slot.cBgMain : Theme.bgMain, 0.86)
+							border.color: slot.isTheme ? slot.cBlue : Theme.accentBlue
+							border.width: 1.5
+
+							LineIcon {
+								anchors.centerIn: parent
+								name: "check"
+								size: 11
+								color: slot.isTheme ? slot.cBlue : Theme.accentBlue
+							}
+						}
+					}
+
+					Squircle {
+						anchors.fill: parent
+						radius: Theme.roundingElement
+						color: "transparent"
+						borderColor: slot.isCommitted ? (slot.isTheme ? slot.cBlue : Theme.accentBlue)
+							: slot.isCurrent ? Theme.alpha(Theme.textStrong, 0.78)
+							: Theme.tileBorderHover
+						borderWidth: slot.isCurrent || slot.isCommitted ? 2 : Math.max(1, Theme.hairline)
+					}
+
+					Press {
+						id: cardPress
+						target: cardWrap
+						depth: 0.975
+					}
+
+					HoverSelect {
+						id: hoverSel
+						enabled: root.shown && !strip.dragging
+						onSelected: root.selectIndex(slot.index, false)
+					}
+
+					MouseArea {
+						anchors.fill: parent
+						cursorShape: Qt.PointingHandCursor
+						onPressed: cardPress.restart()
+						onClicked: {
+							if (slot.isCurrent) {
+								root.commitCurrent();
+							} else {
+								root.selectIndex(slot.index, true);
+								root.commitCurrent();
+							}
+						}
+					}
+				}
+
+				// Frameless Halo name right beneath each floating card (readable on any wallpaper).
+				StyledText {
+					anchors.horizontalCenter: parent.horizontalCenter
+					y: root.cardTopPad + root.cardH + 10
+					width: root.cardW - 4
+					horizontalAlignment: Text.AlignHCenter
+					text: slot.modelData.label
+					font.pixelSize: Theme.fontSizeSmall
+					font.bold: slot.isCurrent || slot.isCommitted
+					color: slot.isCommitted ? Theme.accentBlue
+						: slot.isCurrent ? Theme.textStrong : Theme.textMain
+					opacity: slot.isCurrent || slot.isCommitted ? 1 : 0.82
+					elide: Text.ElideRight
+					layer.enabled: true
+					layer.effect: Halo {}
+				}
+			}
+		}
+
+		// Whisper-thin Bar-height (30 px) floating micro-pill below the ribbon.
+		Item {
+			id: microPill
+			anchors.horizontalCenter: parent.horizontalCenter
+			y: parent.height - height - root.pillBottomMargin + (1 - root.progress) * 18
+			width: pillRow.implicitWidth + 12
+			height: root.pillH
+
+			RectangularShadow {
+				anchors.fill: parent
+				radius: Theme.roundingElement
+				offset.y: 6
+				blur: 20
+				color: Theme.alpha(Theme.shadow, 0.38)
+			}
+
+			Squircle {
+				anchors.fill: parent
+				radius: Theme.roundingElement
+				color: Theme.surface
+				borderColor: Theme.border
+				borderWidth: Theme.borderSize
+			}
+
+			MouseArea {
+				anchors.fill: parent
+			}
+
+			RowLayout {
+				id: pillRow
+				anchors.centerIn: parent
+				spacing: 4
+
+				IconButton {
+					implicitWidth: 24
+					implicitHeight: 24
+					icon: "chevron-left"
+					iconSize: 14
+					outlined: false
+					enabled: root.items.length > 1
+					onClicked: root.step(-1)
+				}
+
+				Item {
+					Layout.preferredWidth: statusRow.implicitWidth + 12
+					Layout.preferredHeight: 24
+
+					Rectangle {
+						anchors.fill: parent
+						radius: Theme.roundingSubtle
+						color: statusArea.containsMouse ? Theme.hoverBg : "transparent"
+					}
+
+					Row {
+						id: statusRow
+						anchors.centerIn: parent
+						spacing: 6
+
+						LineIcon {
+							anchors.verticalCenter: parent.verticalCenter
+							name: root.mode === "theme" ? "palette" : "image"
+							size: 13
+							color: root.isCurrentCommitted ? Theme.accentBlue : Theme.textDim
+						}
+
+						StyledText {
+							anchors.verticalCenter: parent.verticalCenter
+							text: root.items.length === 0 ? "0 / 0"
+								: (root.currentIndex + 1) + " / " + root.items.length
+								+ (root.isCurrentCommitted ? " · Active" : " · Enter to apply")
+							mono: true
+							font.pixelSize: Theme.fontSizeTiny
+							color: root.isCurrentCommitted ? Theme.accentBlue : Theme.textDim
+						}
+					}
+
+					MouseArea {
+						id: statusArea
+						anchors.fill: parent
+						hoverEnabled: true
+						cursorShape: Qt.PointingHandCursor
+						onClicked: root.commitCurrent()
+					}
+				}
+
+				IconButton {
+					implicitWidth: 24
+					implicitHeight: 24
+					icon: "chevron-right"
+					iconSize: 14
+					outlined: false
+					enabled: root.items.length > 1
+					onClicked: root.step(1)
+				}
+
+				IconButton {
+					implicitWidth: 24
+					implicitHeight: 24
+					icon: Panels.returnTo ? "arrow-left" : "x"
+					iconSize: 13
+					outlined: false
+					onClicked: root.closeOrBack()
+				}
+			}
+		}
+	}
+}

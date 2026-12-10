@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/d2909d79-4228-4f4d-b8bc-892f29cc3b61
 
 ## Features
 
-This desktop is minimalistic (~20k LOC, ~13k of them the shell), but it doesn't
+This desktop is minimalistic (~24k LOC, ~16k of them the shell), but it doesn't
 compromise on functionality.
 
 ### Sane defaults
@@ -28,9 +28,7 @@ compromise on functionality.
     - Launcher (apps, `/commands`, clipboard, emoji, keys): the
       most used first; typing also finds every command, settings and files in
       your home folder, by name with fd; `Delete` twice hides an app
-    - Power menu under `SUPER + Escape`: lock, suspend, log out, reboot, power
-      off; with NVIDIA beside another GPU, reboot without it (a faster boot,
-      kept until switched back) or with it
+    - Power menu under `SUPER + Escape`: lock, suspend, log out, reboot, power off
     - Actions, notifications, OSD
     - Weather module, for where the network is or a town set in Settings
     - Memory on the bar above 70%
@@ -56,7 +54,7 @@ compromise on functionality.
 - **Keys** under `SUPER + /`: searchable cheatsheet of every bind and shell key
 - `sysupdate` and `sysclean` scripts for system maintenance
 - A notification when the system runs out of RAM and kills an app
-- Wallpaper switcher with grow animation (a picker in Settings)
+- Wallpaper switcher with live preview (a picker in Settings)
 
 ### Laptop features
 

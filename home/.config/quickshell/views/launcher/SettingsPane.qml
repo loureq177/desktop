@@ -19,10 +19,6 @@ LauncherPane {
 	property int browseIndex: 0
 
 	readonly property string q: query.trim()
-	// Live theme switcher inside Settings: list rows with wallpaper thumbnail + palette dots.
-	readonly property bool pickingTheme: mode === "choose" && editing?.name === "theme.name"
-	// Choices that are pictures (wallpapers): big tiles, three to a row.
-	readonly property bool pictures: mode === "choose" && editing.choices.some(c => c.thumb && !c.palette)
 	readonly property var current: mode === "browse" ? (list.items[list.currentIndex]?.entry ?? null) : editing
 	property bool active: false
 	readonly property bool onBrightness: active && current?.id === "display:brightness"
@@ -32,12 +28,10 @@ LauncherPane {
 	readonly property var changedEntries: visible ? Settings.entries.filter(e => Settings.changed(e)) : []
 	readonly property string sectionLabel: section === "changed" ? "Changed settings" : Settings.page(section)?.label ?? ""
 
-	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : pickingTheme ? "palette" : "pencil"
+	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : "pencil"
 	grid: mode !== "type"
-	backdropScale: pickingTheme ? 0.25 : 1
 	editable: mode !== "arrange"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
-		: pickingTheme ? "Switch theme…"
 		: mode === "choose" ? "Pick " + editing.label.toLowerCase() + (editing.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "A value for " + editing.label.toLowerCase() + Settings.range(editing)
 		: !Settings.loaded ? "Loading settings…"
@@ -68,11 +62,6 @@ LauncherPane {
 	function stepColumn(delta: int, repeat: bool): void {
 		if (mode === "arrange") {
 			arrangement.move(delta, 0);
-			return;
-		}
-		// Among pictures, ← out from the first one.
-		if (list.items[list.currentIndex]?.tiles && (delta > 0 || list.tileIndex > 0)) {
-			list.stepTile(delta);
 			return;
 		}
 		// A value steps; elsewhere → goes in (a page, the choices, a value to type), ← out.
@@ -117,7 +106,6 @@ LauncherPane {
 		return true;
 	}
 
-	// Its tab clicked again: the first list.
 	function home(): bool {
 		if (mode === "browse" && section === "" && q === "")
 			return false;
@@ -137,15 +125,15 @@ LauncherPane {
 		Qt.callLater(() => list.currentIndex = key !== "" ? 0 : Math.max(0, list.items.findIndex(r => r.pageKey === from)));
 	}
 
-	// From the apps' search: the setting found by its name and edited, Esc back to that list.
+	// From the apps' search: open the setting's own section and edit it directly so Esc
+	// lands in the same Settings page as navigating there manually.
 	function edit(e: var): void {
-		pane.queryRequested(e.label);
+		section = e.section ?? "";
+		pane.queryRequested("");
 		Qt.callLater(() => {
 			var i = list.items.findIndex(it => it.entry?.id === e.id);
-			if (i === -1)
-				return;
-			list.currentIndex = i;
-			enter(list.items[i].entry);
+			list.currentIndex = Math.max(0, i);
+			enter(i >= 0 ? list.items[i].entry : e);
 		});
 	}
 
@@ -192,6 +180,12 @@ LauncherPane {
 			list.keepIndex(() => Settings.set(e, !e.value));
 			return;
 		}
+		if (e.name === "theme.name" || e.id === "wallpaper") {
+			Panels.open("look", e.id === "wallpaper" ? "wallpaper" : "theme", {
+				back: { panel: "launcher", mode: "settings", params: { section: section || "appearance" } }
+			});
+			return;
+		}
 		browseQuery = query;
 		browseIndex = list.currentIndex;
 		editing = e;
@@ -204,17 +198,6 @@ LauncherPane {
 		}
 		mode = e.kind === "enum" ? "choose" : "type";
 		list.currentIndex = 0;
-		// Pictures and themes open on the one set now.
-		var now = e.kind === "enum" ? e.choices.findIndex(c => (c.thumb || c.palette) && c.value === e.value) : -1;
-		if (now > 0)
-			Qt.callLater(() => {
-				if (pane.pictures) {
-					list.currentIndex = Math.floor(now / list.tilesPerRow);
-					list.tileIndex = now % list.tilesPerRow;
-				} else {
-					list.currentIndex = now;
-				}
-			});
 		Settings.clearError();
 		pane.queryRequested(mode === "type" ? Settings.inputText(e) : "");
 		if (mode === "type")
@@ -224,10 +207,7 @@ LauncherPane {
 	function pick(value: var): void {
 		var live = Settings.entries.find(e => e.id === editing?.id) ?? editing;
 		Settings.set(live, value);
-		if (pickingTheme)
-			editing = Object.assign({}, live, { value: value });
-		else
-			leave();
+		leave();
 	}
 
 	function leave(): void {
@@ -251,7 +231,7 @@ LauncherPane {
 
 	// The pages, what was changed here first.
 	function pageRows(): var {
-		var rows = Settings.pages.map(p => Object.assign(page(p.label, p.icon, openPage(p.key)), { pageKey: p.key, chevron: true, desc: p.desc ?? "" }));
+		var rows = Settings.pages.map(p => Object.assign(page(p.label, p.icon, openPage(p.key)), { pageKey: p.key, chevron: true, desc: p.desc ?? "", alwaysDesc: true }));
 		if (changedEntries.length > 0)
 			rows.unshift(Object.assign(page("Changed settings", "pencil", openPage("changed")), { pageKey: "changed", subtitle: String(changedEntries.length), chevron: true }));
 		return rows;
@@ -299,9 +279,6 @@ LauncherPane {
 		id: list
 		anchors.fill: parent
 		visible: pane.mode !== "arrange"
-		tilesPerRow: pane.pictures ? 3 : 6
-		// A 16:9 picture as wide as a third, its name under it.
-		tileHeight: pane.pictures ? Math.round((width / 3 - 16) * 9 / 16) + 44 : 84
 
 		// Displays and audio answer later than the keypress: a new model would go back to the top.
 		onRowsChanged: {
@@ -318,35 +295,25 @@ LauncherPane {
 				return null;
 			if (pane.mode === "choose") {
 				var liveEditing = Settings.entries.find(e => e.id === pane.editing?.id) ?? pane.editing;
-				var activeVal = pane.pickingTheme ? Theme.ui.theme.name : liveEditing.value;
+				var activeVal = liveEditing.value;
 				var typed = liveEditing.custom ? liveEditing.custom(pane.q) : undefined;
 				var made = v => ({ label: liveEditing.customLabel ? liveEditing.customLabel(v) : String(v), value: v, swatch: liveEditing.presets || liveEditing.custom && typeof v === "string" ? v : undefined });
 				var choices = liveEditing.choices.concat(typed !== undefined && !liveEditing.choices.some(c => c.value === typed) ? [made(typed)] : []);
 				var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000
-					: Search.matchScore(pane.pickingTheme ? [[String(c.label), 0], [String(c.value), 4]] : [[String(c.label), 0]], pane.q));
-				var picks = ranked.map(c => {
+					: Search.matchScore([[String(c.label), 0]], pane.q));
+				return ranked.map(c => {
 					var active = c.value === activeVal;
 					return {
 						label: String(c.label),
-						// Themes highlight like the switcher; pictures/swatches say "Now"; plain choices show a check.
-						subtitle: active ? (pane.pickingTheme ? "Active" : (c.thumb || c.swatch ? "Now" : "")) : "",
-						accent: pane.pickingTheme && active,
-						lineIcon: pane.pickingTheme ? (active ? "check" : "palette") : (c.thumb || c.swatch ? "" : active ? "check" : ""),
-						thumb: c.thumb,
+						subtitle: active && c.swatch ? "Now" : "",
+						lineIcon: c.swatch ? "" : active ? "check" : "",
 						swatch: c.swatch,
-						palette: c.palette,
 						run: () => {
 							pane.pick(c.value);
 							return false;
 						}
 					};
 				});
-				if (!pane.pictures)
-					return picks;
-				var lines = [];
-				for (var i = 0; i < picks.length; i += tilesPerRow)
-					lines.push({ label: "", tiles: picks.slice(i, i + tilesPerRow) });
-				return lines;
 			}
 			if (pane.mode === "browse" && pane.q === "" && pane.section === "")
 				return pane.pageRows();
@@ -360,7 +327,8 @@ LauncherPane {
 			return links.concat(pages, shown.map(e => ({
 				label: e.label,
 				subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
-				desc: pane.mode === "browse" ? () => Settings.describe(e) : "",
+				desc: pane.mode === "browse" ? Settings.describe(e) : "",
+				alwaysDesc: pane.mode === "browse",
 				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
 				lineIcon: e.icon,
 				entry: e,

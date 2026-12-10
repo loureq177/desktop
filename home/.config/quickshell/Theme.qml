@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "widgets"
 
 // Colours and shared sizes come from ~/.config/ui/ui.toml (via ui.json, followed as apply-ui
 // writes it: no restart); the rest is the shell's own.
@@ -17,7 +18,15 @@ Singleton {
 			return theme.lastUi;
 		}
 	}
-	onUiChanged: if (ui) lastUi = ui
+	onUiChanged: {
+		if (!ui)
+			return;
+		lastUi = ui;
+		if (committedTheme !== "" && ui.theme?.name === committedTheme) {
+			committedTheme = "";
+			previewColors = null;
+		}
+	}
 
 	FileView {
 		id: uiFile
@@ -27,26 +36,76 @@ Singleton {
 		onFileChanged: reload()
 	}
 
-	readonly property string bgMain: ui.colors.bg_main
-	readonly property string bgCard: ui.colors.bg_card
-	readonly property string bgHover: ui.colors.bg_hover
-	readonly property string border: ui.colors.border
-	readonly property string accentBlue: ui.colors.accent_blue
-	readonly property string accentPurple: ui.colors.accent_purple
-	readonly property string accentGreen: ui.colors.accent_green
-	readonly property string warning: ui.colors.warning
-	readonly property string critical: ui.colors.critical
-	readonly property string textMain: ui.colors.text_main
-	readonly property string textDim: ui.colors.text_dim
-	readonly property string textMuted: ui.colors.text_muted
-	readonly property string shadow: ui.colors.shadow
-	readonly property string bgDeep: ui.colors.bg_deep ?? ui.colors.shadow
+	// Live preview while browsing Themes or Wallpapers in LookView: shell + wallpaper update
+	// in memory immediately, while apply-ui --preview syncs Hyprland borders, Ghostty and Neovim.
+	property var previewColors: null
+	property string previewWallpaperPath: ""
+	property string committedTheme: ""
+	property string committedWallpaper: ""
+	property bool desktopPreviewActive: false
+	// Normalized 0..1 origin for the radial wallpaper reveal shader.
+	property point wallpaperRevealOrigin: Qt.point(0.5, 0.5)
+	readonly property var activeColors: previewColors ?? ui.colors
+
+	CommandRunner {
+		id: desktopPreview
+		mode: "latest"
+	}
+
+	function setPreview(colors: var, wallPath: string, themeName: string): void {
+		committedTheme = "";
+		committedWallpaper = "";
+		previewColors = colors ?? null;
+		previewWallpaperPath = wallPath ?? "";
+		if (themeName && themeName !== "") {
+			desktopPreviewActive = true;
+			desktopPreview.run([Commands.bin + "apply-ui", "--preview=" + themeName]);
+		}
+	}
+
+	function commitPreview(themeName: string, wallPath: string): void {
+		committedTheme = themeName;
+		committedWallpaper = wallPath;
+		desktopPreviewActive = false;
+		if (themeName !== "" && ui.theme?.name === themeName) {
+			committedTheme = "";
+			previewColors = null;
+		}
+		if (wallPath !== "" && wallpaperPath === wallPath) {
+			committedWallpaper = "";
+			previewWallpaperPath = "";
+		}
+	}
+
+	function clearPreview(): void {
+		if (committedTheme === "") {
+			previewColors = null;
+			if (desktopPreviewActive) {
+				desktopPreviewActive = false;
+				desktopPreview.run([Commands.bin + "apply-ui", "--preview-restore"]);
+			}
+		}
+		if (committedWallpaper === "")
+			previewWallpaperPath = "";
+	}
+
+	readonly property string bgMain: activeColors.bg_main
+	readonly property string bgCard: activeColors.bg_card
+	readonly property string bgHover: activeColors.bg_hover
+	readonly property string border: activeColors.border
+	readonly property string accentBlue: activeColors.accent_blue
+	readonly property string accentPurple: activeColors.accent_purple
+	readonly property string accentGreen: activeColors.accent_green
+	readonly property string warning: activeColors.warning
+	readonly property string critical: activeColors.critical
+	readonly property string textMain: activeColors.text_main
+	readonly property string textDim: activeColors.text_dim
+	readonly property string textMuted: activeColors.text_muted
+	readonly property string shadow: activeColors.shadow
+	readonly property string bgDeep: activeColors.bg_deep ?? activeColors.shadow
 
 	readonly property color scrimColor: "#000000"
 	readonly property color backdropColor: alpha(scrimColor, ui.opacity.dim_special)
-
-	readonly property int wallpaperGrow: 900
-	readonly property int wallpaperFeather: 120
 
 	readonly property int borderSize: ui.border.size
 	// The tiles' hairlines go with the windows' border.
@@ -158,7 +217,7 @@ Singleton {
 
 	// --- Wallpaper state (~/.cache/wallpaper/current & `wallpaper` CLI) ------
 	property string wallpaperPath: ""
-	readonly property string wallpaperUrl: fileUrl(wallpaperPath)
+	readonly property string wallpaperUrl: fileUrl(previewWallpaperPath !== "" ? previewWallpaperPath : wallpaperPath)
 	readonly property string wallpaperName: wallpaperPath.replace(/^.*\//, "").replace(/\.[^.]*$/, "")
 	property var wallpapers: []
 	property var wallpaperThumbs: ({})
@@ -166,6 +225,12 @@ Singleton {
 
 	function fileUrl(path: string): string {
 		return path === "" ? "" : "file://" + path.split("/").map(encodeURIComponent).join("/");
+	}
+
+	function wallpaperPathFor(stem: string): string {
+		if (!stem)
+			return "";
+		return wallpapers.find(p => p.replace(/^.*\//, "").replace(/\.[^.]*$/, "") === stem) ?? "";
 	}
 
 	function wallpaperThumbUrl(path: string): string {
@@ -216,7 +281,13 @@ Singleton {
 		onFileChanged: reload()
 		onLoaded: {
 			var next = this.text().trim();
-			if (next === "" || next === theme.wallpaperPath)
+			if (next === "")
+				return;
+			if (theme.committedWallpaper !== "" && next === theme.committedWallpaper) {
+				theme.committedWallpaper = "";
+				theme.previewWallpaperPath = "";
+			}
+			if (next === theme.wallpaperPath)
 				return;
 			var first = theme.wallpaperPath === "";
 			theme.wallpaperPath = next;

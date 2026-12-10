@@ -8,7 +8,7 @@ import QtQuick
 Singleton {
 	id: root
 
-	// "launcher", "actions", "notifications", "weather", or "" with nothing open.
+	// "launcher", "look", "actions", "notifications", "weather", or "" with nothing open.
 	readonly property var drawers: ["actions", "notifications", "weather"]
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
@@ -90,6 +90,16 @@ Singleton {
 					root.close();
 			} else if (ev.name === "workspacev2" || ev.name === "activespecial" || ev.name === "focusedmon") {
 				root.close();
+			} else if (ev.name === "openwindow" && root.active !== "") {
+				// Hyprland withholds the focus from a window opened under a panel: the panel goes, the window gets it.
+				var parts = String(ev.data ?? "").split(",");
+				var ws = parts[1] ?? "";
+				var shown = Hyprland.monitors.values.some(m => m.activeWorkspace?.name === ws)
+					|| Object.values(Hypr.activeSpecials).includes(ws);
+				if (!shown)
+					return;
+				root.close();
+				Hypr.focusWhenFree("0x" + parts[0]);
 			}
 		}
 	}

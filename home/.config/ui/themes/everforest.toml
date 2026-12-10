@@ -1,17 +1,17 @@
 # Everforest Dark, medium contrast.
 name = "Everforest"
 wallpaper = "everforest"
-accent = "green"
+accent = "teal"
 
 [colors]
 bg_main = "#2d353b"
 bg_card = "#343f44"
 bg_hover = "#3d484d"
 border = "#4f585e"
-accent_blue = "#a7c080"
-accent_purple = "#83c092"
+accent_blue = "#7fbbb3"
+accent_purple = "#d699b6"
 accent_green = "#a7c080"
-teal = "#7fbbb3"
+teal = "#83c092"
 pink = "#d699b6"
 orange = "#e69875"
 warning = "#dbbc7f"

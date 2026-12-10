@@ -184,8 +184,11 @@ PanelWindow {
 		id: batRoot
 		property color color: Battery.color
 		readonly property real ratio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
-		// Balanced bolt centered at (15.5, 8) inside the 29x13 body so both bolt and charge level read clearly.
+		// Plugged in and held at the conservation cap (not actively charging).
+		readonly property bool careHeld: Battery.plugged && Modes.batteryCare && !Battery.charging
+		// Balanced bolt and shield centered at (15.5, 8) inside the 29x13 body.
 		readonly property string boltPath: "M17.1 0.7 L11.3 8.6 H15.1 L13.9 15.3 L19.7 7.4 H15.9 Z"
+		readonly property string shieldPath: "M15.5 2.0 C17.3 3.2 19.3 3.7 20.4 3.9 V8.2 C20.4 11.4 18.2 13.3 15.5 14.3 C12.8 13.3 10.6 11.4 10.6 8.2 V3.9 C11.7 3.7 13.7 3.2 15.5 2.0 Z"
 		visible: Battery.present
 		width: 34
 		height: 16
@@ -200,17 +203,23 @@ PanelWindow {
 			var fill = Battery.percent > 0
 				? '<rect x="3.4" y="3.9" width="' + fillW + '" height="8.2" rx="1.3" fill="' + c + '"/>'
 				: "";
+			// When Battery Care is armed (on battery or charging below cap), show a crisp 80% limit tick.
+			var careTick = Modes.batteryCare && !batRoot.careHeld
+				? '<rect x="22.1" y="3.3" width="1.6" height="9.4" rx="0.8" fill="' + c + '" opacity="0.55"/>'
+				: "";
 			var body = crit
 				+ '<rect x="1" y="1.5" width="29" height="13" rx="3.2" fill="none" stroke="' + c + '" stroke-width="1.5"/>'
 				+ fill
+				+ careTick
 				+ '<rect x="31.8" y="5.5" width="2.2" height="5" rx="1" fill="' + c + '"/>';
+			var badgePath = batRoot.careHeld ? batRoot.shieldPath : batRoot.boltPath;
 			var svg = Battery.plugged
 				? '<defs><mask id="b" maskUnits="userSpaceOnUse" x="0" y="0" width="34" height="16">'
 					+ '<rect width="34" height="16" fill="white"/>'
-					+ '<path d="' + batRoot.boltPath + '" fill="black" stroke="black" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>'
+					+ '<path d="' + badgePath + '" fill="black" stroke="black" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>'
 					+ '</mask></defs>'
 					+ '<g mask="url(#b)">' + body + '</g>'
-					+ '<path d="' + batRoot.boltPath + '" fill="' + c + '"/>'
+					+ '<path d="' + badgePath + '" fill="' + c + '"/>'
 				: body;
 			return "data:image/svg+xml;utf8," + encodeURIComponent(
 				'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 34 16">' + svg + '</svg>');
@@ -426,10 +435,13 @@ PanelWindow {
 	property Item lastTipTarget: system
 	property string lastTipText: ""
 	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
+		: awakePill.hovered && Modes.awake ? awakePill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Battery.present && Panels.active !== "actions" ? system
 		: null
-	readonly property string activeTipText: activeTipTarget === btPill
+	readonly property string activeTipText: activeTipTarget === awakePill
+		? "Keep awake · click to turn off"
+		: activeTipTarget === btPill
 		? System.btConnected.map(d => {
 			var pct = System.btBattery(d);
 			return System.btName(d) + (pct >= 0 ? " · " + pct + "%" : "");
@@ -944,6 +956,13 @@ PanelWindow {
 			}
 
 			Pill {
+				id: awakePill
+				shown: Modes.awake
+				icon: "coffee"
+				onActivated: Commands.run("awake")
+			}
+
+			Pill {
 				id: btPill
 				shown: System.btConnected.length > 0
 				icon: System.btIcon
@@ -967,13 +986,12 @@ PanelWindow {
 					anchors.verticalCenter: parent.verticalCenter
 					visible: !System.online || !system.showBattery
 					name: System.netIcon
-					color: Modes.awake ? Theme.accentBlue : System.online ? Theme.textMain : Theme.textDim
+					color: System.online ? Theme.textMain : Theme.textDim
 				}
 
 				Row {
 					id: batteryRow
-					// Low battery takes precedence; otherwise Keep awake tints it blue even while charging.
-					property color tint: Modes.awake && !Battery.low ? Theme.accentBlue : Battery.color
+					property color tint: Battery.color
 					Behavior on tint { ColorAnimation { duration: Theme.animFast } }
 					anchors.verticalCenter: parent.verticalCenter
 					visible: system.showBattery
@@ -1014,7 +1032,8 @@ PanelWindow {
 
 						LineIcon {
 							id: boltIcon
-							name: "zap"
+							readonly property bool careHeld: Modes.batteryCare && !Battery.charging
+							name: careHeld ? "shield" : "zap"
 							size: 14
 							color: batteryRow.tint
 						}

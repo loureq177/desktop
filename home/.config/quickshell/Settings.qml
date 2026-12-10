@@ -163,13 +163,6 @@ Singleton {
 		return page(section).label + (sub !== "" ? " › " + sub : "");
 	}
 
-	function wallpaperThumb(stem: string): string {
-		if (!stem)
-			return "";
-		var found = Theme.wallpapers.find(p => p.replace(/^.*\//, "").replace(/\.[^.]*$/, "") === stem);
-		return found ? Theme.wallpaperThumbUrl(found) : "";
-	}
-
 	readonly property var uiEntries: uiValues.map(v => {
 		var name = v.section + "." + v.key;
 		var meta = uiMeta[name] ?? { sub: humanize(v.section), label: humanize(v.key) };
@@ -177,8 +170,17 @@ Singleton {
 		var choices = uiChoices[name] ? uiChoices[name].map(c => {
 				if (typeof c !== "object")
 					return { label: c, value: c };
-				if (name === "theme.name")
-					return { label: c.label, value: c.value, thumb: root.wallpaperThumb(c.wallpaper ?? ""), palette: c.palette };
+				if (name === "theme.name") {
+					var wallPath = Theme.wallpaperPathFor(c.wallpaper ?? "");
+					return {
+						label: c.label,
+						value: c.value,
+						thumb: wallPath ? Theme.wallpaperThumbUrl(wallPath) : "",
+						wallpaperPath: wallPath,
+						colors: c.colors ?? null,
+						palette: c.palette
+					};
+				}
 				return c;
 			})
 			: meta.sizes ? meta.sizes.concat(meta.sizes.includes(v.value) ? [] : [v.value]).sort((a, b) => a - b).map(n => ({ label: n + " px", value: n }))
@@ -346,8 +348,8 @@ Singleton {
 			apply: v => Prefs.set(key, v), isChanged: () => Prefs.changed(key), reset: () => Prefs.reset(key)
 		}, extra ?? {});
 		return [
-			entry("batteryIcon", "Top bar", "Battery icon", "On the bar; off with percentage shows only the number and a bolt while charging", "battery-medium"),
-			entry("batteryPercent", "Top bar", "Battery percentage", "On the bar, not only on hover", "battery-medium"),
+			entry("batteryIcon", "Top bar", "Battery icon", "On the bar; turning off switches to percentage (with a bolt while charging)", "battery-medium"),
+			entry("batteryPercent", "Top bar", "Battery percentage", "Show the percentage on the bar, not only on hover", "battery-medium"),
 			entry("weather", "Top bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
 			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
 			entry("clockWeekday", "Clock", "Day of the week", "Before the date: Wed 4 Nov", "calendar", { keywords: "date" }),

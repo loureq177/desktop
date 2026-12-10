@@ -224,6 +224,33 @@ class TestApplyUi(unittest.TestCase):
             parsed = tomllib.load(f)
         self.assertEqual(parsed["font"]["family"], r"Foo\1Bar")
 
+    def test_theme_switch_replaces_symlinks_without_dirtying_target(self):
+        repo_target = self.tmp / "repo_ui.toml"
+        repo_target.write_text((self.cfg / "ui/ui.toml").read_text(encoding="utf-8"), encoding="utf-8")
+        orig = repo_target.read_text(encoding="utf-8")
+        (self.cfg / "ui/ui.toml").unlink()
+        (self.cfg / "ui/ui.toml").symlink_to(repo_target)
+
+        r = self.run_apply_ui("--no-reload", "--set=theme.name=nord")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.cfg / "ui/ui.toml").is_symlink())
+        self.assertEqual(repo_target.read_text(encoding="utf-8"), orig)
+        with (self.cfg / "ui/ui.toml").open("rb") as f:
+            self.assertEqual(tomllib.load(f)["theme"]["name"], "nord")
+
+    def test_preview_and_restore_leave_ui_toml_untouched(self):
+        orig_toml = (self.cfg / "ui/ui.toml").read_text(encoding="utf-8")
+        r1 = self.run_apply_ui("--no-reload", "--preview=kanagawa")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertEqual((self.cfg / "ui/ui.toml").read_text(encoding="utf-8"), orig_toml)
+        self.assertIn('local theme = "kanagawa"', (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8"))
+        self.assertIn("background = #1f1f28", (self.cfg / "ghostty/ui.conf").read_text(encoding="utf-8"))
+
+        r2 = self.run_apply_ui("--no-reload", "--preview-restore")
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        self.assertIn('local theme = "github"', (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8"))
+        self.assertIn("background = #0d1117", (self.cfg / "ghostty/ui.conf").read_text(encoding="utf-8"))
+
 
 class TestApplyApps(unittest.TestCase):
     def setUp(self):
@@ -265,6 +292,13 @@ class TestApplyApps(unittest.TestCase):
         exes = self.apps.rendered_exes()
         self.assertEqual(set(exes), {s["name"] for s in choices["special"]})
         self.assertTrue(all(isinstance(v, str) and v for v in exes.values()))
+
+    def test_terminal_special_starts_in_its_dir_only_when_it_exists(self):
+        browser = {"engine": "chromium", "exec": "chromium"}
+        there = {"name": "ai", "key": "A", "title": "AI", "app": "Agent", "term": "agent", "dir": str(self.tmp)}
+        self.assertEqual(self.apps.hypr_special(there, browser)["exe"], f"ghostty +new-window --working-directory={self.tmp} -e agent")
+        gone = {**there, "dir": str(self.tmp / "missing")}
+        self.assertEqual(self.apps.hypr_special(gone, browser)["exe"], "ghostty +new-window -e agent")
 
     def test_desktop_entry_handles_leading_comments_and_empty_command(self):
         data_dir = self.tmp / "data"

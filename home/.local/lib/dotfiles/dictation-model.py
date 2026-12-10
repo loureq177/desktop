@@ -18,6 +18,7 @@ RUN_DIR = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
 SOCKET = os.path.join(RUN_DIR, "dictation.sock")
 DATA = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
 MODEL = os.path.join(DATA, "parakeet", "parakeet-tdt-0.6b-v3-onnx")
+VAD = os.path.join(DATA, "parakeet", "silero-vad")
 IDLE = 60
 
 
@@ -73,6 +74,11 @@ def serve() -> None:
         # 1.0 GB held instead of 1.3, as fast.
         options.enable_cpu_mem_arena = False
         model = onnx_asr.load_model("nemo-parakeet-tdt-0.6b-v3", MODEL, quantization="int8", sess_options=options)
+        use_vad = os.path.isfile(os.path.join(VAD, "silero_vad.onnx"))
+        if use_vad:
+            vad_opts = onnxruntime.SessionOptions()
+            vad_opts.intra_op_num_threads = 1
+            model = model.with_vad(onnx_asr.load_vad("silero", VAD, sess_options=vad_opts))
         sock.settimeout(IDLE)
         while True:
             try:
@@ -89,7 +95,11 @@ def serve() -> None:
                 if not path:
                     continue
                 try:
-                    reply = "ok\n" + model.recognize(path)
+                    if use_vad:
+                        text = " ".join(s.text.strip() for s in model.recognize(path) if s.text.strip())
+                    else:
+                        text = model.recognize(path)
+                    reply = "ok\n" + text
                 except Exception as e:  # a bad file must not take the model down
                     reply = f"error\n{e}"
                 with contextlib.suppress(OSError):

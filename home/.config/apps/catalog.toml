@@ -1,13 +1,14 @@
 # What `apply-apps` renders: browsers, and per category one app on a special
 # workspace (SUPER + SHIFT + its key).
 #
-# An app is a web app (`url`), a terminal program (`term`) or a program of its own
-# (`exec`, with the window `class` it opens). `icon` is the bar's (LineIcons.js,
-# the category's when left out), `app_icon` the launcher's (icons/ or a theme icon),
-# `desktop` the desktop entry the launcher lists as the special instead, `title`
-# what the web app's window title has in it (its name when left out), `player` the
-# MPRIS player it plays through. `pacman` and `flatpak` are what it needs, `pkgbuild`
-# what is built for it from home/.local/share/pkgbuilds (only once it is picked).
+# An app is a web app (`url`), a terminal program (`term`, started in `dir` when
+# given) or a program of its own (`exec`, with the window `class` it opens). `icon` is
+# the bar's (LineIcons.js, the category's when left out), `app_icon` the launcher's
+# (icons/ or a theme icon), `desktop` the desktop entry the launcher lists as the
+# special instead, `title` what the web app's window title has in it (its name when
+# left out), `player` the MPRIS player it plays through. `pacman` and `flatpak` are
+# what it needs, `pkgbuild` what is built for it from home/.local/share/pkgbuilds
+# (only once it is picked).
 
 # Taken by other SUPER + SHIFT binds (binds.lua): the browser, moving windows, killing one.
 reserved = ["B", "H", "J", "K", "L", "Q"]
@@ -104,7 +105,9 @@ title = "AI"
 key = "A"
 icon = "sparkles"
 apps = [
-	{ name = "Claude", url = "https://claude.ai", app_icon = "claude-desktop" },
+	{ name = "Antigravity CLI", term = "agy", dir = "~/Projects", app_icon = "antigravity" },
+	{ name = "Claude Code", term = "claude", dir = "~/Projects", app_icon = "utilities-terminal" },
+	{ name = "Claude", url = "https://claude.ai" },
 	{ name = "ChatGPT", url = "https://chatgpt.com" },
 	{ name = "Gemini", url = "https://gemini.google.com" },
 ]

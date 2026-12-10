@@ -22,7 +22,7 @@ StandbyWindow {
 	readonly property bool animating: modalAnim.running
 
 	open: shown || progress > 0
-	backdropOpacity: progress * root.pane.backdropScale
+	backdropOpacity: progress
 	backdropEnabled: shown
 	onBackdropPressed: Panels.close("launcher")
 	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None

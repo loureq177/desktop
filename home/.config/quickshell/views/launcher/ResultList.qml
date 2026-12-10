@@ -6,7 +6,7 @@ import QtQuick.Layouts
 
 // Rows of the launcher's lists: { label, subtitle, icon, lineIcon, run } and maybe chord,
 // changed (the chord in blue), editing (the subtitle in blue), desc (said beside the name of the
-// picked row only), argument (what to type after it), thumb (a picture), swatch (a colour), accent,
+// picked row only), argument (what to type after it), swatch (a colour), accent,
 // heading, confirm, setting, armId, usage (Prefs's usage key); run returning false keeps the launcher.
 // A row of `tiles` (items too) shows them side by side: Left and Right pick among them.
 SelectList {
@@ -355,34 +355,6 @@ SelectList {
 						}
 					}
 
-					// A picture to pick (a wallpaper), with its name under it.
-					ClippingRectangle {
-						visible: !!tile.modelData.thumb
-						x: 8
-						y: 8
-						width: parent.width - 16
-						height: parent.height - 44
-						radius: Theme.roundingSubtle
-						color: Theme.glass(Theme.bgCard)
-
-						Image {
-							anchors.fill: parent
-							source: tile.modelData.thumb ?? ""
-							sourceSize: Qt.size(640, 360)
-							fillMode: Image.PreserveAspectCrop
-							asynchronous: true
-							mipmap: true
-						}
-
-						Rectangle {
-							anchors.fill: parent
-							radius: Theme.roundingSubtle
-							color: "transparent"
-							border.color: tile.modelData.subtitle ? Theme.accentBlue : Theme.tileBorderHover
-							border.width: tile.modelData.subtitle ? 1 : Theme.hairline
-						}
-					}
-
 					IconImage {
 						readonly property string name: tile.modelData.icon ?? ""
 						visible: name !== ""
@@ -404,7 +376,7 @@ SelectList {
 					StyledText {
 						anchors.horizontalCenter: parent.horizontalCenter
 						readonly property bool armed: list.armedId !== "" && tile.modelData.armId === list.armedId
-						y: tile.modelData.thumb ? parent.height - 32 : Math.round((list.tileHeight - 6 - list.tileContent) / 2) + list.tileIcon + list.tileGap
+						y: Math.round((list.tileHeight - 6 - list.tileContent) / 2) + list.tileIcon + list.tileGap
 						width: parent.width - 12
 						horizontalAlignment: Text.AlignHCenter
 						font.pixelSize: Theme.fontSizeSmall
@@ -458,25 +430,8 @@ SelectList {
 			spacing: 12
 
 			Item {
-				Layout.preferredWidth: row.modelData.thumb ? Math.round(Theme.rowIcon * 16 / 9) : Theme.rowIcon
+				Layout.preferredWidth: Theme.rowIcon
 				Layout.preferredHeight: Theme.rowIcon
-
-				// A picture to pick (a wallpaper), cached at 640x360 and mipmapped for sharp downscaling.
-				ClippingRectangle {
-					visible: !!row.modelData.thumb
-					anchors.fill: parent
-					radius: Theme.roundingSubtle
-					color: Theme.glass(Theme.bgCard)
-
-					Image {
-						anchors.fill: parent
-						source: row.modelData.thumb ?? ""
-						sourceSize: Qt.size(640, 360)
-						fillMode: Image.PreserveAspectCrop
-						asynchronous: true
-						mipmap: true
-					}
-				}
 
 				Rectangle {
 					visible: !!row.modelData.swatch
@@ -500,7 +455,7 @@ SelectList {
 
 				LineIcon {
 					anchors.centerIn: parent
-					name: row.modelData.icon || row.modelData.thumb ? "" : (row.modelData.lineIcon ?? "")
+					name: row.modelData.icon ? "" : (row.modelData.lineIcon ?? "")
 					size: 22
 					color: row.tint
 				}
@@ -535,8 +490,10 @@ SelectList {
 			}
 
 			StyledText {
-				// What it does, only on the picked row: the rest of the list stays quiet.
-				readonly property string desc: !row.selected ? "" : typeof row.modelData.desc === "function" ? row.modelData.desc() : (row.modelData.desc ?? "")
+				// Settings show their subtitle on every row; other lists keep unselected rows quiet.
+				readonly property string desc: row.selected || row.modelData.alwaysDesc === true
+					? (typeof row.modelData.desc === "function" ? row.modelData.desc() : (row.modelData.desc ?? ""))
+					: ""
 				Layout.fillWidth: true
 				font.pixelSize: Theme.fontSizeSmall
 				color: row.armed || row.armedOutside ? Theme.warning : Theme.textDim
@@ -560,25 +517,6 @@ SelectList {
 					var s = row.modelData.setting;
 					if (s?.setValue)
 						list.keepIndex(() => s.setValue(val));
-				}
-			}
-
-			// Multi-color theme preview strip (Settings › Theme).
-			Row {
-				visible: Array.isArray(row.modelData.palette) && row.modelData.palette.length > 0
-				spacing: 4
-
-				Repeater {
-					model: row.modelData.palette ?? []
-					delegate: Rectangle {
-						required property string modelData
-						width: 14
-						height: 14
-						radius: 7
-						color: modelData
-						border.color: Theme.tileBorderHover
-						border.width: 1
-					}
 				}
 			}
 

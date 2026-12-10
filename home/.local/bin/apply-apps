@@ -50,7 +50,7 @@ def special(category, app, key):
         "title": category["title"],
         "app": app["name"],
     }
-    for field in ("url", "term", "exec", "class", "title", "icon", "app_icon", "desktop", "player"):
+    for field in ("url", "term", "dir", "exec", "class", "title", "icon", "app_icon", "desktop", "player"):
         if field in app:
             s["window_title" if field == "title" else field] = app[field]
     s.setdefault("icon", category.get("icon", ""))
@@ -173,7 +173,10 @@ def hypr_special(s, browser):
             h["exe"] = f"{BIN}/webapp chromium {shlex.quote(browser['exec'])} {url}"
             h["class"] = ".*-" + regex_literal(host) + "_.*"
     elif "term" in s:
-        h["exe"] = f"ghostty +new-window -e {s['term']}"
+        # Ghostty opens no window in a folder that is not there.
+        cwd = Path(s.get("dir", "~")).expanduser()
+        flag = f" --working-directory={shlex.quote(str(cwd))}" if "dir" in s and cwd.is_dir() else ""
+        h["exe"] = f"ghostty +new-window{flag} -e {s['term']}"
     else:
         h["exe"] = s["exec"]
         if "class" in s:

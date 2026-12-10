@@ -122,9 +122,6 @@ Singleton {
 			? { id: "timer", group: "modes", name: "Stop timer", desc: () => Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }
 			: { id: "timer", group: "modes", name: "Timer", icon: "timer", keywords: "countdown alarm", query: "/timer ", argument: "duration", hint: "25, 1h 30, 90s", run: () => script("timer") },
 		{ id: "awake", group: "modes", name: "Keep awake", icon: "coffee", active: Modes.awake, keywords: "caffeine", run: () => script("awake-toggle") },
-		...(Modes.batteryCareSupported ? [
-			{ id: "batterycare", group: "modes", name: "Battery care", desc: "Stops charging short of full", icon: "battery-medium", active: Modes.batteryCare, tint: Theme.accentGreen, keywords: "charge limit", run: () => script("battery-care") }
-		] : []),
 
 		{ id: "sound", group: "connections", name: "Sound", desc: "Output, microphone", icon: "volume-2", keywords: "audio speakers headphones input", run: () => open("actions", "sound") },
 		{ id: "mic", group: "connections", name: Audio.inputMuted ? "Unmute microphone" : "Mute microphone", icon: Audio.inputMuted ? "mic" : "mic-off", keywords: "mic", run: () => Audio.toggleInputMute() },
@@ -146,10 +143,6 @@ Singleton {
 		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => afterClose(["sh", "-c", "loginctl lock-session && systemctl suspend"]) },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },
 		{ id: "reboot", group: "session", name: "Reboot", icon: "rotate-cw", confirm: "reboot", run: () => shutdown("systemctl reboot --no-wall", "Rebooting…") },
-		...(Modes.dgpuSupported ? [Modes.dgpuOff
-			? { id: "dgpu", group: "session", name: "Reboot with dGPU", desc: "For external screens and games", icon: "cpu", confirm: "reboot", keywords: "nvidia gpu", run: () => shutdown(root.bin + "dgpu on; systemctl reboot --no-wall", "Rebooting…") }
-			: { id: "dgpu", group: "session", name: "Reboot without dGPU", desc: "Faster boot, no screens on its ports", icon: "cpu", confirm: "reboot", keywords: "nvidia gpu integrated", run: () => shutdown(root.bin + "dgpu off; systemctl reboot --no-wall", "Rebooting…") }
-		] : []),
 		{ id: "poweroff", group: "session", name: "Power off", icon: "power", confirm: "power off", keywords: "shutdown", run: () => shutdown("systemctl poweroff --no-wall", "Powering off…") }
 	])
 }

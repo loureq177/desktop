@@ -79,9 +79,6 @@ Singleton {
 	}
 	readonly property bool batteryCareSupported: batteryCareMarker.loaded
 	readonly property bool batteryCare: batteryCareMarker.loaded && batteryCareMarker.state === "on"
-	// The NVIDIA GPU of the next boot (`dgpu`); only where it can be switched.
-	readonly property bool dgpuSupported: dgpuMarker.loaded
-	readonly property bool dgpuOff: dgpuMarker.loaded && dgpuMarker.state === "off"
 	readonly property bool awake: awakeMarker.loaded
 	readonly property bool recording: recordingMarker.loaded
 	// "recording", "transcribing", or "" while it is off.
@@ -399,7 +396,6 @@ Singleton {
 	Marker { id: recordingMarker; path: root.runDir + "/recording_status" }
 	Marker { id: dictationMarker; path: root.runDir + "/dictation" }
 	Marker { id: batteryCareMarker; path: root.runDir + "/battery_care" }
-	Marker { id: dgpuMarker; path: "/var/lib/dgpu/mode" }
 
 	Marker {
 		id: timerMarker

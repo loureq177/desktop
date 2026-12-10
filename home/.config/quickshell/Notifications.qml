@@ -49,7 +49,7 @@ Singleton {
 				urgency: r.urgency, image: r.image, appIcon: r.appIcon, actions: [], expireTimeout: 0 }, r.time);
 			// Named as the app showed it when it was saved: no lookup of a name that may have changed.
 			row.appName = r.appName;
-			root.history.append(row);
+			root.history.append(root.withoutAppTitle(row));
 			if (r.nid > 0)
 				root.restoredIds[r.nid] = -(i + 1);
 		}
@@ -134,7 +134,7 @@ Singleton {
 
 	function row(n, when: double): var {
 		var now = Date.now();
-		return {
+		return root.withoutAppTitle({
 			nid: n.id,
 			appName: root.displayAppName(n),
 			rawApp: n.appName || n.desktopEntry || "",
@@ -154,7 +154,17 @@ Singleton {
 			// Precomputed group metadata for history rows (updated by syncGroups()).
 			groupHead: false,
 			groupCount: 0
-		};
+		});
+	}
+
+	// A title that only repeats the app's name (Ghostty's): the body's first line takes its place.
+	function withoutAppTitle(r): var {
+		if (r.appName === "" || r.summary.trim().toLowerCase() !== r.appName.toLowerCase() || r.body.trim() === "")
+			return r;
+		var lines = r.body.trim().split("\n");
+		r.summary = lines[0].trim();
+		r.body = lines.slice(1).join("\n").trim();
+		return r;
 	}
 
 	// A toast under the pointer stays; when the pointer leaves, its timeout
