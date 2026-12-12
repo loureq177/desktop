@@ -1,5 +1,4 @@
 import "../.."
-import "../../Search.js" as Search
 import "../../widgets"
 import "../../widgets/Input.js" as Pointer
 import Quickshell.Wayland
@@ -8,14 +7,14 @@ import QtQuick.Effects
 import QtQuick.Layouts
 
 // One search field over the lists (LauncherPane): apps (with settings and files),
-// clipboard, emoji, keys, settings and power; Backspace in the empty field goes back to the apps.
+// clipboard, emoji, keys and settings; Backspace in the empty field goes back to the apps.
 StandbyWindow {
 	id: root
 
 	property string scope: "apps"
-	readonly property var panes: ({ apps: apps, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings, power: power })
+	readonly property var panes: ({ apps: apps, emoji: emoji, clipboard: clipboard, keys: keys, settings: settings })
 	readonly property var pane: panes[scope]
-	readonly property var lists: ["apps", "clipboard", "emoji", "keys", "settings", "power"]
+	readonly property var lists: ["apps", "clipboard", "emoji", "keys", "settings"]
 
 	readonly property bool shown: Panels.active === "launcher"
 	property real progress: 0
@@ -330,6 +329,27 @@ StandbyWindow {
 									}
 								}
 							}
+
+							IconButton {
+								id: powerButton
+								readonly property var command: Commands.get("power")
+								readonly property string chord: Keybinds.chordFor(command.bind)
+
+								implicitWidth: Theme.controlHeight
+								implicitHeight: Theme.controlHeight
+								icon: command.icon
+								iconSize: 18
+								outlined: false
+								iconColor: Theme.textDim
+								onClicked: Panels.open("power")
+
+								Tip {
+									text: powerButton.command.name + (powerButton.chord !== "" ? " · " + Keybinds.prose(powerButton.chord) : "")
+									visible: powerButton.hovered && !powerButton.wasClicked
+									x: Math.round((powerButton.width - width) / 2)
+									y: powerButton.height + 6
+								}
+							}
 						}
 					}
 				}
@@ -382,32 +402,6 @@ StandbyWindow {
 						anchors.fill: parent
 						visible: root.scope === "settings"
 						query: visible ? search.text : ""
-					}
-
-					// Session commands (lock, suspend, log out, reboot, power off).
-					LauncherPane {
-						id: power
-						anchors.fill: parent
-						visible: root.scope === "power"
-						query: visible ? search.text : ""
-						view: powerList
-						icon: "power"
-						placeholder: "Search the power menu…"
-						onQueryChanged: powerList.reset()
-
-						ResultList {
-							id: powerList
-							anchors.fill: parent
-							emptyText: "Nothing matches"
-							items: Search.rank(Commands.all.filter(c => c.group === "session" && c.id !== "power").map(c => ({
-								label: c.name,
-								lineIcon: c.icon,
-								keywords: c.keywords,
-								confirm: c.confirm,
-								chord: c.bind ? Keybinds.chordFor(c.bind) : "",
-								run: c.run
-							})), it => Search.itemScore(it, power.query))
-						}
 					}
 				}
 

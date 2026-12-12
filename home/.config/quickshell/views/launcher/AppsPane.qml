@@ -162,8 +162,11 @@ LauncherPane {
 					Settings.set(e, !e.value);
 					return false;
 				}
-				if (e.name === "theme.name" || e.id === "wallpaper") {
-					Panels.open("look", e.id === "wallpaper" ? "wallpaper" : "theme");
+				if (e.name === "theme.name" || e.id === "wallpaper" || e.name === "colors.accent_blue" || e.name === "colors.accent_purple") {
+					var lookMode = e.id === "wallpaper" ? "wallpaper"
+						: e.name === "colors.accent_blue" ? "accent"
+						: e.name === "colors.accent_purple" ? "accent2" : "theme";
+					Panels.open("look", lookMode);
 					return false;
 				}
 				Panels.open("launcher", "settings", { edit: e });

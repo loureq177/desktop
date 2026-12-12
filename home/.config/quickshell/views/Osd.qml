@@ -3,6 +3,7 @@ import "../widgets"
 import Quickshell
 import Quickshell.Wayland
 import QtQuick
+import QtQuick.Effects
 
 // What just changed, a line in the middle of the bar. It opens from there and takes the
 // timer's place for the moment. Over a fullscreen window there is no bar: it comes on glass.
@@ -86,7 +87,8 @@ PanelWindow {
 	}
 	margins.top: Theme.barMarginY
 
-	implicitHeight: Theme.barHeight
+	readonly property bool overFullscreen: Hypr.fullscreenOn(win.screen)
+	implicitHeight: Theme.barHeight + (overFullscreen ? 24 : 0)
 
 	readonly property bool animating: reveal.running || nudge.running
 	onAnimatingChanged: System.boostGpu("osd", animating)
@@ -129,16 +131,39 @@ PanelWindow {
 		NumberAnimation { target: shift; property: "x"; to: 0; duration: 320; easing.type: Easing.OutBack; easing.overshoot: 3 }
 	}
 
-	Rectangle {
+	RectangularShadow {
+		visible: win.overFullscreen
+		x: face.x
+		y: face.y
+		width: face.width
+		height: face.height
+		scale: face.scale
+		opacity: face.opacity
+		radius: Theme.roundingElement
+		offset.y: 6
+		blur: 20
+		color: Theme.alpha(Theme.shadow, 0.42)
+	}
+
+	Item {
 		id: face
-		anchors.centerIn: parent
+		anchors.horizontalCenter: parent.horizontalCenter
+		y: 0
 		transform: Translate { id: shift }
 		width: (line.width + 2 * Theme.paddingCard) * win.revealed
-		height: parent.height
+		height: Theme.barHeight
+		scale: win.overFullscreen ? 0.94 + 0.06 * win.revealed : 1
 		opacity: win.revealed
 		clip: win.revealed < 1
-		color: Hypr.fullscreenOn(win.screen) ? Theme.surface : "transparent"
-		radius: Theme.roundingElement
+
+		Squircle {
+			visible: win.overFullscreen
+			anchors.fill: parent
+			radius: Theme.roundingElement
+			color: Theme.surface
+			borderColor: Theme.border
+			borderWidth: Theme.borderSize
+		}
 
 		Row {
 			id: line

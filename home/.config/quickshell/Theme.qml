@@ -26,6 +26,11 @@ Singleton {
 			committedTheme = "";
 			previewColors = null;
 		}
+		if (committedAccentKey !== "" && ui.colors?.[committedAccentKey] === committedAccentValue) {
+			committedAccentKey = "";
+			committedAccentValue = "";
+			previewColors = null;
+		}
 	}
 
 	FileView {
@@ -42,6 +47,8 @@ Singleton {
 	property string previewWallpaperPath: ""
 	property string committedTheme: ""
 	property string committedWallpaper: ""
+	property string committedAccentKey: ""
+	property string committedAccentValue: ""
 	property bool desktopPreviewActive: false
 	// Normalized 0..1 origin for the radial wallpaper reveal shader.
 	property point wallpaperRevealOrigin: Qt.point(0.5, 0.5)
@@ -55,11 +62,40 @@ Singleton {
 	function setPreview(colors: var, wallPath: string, themeName: string): void {
 		committedTheme = "";
 		committedWallpaper = "";
+		committedAccentKey = "";
+		committedAccentValue = "";
 		previewColors = colors ?? null;
 		previewWallpaperPath = wallPath ?? "";
 		if (themeName && themeName !== "") {
 			desktopPreviewActive = true;
 			desktopPreview.run([Commands.bin + "apply-ui", "--preview=" + themeName]);
+		}
+	}
+
+	function setAccentPreview(colorKey: string, hexColor: string): void {
+		committedTheme = "";
+		committedAccentKey = "";
+		committedAccentValue = "";
+		var next = Object.assign({}, ui.colors);
+		next[colorKey] = hexColor;
+		previewColors = next;
+		var ab = String(next.accent_blue ?? "").replace(/^#/, "");
+		var ap = String(next.accent_purple ?? "").replace(/^#/, "");
+		if (ab.length === 6 && ap.length === 6) {
+			desktopPreviewActive = true;
+			desktopPreview.run(["hyprctl", "eval",
+				"hl.config({ general = { col = { active_border = { colors = { 'rgba(" + ab + "ee)', 'rgba(" + ap + "ee)' }, angle = 45 } } } })"]);
+		}
+	}
+
+	function commitAccentPreview(colorKey: string, hexColor: string): void {
+		committedAccentKey = colorKey;
+		committedAccentValue = hexColor;
+		desktopPreviewActive = false;
+		if (ui.colors?.[colorKey] === hexColor) {
+			committedAccentKey = "";
+			committedAccentValue = "";
+			previewColors = null;
 		}
 	}
 
@@ -78,7 +114,7 @@ Singleton {
 	}
 
 	function clearPreview(): void {
-		if (committedTheme === "") {
+		if (committedTheme === "" && committedAccentKey === "") {
 			previewColors = null;
 			if (desktopPreviewActive) {
 				desktopPreviewActive = false;

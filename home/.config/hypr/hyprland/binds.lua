@@ -143,8 +143,8 @@ end
 
 do
 	local bind = section("Session")
-	-- Lock is its first row: SUPER + Escape, Enter.
-	bind("SUPER + escape", "Power menu", panel("launcher-power"))
+	-- Lock is its first tile: SUPER + Escape, Enter (or L).
+	bind("SUPER + escape", "Power menu", panel("power"))
 end
 
 do

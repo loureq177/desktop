@@ -3,6 +3,7 @@ import "../widgets"
 import "../widgets/Input.js" as ListNav
 import Quickshell
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 
 // A tray app's menu under its icon; a submenu opens in its place with a way back.
@@ -41,18 +42,24 @@ PopupWindow {
 		close();
 	}
 
+	readonly property int shadowPad: 16
+	property real progress: 0
+
+	anchor.rect.x: -shadowPad
 	anchor.rect.y: anchor.item ? anchor.item.height + 6 : 0
 	anchor.rect.height: 1
 	anchor.edges: Edges.Top
 	anchor.gravity: Edges.Bottom
 	grabFocus: true
 	color: "transparent"
-	implicitWidth: card.width
-	implicitHeight: card.height
+	implicitWidth: card.width + shadowPad * 2
+	implicitHeight: card.height + shadowPad * 2
 
 	onVisibleChanged: {
-		if (visible)
-			fadeIn.restart();
+		if (visible) {
+			progress = 0;
+			glideIn.restart();
+		}
 	}
 
 	QsMenuOpener {
@@ -60,11 +67,30 @@ PopupWindow {
 		menu: root.current
 	}
 
+	RectangularShadow {
+		x: card.x
+		y: card.y
+		width: card.width
+		height: card.height
+		scale: card.scale
+		transformOrigin: card.transformOrigin
+		opacity: card.opacity
+		radius: Theme.roundingShown
+		offset.y: 8
+		blur: 20
+		color: Theme.alpha(Theme.shadow, 0.42)
+	}
+
 	Rectangle {
 		id: card
 
+		x: root.shadowPad
+		y: 4 + (1 - root.progress) * -6
 		width: Math.max(180, Math.min(320, column.implicitWidth + 12))
 		height: column.implicitHeight + 12
+		scale: 0.96 + 0.04 * root.progress
+		transformOrigin: Item.Top
+		opacity: root.progress
 		color: "transparent"
 		focus: true
 
@@ -96,13 +122,14 @@ PopupWindow {
 		}
 
 		NumberAnimation {
-			id: fadeIn
-			target: card
-			property: "opacity"
+			id: glideIn
+			target: root
+			property: "progress"
 			from: 0
 			to: 1
 			duration: Theme.animFast
-			easing.type: Easing.OutCubic
+			easing.type: Easing.BezierSpline
+			easing.bezierCurve: Theme.easeOutQuint
 		}
 
 		ColumnLayout {

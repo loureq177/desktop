@@ -138,7 +138,7 @@ Singleton {
 		{ id: "sysupdate", group: "system", name: "System update", icon: "package", keywords: "sysupdate", run: () => terminal("sysupdate") },
 		{ id: "sysclean", group: "system", name: "System cleanup", desc: "Caches, orphaned packages, the trash", icon: "trash", keywords: "sysclean", run: () => terminal("sysclean") },
 
-		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("launcher", "power") },
+		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
 		{ id: "lock", group: "session", name: "Lock", icon: "lock", run: () => afterClose(["loginctl", "lock-session"]) },
 		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => afterClose(["sh", "-c", "loginctl lock-session && systemctl suspend"]) },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },

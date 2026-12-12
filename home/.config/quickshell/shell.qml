@@ -46,6 +46,8 @@ ShellRoot {
 
 	LookView {}
 
+	PowerView {}
+
 	NotificationToasts {}
 
 	Osd {}
