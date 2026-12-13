@@ -384,7 +384,6 @@ SubViewPage {
 			visible: devices.errorMessage !== ""
 			Layout.fillWidth: true
 			text: devices.errorMessage
-			mono: true
 			font.pixelSize: Theme.fontSizeTiny
 			color: Theme.critical
 		}
@@ -465,7 +464,6 @@ SubViewPage {
 						anchors.right: parent.right
 						anchors.verticalCenter: parent.verticalCenter
 						text: modelData.rel
-						mono: true
 						font.pixelSize: Theme.fontSizeTiny
 						color: index === root.certPick ? Theme.textMain : Theme.textDim
 						elide: Text.ElideMiddle
@@ -496,7 +494,6 @@ SubViewPage {
 			visible: devices.errorMessage !== "" || passwordCard.busy
 			Layout.fillWidth: true
 			text: devices.errorMessage !== "" ? devices.errorMessage : devices.pendingStatus
-			mono: true
 			font.pixelSize: Theme.fontSizeTiny
 			color: devices.errorMessage !== "" ? Theme.critical : Theme.warning
 			wrapMode: Text.Wrap

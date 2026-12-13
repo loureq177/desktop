@@ -153,7 +153,7 @@ SubViewPage {
 				StyledText {
 					visible: row.end > 0
 					text: "Until " + Modes.clockText(row.end)
-					mono: true
+					tabular: true
 					font.pixelSize: Theme.fontSizeSmall
 					color: Theme.textDim
 				}

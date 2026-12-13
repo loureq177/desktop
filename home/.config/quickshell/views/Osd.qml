@@ -188,16 +188,16 @@ PanelWindow {
 				fill: win.tone
 			}
 
-			// Fixed 50 px for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
+			// Fixed width for numeric levels so 9% -> 10% -> "Muted" never shifts the bar.
 			StyledText {
 				anchors.verticalCenter: parent.verticalCenter
 				readonly property int cap: win.kind === "kill" ? 640 : win.kind === "wallpaper" ? 300 : 0
-				width: win.fixedNumeric ? 50 : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
+				width: win.fixedNumeric ? Math.round(50 * Theme.fontSizeBar / 15) : cap > 0 ? Math.min(implicitWidth, cap) : implicitWidth
 				horizontalAlignment: win.fixedNumeric ? Text.AlignRight : Text.AlignLeft
 				elide: cap > 0 ? Text.ElideMiddle : Text.ElideNone
 				textFormat: Text.PlainText
 				text: win.labelText
-				mono: win.hasLevel
+				tabular: win.hasLevel
 				font.bold: true
 				font.pixelSize: Theme.fontSizeBar
 			}

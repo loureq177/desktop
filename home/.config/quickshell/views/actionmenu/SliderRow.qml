@@ -104,10 +104,10 @@ Rectangle {
 		}
 
 		StyledText {
-			Layout.preferredWidth: 56
+			Layout.preferredWidth: Math.round(56 * Theme.fontSizeSmall / 14)
 			horizontalAlignment: Text.AlignRight
 			text: row.label
-			mono: true
+			tabular: true
 			font.pixelSize: Theme.fontSizeSmall
 			font.bold: true
 		}

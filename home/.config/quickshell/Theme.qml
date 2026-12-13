@@ -154,27 +154,27 @@ Singleton {
 	readonly property int roundingSubtle: ui.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))
 	readonly property int paddingCard: 16
 	// Buttons: in a header or a form, and inside a row.
-	readonly property int controlHeight: 30
-	readonly property int controlHeightSmall: 24
+	readonly property int controlHeight: Math.max(28, fontSize + 14)
+	readonly property int controlHeightSmall: Math.max(22, fontSize + 8)
 	// A row of a drawer's lists (Wi-Fi, Bluetooth, Focus).
-	readonly property int rowHeightDrawer: 48
+	readonly property int rowHeightDrawer: Math.max(44, fontSize * 2 + 16)
 	// The launcher; its lists stop growing at whole rows, never a few pixels short of one.
 	readonly property int windowWidth: 960
-	readonly property int listHeight: 11 * rowHeight
-	// A row of their lists, and the icon at its start.
-	readonly property int rowHeight: 56
+	readonly property int rowHeight: Math.max(48, fontSize * 2 + 24)
+	readonly property int listHeight: Math.floor(616 / rowHeight) * rowHeight
+	// The icon at the start of a launcher row.
 	readonly property int rowIcon: 32
 
 	readonly property string fontFamily: ui.font.family
 	readonly property string fontMono: ui.font.mono
 	// Pixels, like every font size in the shell. Only the big numbers and
 	// glyphs (clock, temperature, emoji) have sizes of their own.
-	readonly property int fontSizeTiny: 12
-	readonly property int fontSizeSmall: 14
-	readonly property int fontSizeBar: 15
-	readonly property int fontSize: 16
+	readonly property int fontSize: Math.max(12, Math.min(20, ui.font?.size ?? 16))
+	readonly property int fontSizeTiny: Math.max(10, fontSize - 4)
+	readonly property int fontSizeSmall: Math.max(11, fontSize - 2)
+	readonly property int fontSizeBar: Math.max(12, fontSize - 1)
 	// Titles and the search field.
-	readonly property int fontSizeLarge: 18
+	readonly property int fontSizeLarge: fontSize + 2
 
 	// Bar geometry: shared with Hyprland (look.lua) via apply-ui.
 	readonly property int barHeight: ui.derived?.bar_height ?? 30
@@ -244,8 +244,8 @@ Singleton {
 	readonly property color raised: alpha(textMain, 0.05)
 
 	// Hover, selection and fades; movement (cards, lists, scrolling).
-	readonly property int animFast: 150
-	readonly property int animNormal: 300
+	readonly property int animNormal: ui.animation?.duration ?? 360
+	readonly property int animFast: Math.round(animNormal / 2)
 
 	// Cubic bezier control points matching Hyprland:
 	// easeOutQuint = { { 0.23, 1 }, { 0.32, 1 } }

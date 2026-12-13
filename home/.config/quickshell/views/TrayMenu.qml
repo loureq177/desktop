@@ -196,7 +196,7 @@ PopupWindow {
 
 		Layout.fillWidth: true
 		implicitWidth: line.implicitWidth + 20
-		implicitHeight: 30
+		implicitHeight: Theme.controlHeight
 		radius: Theme.roundingElement
 		color: (area.containsMouse || highlighted) && enabled ? Theme.selectionBg : "transparent"
 

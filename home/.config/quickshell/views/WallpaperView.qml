@@ -130,7 +130,7 @@ Variants {
 			opacity: Modes.focusWallpaper && Panels.active !== "look" ? 1 : 0
 
 			Behavior on opacity {
-				NumberAnimation { duration: 600; easing.type: Easing.InOutSine }
+				NumberAnimation { duration: Theme.animNormal * 2; easing.type: Easing.InOutSine }
 			}
 		}
 
@@ -140,7 +140,7 @@ Variants {
 			property: "fadeOpacity"
 			from: 0
 			to: 1
-			duration: 420
+			duration: Math.round(Theme.animNormal * 1.4)
 			easing.type: Easing.BezierSpline
 			easing.bezierCurve: Theme.easeOutQuint
 			onFinished: win.settle()

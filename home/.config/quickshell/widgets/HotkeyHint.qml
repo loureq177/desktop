@@ -9,7 +9,6 @@ StyledText {
 
 	visible: key !== ""
 	text: key
-	mono: true
 	font.pixelSize: Theme.fontSizeTiny
 	font.bold: true
 	color: lit ? Theme.textMain : Theme.textDim

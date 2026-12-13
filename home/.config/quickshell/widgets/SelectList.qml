@@ -34,6 +34,20 @@ ListView {
 			activated(currentIndex);
 	}
 
+	function jumpTo(index: int): void {
+		if (index < 0 || index >= count)
+			return;
+		currentIndex = index;
+		scrolling.stop();
+		positionViewAtIndex(index, ListView.Beginning);
+		Qt.callLater(() => {
+			if (currentIndex === index) {
+				scrolling.stop();
+				positionViewAtIndex(index, ListView.Beginning);
+			}
+		});
+	}
+
 	clip: true
 	highlightFollowsCurrentItem: false
 	keyNavigationEnabled: false

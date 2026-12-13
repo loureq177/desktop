@@ -515,14 +515,14 @@ StandbyWindow {
 						}
 					}
 
-					Squircle {
+					Rectangle {
 						anchors.fill: parent
 						radius: Theme.roundingElement
 						color: "transparent"
-						borderColor: slot.isCommitted ? (slot.isTheme ? slot.cBlue : Theme.accentBlue)
+						border.color: slot.isCommitted ? (slot.isTheme ? slot.cBlue : Theme.accentBlue)
 							: slot.isCurrent ? Theme.alpha(Theme.textStrong, 0.78)
 							: Theme.tileBorderHover
-						borderWidth: slot.isCurrent || slot.isCommitted ? 2 : Math.max(1, Theme.hairline)
+						border.width: slot.isCurrent || slot.isCommitted ? 2 : Math.max(1, Theme.hairline)
 					}
 
 					Press {
@@ -642,7 +642,7 @@ StandbyWindow {
 							text: root.items.length === 0 ? "0 / 0"
 								: (root.currentIndex + 1) + " / " + root.items.length
 								+ (root.isCurrentCommitted ? " · Active" : " · Enter to apply")
-							mono: true
+							tabular: true
 							font.pixelSize: Theme.fontSizeTiny
 							color: root.isCurrentCommitted ? Theme.accentBlue : Theme.textDim
 						}
@@ -760,7 +760,7 @@ StandbyWindow {
 						StyledText {
 							text: (root.currentItem?.value ?? "")
 								+ (root.isCurrentCommitted ? " · Active" : " · Enter to apply")
-							mono: true
+							tabular: true
 							font.pixelSize: Theme.fontSizeTiny
 							color: Theme.textDim
 						}

@@ -26,7 +26,6 @@ Rectangle {
 		StyledText {
 			Layout.fillWidth: true
 			text: message
-			mono: true
 			font.pixelSize: Theme.fontSizeTiny
 			color: Theme.critical
 			elide: Text.ElideRight

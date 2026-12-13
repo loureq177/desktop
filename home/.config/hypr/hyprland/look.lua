@@ -77,10 +77,15 @@ if ui.spacing.fill_single then
 end
 
 -- The shell drawers' curve and time, no overshoot (a resizing client would draw
--- twice).
+-- twice). Scaled from ui.animation.duration (300 ms baseline = Hyprland speed 3).
 hl.curve("easeOutQuint", { type = "bezier", points = { { 0.23, 1 }, { 0.32, 1 } } })
 hl.curve("almostLinear", { type = "bezier", points = { { 0.5, 0.5 }, { 0.75, 1 } } })
 hl.curve("quick", { type = "bezier", points = { { 0.15, 0 }, { 0.1, 1 } } })
+
+local anim_scale = ((ui.animation and ui.animation.duration) or 360) / 300
+local function anim_speed(base)
+	return math.floor(base * anim_scale * 100 + 0.5) / 100
+end
 
 for _, animation in ipairs({
 	{ leaf = "global", speed = 10, bezier = "default" },
@@ -103,6 +108,7 @@ for _, animation in ipairs({
 	{ leaf = "specialWorkspaceIn", speed = 4, bezier = "default", style = "slide bottom" },
 	{ leaf = "specialWorkspaceOut", speed = 4, bezier = "default", style = "slide top" },
 }) do
+	animation.speed = anim_speed(animation.speed)
 	animation.enabled = true
 	hl.animation(animation)
 end
@@ -126,8 +132,8 @@ hl.layer_rule({
 	-- the shell animates its own panels; Hyprland's fade on top shows the
 	-- card unblurred for a moment and freezes its last frame on the way out
 	no_anim = true,
-	-- above the backdrop dim, so only the panels themselves get frosted
-	ignore_alpha = 0.5,
+	-- above the backdrop dim (max 0.70), below frosted glass (0.78), so only panels get blurred
+	ignore_alpha = 0.72,
 })
 
 -- Window rules. The special workspaces' own are in specials.lua.

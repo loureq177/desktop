@@ -18,7 +18,11 @@ fill_single = true
 [opacity]
 active = 1.0
 inactive = 1.0
-dim_special = 0.40
+dim_special = 0.55
+
+# Base duration (ms) for window, workspace and panel animations; fast fades take half.
+[animation]
+duration = 360
 
 # The blurred wallpaper behind the lock screen (hyprlock).
 [lock]
@@ -27,6 +31,7 @@ vibrancy = 0.2
 
 [font]
 family = "JetBrainsMono Nerd Font Propo"
+size = 16
 mono = "JetBrainsMono Nerd Font Mono"
 ui = "Adwaita Sans 12"
 size_cursor = 24

@@ -138,7 +138,7 @@ Item {
 				anchors.bottom: parent.bottom
 				anchors.margins: 10
 				text: screen.modelData.w + "×" + screen.modelData.h + " at " + screen.modelData.x + ", " + screen.modelData.y
-				mono: true
+				tabular: true
 				font.pixelSize: Theme.fontSizeTiny
 				color: Theme.textDim
 			}

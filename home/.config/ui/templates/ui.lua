@@ -23,6 +23,9 @@ return {
         inactive = @opacity_inactive@,
         dim_special = @opacity_dim_special@,
     },
+    animation = {
+        duration = @animation_duration@,
+    },
     font = {
         size_cursor = @font_size_cursor@,
     },

@@ -9,6 +9,7 @@ import Quickshell.Widgets
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Layouts
+import QtQuick.Shapes
 
 PanelWindow {
 	id: bar
@@ -75,7 +76,8 @@ PanelWindow {
 
 	// Only the strip takes input. Over a fullscreen or lone window the margin below too, for the
 	// band, and the band's rounded corners into the lone window.
-	implicitHeight: Theme.barMarginY * (overFullscreen || lone ? 2 : 1) + Theme.barHeight + (lone ? Theme.roundingWindow : 0)
+	readonly property int cornerExtent: Math.ceil(Theme.roundingShown)
+	implicitHeight: Theme.barMarginY * (overFullscreen || lone ? 2 : 1) + Theme.barHeight + (lone ? cornerExtent : 0)
 	mask: Region {
 		item: strip
 
@@ -364,7 +366,7 @@ PanelWindow {
 					anchors.verticalCenter: parent.verticalCenter
 					visible: pill.value !== ""
 					text: pill.value
-					mono: true
+					tabular: true
 					font.pixelSize: Theme.fontSizeBar
 					font.bold: true
 					color: pill.textColor
@@ -476,7 +478,7 @@ PanelWindow {
 	// bgDeep keeps the bar apart.
 	property color bandColor: Modes.focusWallpaper ? Theme.bgDeep : Theme.bgMain
 	Behavior on bandColor {
-		ColorAnimation { duration: 600; easing.type: Easing.InOutSine }
+		ColorAnimation { duration: Theme.animNormal * 2; easing.type: Easing.InOutSine }
 	}
 	readonly property int bandHeight: Theme.barMarginY * 2 + Theme.barHeight
 
@@ -484,7 +486,7 @@ PanelWindow {
 	// leaving fullscreen: Hyprland moves the window before the shell hears of it.
 	Item {
 		width: parent.width
-		height: bar.bandHeight + Theme.roundingWindow
+		height: bar.bandHeight + bar.cornerExtent
 		y: bar.overFullscreen ? -(1 - bar.shown) * bar.bandHeight : 0
 		opacity: bar.peekBand ? 1 : bar.bandFade
 		visible: opacity > 0
@@ -495,29 +497,48 @@ PanelWindow {
 			color: bar.bandColor
 		}
 
-		// Concave corners: the lone window looks rounded at the top, unlike a fullscreen one.
+		// Concave squircle corners matching Hyprland's outer window border (roundingShown + power).
 		Repeater {
-			model: bar.lone && !bar.peekBand ? 2 : 0
+			model: bar.lone && !bar.peekBand && Theme.roundingShown > 0 ? 2 : 0
 
-			Item {
+			Shape {
+				id: corner
 				required property int index
-				x: index === 0 ? 0 : parent.width - width
-				y: bar.bandHeight
-				width: Theme.roundingWindow
-				height: width
-				clip: true
-				opacity: bar.shown
+				readonly property real r: Theme.roundingShown
+				readonly property real power: Theme.ui.rounding.power ?? 2
+				readonly property real k: r * (1 - (8 * Math.pow(2, -1 / Math.max(1, power)) - 4) / 3)
+				readonly property bool leftSide: index === 0
 
-				Rectangle {
-					readonly property int r: Theme.roundingWindow
-					x: parent.index === 0 ? -r : -2 * r
-					y: -r
-					width: 4 * r
-					height: 4 * r
-					radius: 2 * r
-					color: "transparent"
-					border.color: bar.bandColor
-					border.width: r
+				x: leftSide ? 0 : parent.width - width
+				y: bar.bandHeight
+				width: bar.cornerExtent
+				height: bar.cornerExtent
+				opacity: bar.shown
+				preferredRendererType: Shape.CurveRenderer
+
+				ShapePath {
+					fillColor: bar.bandColor
+					strokeColor: "transparent"
+					strokeWidth: 0
+					startX: corner.leftSide ? 0 : corner.width
+					startY: 0
+
+					PathLine {
+						x: corner.leftSide ? 0 : corner.width - corner.r
+						y: corner.leftSide ? corner.r : 0
+					}
+					PathCubic {
+						x: corner.leftSide ? corner.r : corner.width
+						y: corner.leftSide ? 0 : corner.r
+						control1X: corner.leftSide ? 0 : corner.width - corner.k
+						control1Y: corner.leftSide ? corner.k : 0
+						control2X: corner.leftSide ? corner.k : corner.width
+						control2Y: corner.leftSide ? 0 : corner.k
+					}
+					PathLine {
+						x: corner.leftSide ? 0 : corner.width
+						y: 0
+					}
 				}
 			}
 		}
@@ -906,7 +927,6 @@ PanelWindow {
 				StyledText {
 					anchors.verticalCenter: parent.verticalCenter
 					text: "REC"
-					mono: true
 					font.pixelSize: Theme.fontSizeBar
 					font.bold: true
 					color: Theme.critical
@@ -1057,7 +1077,7 @@ PanelWindow {
 							id: batteryText
 							x: 6 * batteryIconWrap.revealed
 							text: Battery.percent + "%"
-							mono: true
+							tabular: true
 							font.pixelSize: Theme.fontSizeBar
 							font.bold: true
 							color: batteryRow.tint
@@ -1097,7 +1117,7 @@ PanelWindow {
 					id: time
 					anchors.verticalCenter: parent.verticalCenter
 					text: Qt.formatDateTime(Panels.now, Prefs.values.clockSeconds ? "hh:mm:ss" : "hh:mm")
-					mono: true
+					tabular: true
 					font.bold: true
 					font.pixelSize: Theme.fontSizeBar
 				}

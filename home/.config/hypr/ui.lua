@@ -24,7 +24,10 @@ return {
     opacity = {
         active = 1.0,
         inactive = 1.0,
-        dim_special = 0.4,
+        dim_special = 0.55,
+    },
+    animation = {
+        duration = 360,
     },
     font = {
         size_cursor = 24,

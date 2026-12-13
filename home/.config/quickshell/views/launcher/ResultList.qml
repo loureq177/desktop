@@ -18,7 +18,7 @@ SelectList {
 	// The row asking for a second press, by its armId, and what it says: no new list.
 	property string armedId: ""
 	property string armedText: ""
-	readonly property int headingHeight: 22
+	readonly property int headingHeight: Theme.fontSizeTiny + 10
 	property int tilesPerRow: 6
 	// An app's tile: the icon, its name on up to tileLines lines under it, both in the middle.
 	property int tileLines: 1
@@ -135,8 +135,8 @@ SelectList {
 			model: capsRoot.parts
 			delegate: Item {
 				required property var modelData
-				width: modelData.cap ? Math.max(24, capText.implicitWidth + 12) : sepText.implicitWidth
-				height: 24
+				width: modelData.cap ? Math.max(Theme.controlHeightSmall, capText.implicitWidth + 12) : sepText.implicitWidth
+				height: Theme.controlHeightSmall
 
 				Rectangle {
 					visible: parent.modelData.cap
@@ -150,7 +150,6 @@ SelectList {
 					id: capText
 					visible: parent.modelData.cap
 					anchors.centerIn: parent
-					mono: true
 					font.pixelSize: Theme.fontSizeTiny
 					font.bold: true
 					color: capsRoot.highlighted ? Theme.textMain : Theme.textDim
@@ -160,7 +159,6 @@ SelectList {
 					id: sepText
 					visible: !parent.modelData.cap
 					anchors.centerIn: parent
-					mono: true
 					font.pixelSize: Theme.fontSizeTiny
 					color: Theme.textMuted
 					text: parent.modelData.text
@@ -255,7 +253,7 @@ SelectList {
 			elide: Text.ElideRight
 			textFormat: Text.PlainText
 			text: svRoot.setting?.display ?? ""
-			mono: true
+			tabular: true
 			font.pixelSize: Theme.fontSizeSmall
 			color: svRoot.tint
 		}

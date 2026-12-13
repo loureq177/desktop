@@ -71,7 +71,7 @@ Drawer {
 		property string key: ""
 
 		implicitWidth: statusRow.implicitWidth + 20 + (key !== "" ? 12 : 0)
-		implicitHeight: 30
+		implicitHeight: Theme.controlHeight
 		radius: Theme.roundingElement
 		color: active ? Theme.tint(Theme.accentBlue) : statusArea.containsMouse ? Theme.track : Theme.raised
 		border.color: active ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
@@ -140,7 +140,7 @@ Drawer {
 
 		Layout.fillWidth: true
 		Layout.preferredWidth: 1
-		Layout.preferredHeight: 76
+		Layout.preferredHeight: Math.max(70, Theme.fontSize * 3 + 28)
 		radius: Theme.roundingElement
 		color: active ? Theme.tint(tint) : Theme.raised
 		border.color: active ? Theme.tintBorder(tint) : Theme.tileBorder
@@ -229,7 +229,7 @@ Drawer {
 					visible: text !== ""
 					Layout.fillWidth: true
 					text: tile.subtitle
-					mono: true
+					tabular: true
 					font.pixelSize: Theme.fontSizeSmall
 					color: Theme.textDim
 					elide: Text.ElideRight
@@ -341,7 +341,7 @@ Drawer {
 				StyledText {
 					anchors.verticalCenter: parent.verticalCenter
 					text: System.memoryPercent + "%"
-					mono: true
+					tabular: true
 					font.pixelSize: Theme.fontSizeSmall
 					font.bold: true
 				}

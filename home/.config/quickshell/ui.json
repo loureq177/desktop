@@ -14,7 +14,10 @@
     "opacity": {
         "active": 1.0,
         "inactive": 1.0,
-        "dim_special": 0.4
+        "dim_special": 0.55
+    },
+    "animation": {
+        "duration": 360
     },
     "lock": {
         "brightness": 0.55,
@@ -22,6 +25,7 @@
     },
     "font": {
         "family": "JetBrainsMono Nerd Font Propo",
+        "size": 16,
         "mono": "JetBrainsMono Nerd Font Mono",
         "ui": "Adwaita Sans 12",
         "size_cursor": 24

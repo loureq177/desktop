@@ -73,7 +73,7 @@ Rectangle {
 			anchors.verticalCenter: parent.verticalCenter
 			width: root.overrideText !== "" ? implicitWidth : Math.max(startRoom.width, lastRoom.width)
 			text: root.overrideText !== "" ? root.overrideText : root.text(root.secondsLeft)
-			mono: root.overrideText === ""
+			tabular: root.overrideText === ""
 			font.bold: root.last || root.armed
 			font.pixelSize: Theme.fontSizeBar
 			color: root.armed ? Theme.warning : root.last ? Theme.textMain : Theme.textDim

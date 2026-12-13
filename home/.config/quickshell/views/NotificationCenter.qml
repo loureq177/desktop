@@ -255,7 +255,7 @@ Drawer {
 						StyledText {
 							visible: group.count > 1
 							text: group.count
-							mono: true
+							tabular: true
 							font.pixelSize: Theme.fontSizeTiny
 							color: Theme.textMuted
 						}

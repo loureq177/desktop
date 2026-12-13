@@ -275,7 +275,6 @@ FocusScope {
 								id: status
 								visible: text !== ""
 								text: row.busy ? root.pendingStatus : [row.connected ? "Connected" : row.modelData.detail, row.modelData.level ?? ""].filter(t => t !== "").join(" · ")
-								mono: true
 								font.pixelSize: Theme.fontSizeTiny
 								color: row.busy ? Theme.warning : (row.connected ? Theme.accentBlue : Theme.textDim)
 							}
@@ -291,7 +290,6 @@ FocusScope {
 									anchors.verticalCenter: parent.verticalCenter
 									visible: status.visible
 									text: "·"
-									mono: true
 									font.pixelSize: Theme.fontSizeTiny
 									color: battery.tint
 								}
@@ -306,7 +304,7 @@ FocusScope {
 								StyledText {
 									anchors.verticalCenter: parent.verticalCenter
 									text: Math.round(battery.level * 100) + "%"
-									mono: true
+									tabular: true
 									font.pixelSize: Theme.fontSizeTiny
 									color: battery.tint
 								}

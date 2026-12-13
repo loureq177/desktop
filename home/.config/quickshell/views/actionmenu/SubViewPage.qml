@@ -64,7 +64,7 @@ FocusScope {
 				StyledText {
 					visible: page.subtitle !== ""
 					text: page.subtitle
-					mono: true
+					tabular: true
 					font.pixelSize: Theme.fontSizeTiny
 					color: page.isScanning ? Theme.accentBlue : Theme.textDim
 				}

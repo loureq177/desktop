@@ -142,7 +142,7 @@ class TestApplyUi(unittest.TestCase):
         data = json.loads(r.stdout)
         self.assertIn("values", data)
         sections = {entry["section"] for entry in data["values"]}
-        for section in ("colors", "spacing", "rounding", "border", "opacity", "font", "theme"):
+        for section in ("colors", "spacing", "rounding", "border", "opacity", "animation", "font", "theme"):
             self.assertIn(section, sections)
         themes = data["choices"]["theme.name"]
         self.assertGreaterEqual(len(themes), 8)
@@ -208,6 +208,21 @@ class TestApplyUi(unittest.TestCase):
         before_path = self.state / "ui/before.json"
         if before_path.exists():
             self.assertEqual(json.loads(before_path.read_text(encoding="utf-8")), {})
+
+    def test_reset_all_prunes_stale_keys_missing_from_ui_toml(self):
+        r1 = self.run_apply_ui("--no-reload", "--set=spacing.gaps_in=14")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        before_path = self.state / "ui/before.json"
+        before = json.loads(before_path.read_text(encoding="utf-8"))
+        orig_gaps = before["spacing.gaps_in"]
+        before_path.write_text(json.dumps({"theme.mode": "dark", **before}), encoding="utf-8")
+
+        r2 = self.run_apply_ui("--no-reload", "--reset-all")
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        with (self.cfg / "ui/ui.toml").open("rb") as f:
+            restored = tomllib.load(f)
+        self.assertEqual(restored["spacing"]["gaps_in"], orig_gaps)
+        self.assertEqual(json.loads(before_path.read_text(encoding="utf-8")), {})
 
     def test_rejects_unknown_flags_and_invalid_numbers(self):
         r_bad_flag = self.run_apply_ui("--no-such-flag")

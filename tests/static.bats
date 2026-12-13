@@ -210,8 +210,9 @@ hyprland_verify() {
 import json, sys
 data = json.load(open(sys.argv[1], encoding="utf-8"))
 assert isinstance(data, list) and len(data) > 100, "expected a long list"
-bad = [e for e in data if not (isinstance(e, dict) and e.get("e") and isinstance(e.get("k"), str))]
-assert not bad, f"entries without e/k: {bad[:3]}"
+groups = {"smileys", "people", "animals", "food", "travel", "activities", "objects", "symbols", "flags"}
+bad = [e for e in data if not (isinstance(e, dict) and e.get("e") and isinstance(e.get("k"), str) and e.get("g") in groups)]
+assert not bad, f"entries without valid e/k/g: {bad[:3]}"
 seen, dups = set(), set()
 for e in data:
     (dups if e["e"] in seen else seen).add(e["e"])

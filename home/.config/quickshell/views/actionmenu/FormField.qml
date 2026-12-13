@@ -41,7 +41,7 @@ Rectangle {
 			Layout.fillWidth: true
 			renderType: TextInput.NativeRendering
 			echoMode: root.secret && !root.shown ? TextInput.Password : TextInput.Normal
-			font.family: Theme.fontMono
+			font.family: Theme.fontFamily
 			font.pixelSize: Theme.fontSizeSmall
 			color: Theme.textMain
 			selectionColor: Theme.accentBlue
@@ -50,7 +50,6 @@ Rectangle {
 
 			StyledText {
 				text: root.placeholder
-				mono: true
 				font.pixelSize: Theme.fontSizeSmall
 				color: Theme.textMuted
 				visible: !inputField.text && !inputField.activeFocus

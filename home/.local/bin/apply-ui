@@ -54,11 +54,9 @@ BAT_THEMES = {
 COMMENT = {".lua": "--"}
 
 # Shared bar geometry consumed by both Hyprland (look.lua) and Quickshell (Theme.qml).
-BAR_HEIGHT = 30
 BAR_MARGIN_Y = 2
 BAR_GAP_TRIM = 2
 BAR_TOP_GAP = BAR_MARGIN_Y + BAR_GAP_TRIM
-BAR_OFFSET = BAR_HEIGHT + BAR_TOP_GAP
 
 
 def header(source, suffix):
@@ -142,7 +140,8 @@ def mix_hex(a, b, t):
 
 def load_before():
     try:
-        return json.loads(BEFORE_FILE.read_text())
+        data = json.loads(BEFORE_FILE.read_text())
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
@@ -199,9 +198,21 @@ def set_value(assignment, remember=True):
     save_before(before)
 
 
+def _has_key(cfg, name):
+    section, dot, key = name.partition(".")
+    table = cfg.get(section)
+    return bool(dot) and isinstance(table, dict) and key in table
+
+
 # --reset=section.key, or --reset-all: back to what it was before the settings changed it.
 def reset(names):
+    cfg = load_ui()
     before = load_before()
+    stale = [name for name in dict.fromkeys(names) if name in before and not _has_key(cfg, name)]
+    if stale:
+        for name in stale:
+            del before[name]
+        save_before(before)
     for name in names:
         if name in before:
             value = before[name]
@@ -339,14 +350,16 @@ def build_values(cfg):
     # The shell's smaller corners and shared bar geometry (consumed by Theme.qml and look.lua).
     element = max(6, round(cfg["rounding"]["window"] * 2 / 3))
     subtle = max(3, round(element * 0.6))
+    font_size = max(12, min(20, int(cfg["font"].get("size", 16))))
+    bar_height = max(26, font_size + 14)
     derived = {
         "rounding_element": element,
         "rounding_subtle": subtle,
-        "bar_height": BAR_HEIGHT,
+        "bar_height": bar_height,
         "bar_margin_y": BAR_MARGIN_Y,
         "bar_gap_trim": BAR_GAP_TRIM,
         "bar_top_gap": BAR_TOP_GAP,
-        "bar_offset": BAR_OFFSET,
+        "bar_offset": bar_height + BAR_TOP_GAP,
     }
     values |= derived
     return values, derived

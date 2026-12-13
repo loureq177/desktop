@@ -36,7 +36,7 @@ StandbyWindow {
 		}))
 
 	open: shown || progress > 0
-	backdropOpacity: progress * 0.65
+	backdropOpacity: progress
 	backdropEnabled: shown
 	onBackdropPressed: Panels.close("power")
 	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None

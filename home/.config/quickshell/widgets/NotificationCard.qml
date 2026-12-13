@@ -182,7 +182,7 @@ Rectangle {
 						Layout.alignment: Qt.AlignTop
 						Layout.topMargin: 2
 						text: Modes.clockText(root.time)
-						mono: true
+						tabular: true
 						font.pixelSize: Theme.fontSizeSmall
 						color: Theme.textDim
 					}

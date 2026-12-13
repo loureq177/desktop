@@ -182,7 +182,7 @@ StandbyWindow {
 
 					Layout.fillWidth: true
 					color: "transparent"
-					implicitHeight: 48
+					implicitHeight: Theme.fontSizeLarge + 30
 
 					MouseArea {
 						anchors.fill: parent
@@ -215,7 +215,7 @@ StandbyWindow {
 							renderType: TextInput.NativeRendering
 							Layout.fillWidth: true
 							Layout.alignment: Qt.AlignVCenter
-							font.family: Theme.fontMono
+							font.family: Theme.fontFamily
 							font.pixelSize: Theme.fontSizeLarge
 							color: Theme.textMain
 							selectionColor: Theme.accentBlue
