@@ -307,6 +307,12 @@ class TestApplyApps(unittest.TestCase):
         exes = self.apps.rendered_exes()
         self.assertEqual(set(exes), {s["name"] for s in choices["special"]})
         self.assertTrue(all(isinstance(v, str) and v for v in exes.values()))
+        data = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
+        by_name = {s["name"]: s for s in data["specials"]}
+        self.assertEqual(by_name["calendar"]["host"], "calendar.google.com")
+        self.assertEqual(by_name["mail"]["host"], "mail.google.com")
+        self.assertEqual(by_name["messages"]["host"], "web.whatsapp.com")
+        self.assertNotIn("host", by_name["music"])
 
     def test_terminal_special_starts_in_its_dir_only_when_it_exists(self):
         browser = {"engine": "chromium", "exec": "chromium"}

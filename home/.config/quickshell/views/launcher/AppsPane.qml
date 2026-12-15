@@ -6,7 +6,7 @@ import Quickshell.Io
 import QtQuick
 
 // The apps, specials and commands by name, then settings and files; arithmetic. "/" lists only
-// the commands. With nothing typed, the most used apps come first; ties go to the more used.
+// the commands. With nothing typed, all apps stay in a fixed alphabetical grid.
 LauncherPane {
 	id: pane
 
@@ -16,7 +16,7 @@ LauncherPane {
 	icon: commandsOnly ? "zap" : q.startsWith("=") ? "calculator" : "search"
 	placeholder: "Search…"
 	// Whole rows of tiles, as many as the launcher has room for: none cut at the bottom.
-	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.headings * list.headingHeight + tileRoom.rows * list.tileHeight) : list.preferredHeight
+	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.rows * list.tileHeight) : list.preferredHeight
 	// What a command picked still needs typed ("/timer "): its hint after the text.
 	hint: {
 		var typed = pane.q.toLowerCase().replace(/^\//, "");
@@ -26,12 +26,10 @@ LauncherPane {
 
 	QtObject {
 		id: tileRoom
-		readonly property int headings: pane.rows.some(r => r.heading === "frequent") ? 2 : 0
-		readonly property int space: Theme.listHeight - headings * list.headingHeight
 		// A name's second line takes the tile's padding, not a row.
-		readonly property int rows: Math.max(1, Math.round(space / (list.tileContent + 20)))
+		readonly property int rows: Math.max(1, Math.round(Theme.listHeight / (list.tileContent + 20)))
 	}
-	// The most used apps' tiles, picked: Left and Right go among them.
+	// The apps' tiles, picked: Left and Right go among them.
 	grid: q === "" && list.items[list.currentIndex]?.tiles !== undefined
 
 	function step(delta: int, repeat: bool): void {
@@ -111,7 +109,6 @@ LauncherPane {
 	// Not per key: the headings come in rows, for "/" alone.
 	readonly property var commands: Commands.all.map(c => ({
 		id: c.id,
-		rawName: c.name,
 		label: Commands.label(c),
 		lineIcon: c.icon,
 		group: c.group,
@@ -155,6 +152,7 @@ LauncherPane {
 			lineIcon: e.icon,
 			heading: "settings",
 			section: e.section,
+			score: Search.settingScore(e, q, false),
 			desc: e.desc ?? "",
 			setting: Settings.rowValue(e),
 			run: () => {
@@ -320,7 +318,7 @@ LauncherPane {
 		emptyText: files.searching ? "" : "Nothing matches"
 		armedId: removal.armed
 		armedText: "Delete again to hide"
-		tileHeight: Math.floor(tileRoom.space / tileRoom.rows)
+		tileHeight: Math.floor(Theme.listHeight / tileRoom.rows)
 		tileLines: 2
 	}
 
@@ -339,18 +337,14 @@ LauncherPane {
 			return timer.concat(Search.rank(pane.commands, it => Search.itemScore(it, pane.q.substring(1).trim())));
 		var calc = Search.calculate(pane.q);
 		var byName = (a, b) => a.label.localeCompare(b.label);
-		// With nothing typed, all of them as a grid: a row of the most used, then the rest by name.
+		// With nothing typed, all apps in a fixed alphabetical grid.
 		if (pane.q === "") {
-			var tile = it => Object.assign({}, it, { subtitle: "" });  // a tile has room for the name only
-			var frequent = pane.apps.filter(it => Prefs.usageScore(it.usage) > 0)
-				.sort((a, b) => Prefs.usageScore(b.usage) - Prefs.usageScore(a.usage) || byName(a, b)).slice(0, list.tilesPerRow).map(tile);
-			var rest = pane.apps.filter(it => !frequent.some(f => f.usage === it.usage)).sort(byName).map(tile);
-			var tileRows = (heading, all) => Array.from({ length: Math.ceil(all.length / list.tilesPerRow) },
-				(_, i) => ({ label: "", heading: heading, tiles: all.slice(i * list.tilesPerRow, (i + 1) * list.tilesPerRow) }));
-			return tileRows("frequent", frequent).concat(tileRows(frequent.length > 0 ? "all apps" : "", rest));
+			var all = pane.apps.map(it => Object.assign({}, it, { subtitle: "" })).sort(byName);
+			return Array.from({ length: Math.ceil(all.length / list.tilesPerRow) },
+				(_, i) => ({ label: "", heading: "", tiles: all.slice(i * list.tilesPerRow, (i + 1) * list.tilesPerRow) }));
 		}
-		// Apps, commands and settings each under its heading, the group with the best match
-		// first; in each the best match first, then the more used. Files last.
+		// Apps, commands and settings each under its heading; commands always stay above
+		// settings, and apps lead when they match at least as well. Files last.
 		// A setting page matched only by a keyword yields when one of its own settings matched directly.
 		var ql = pane.q.toLowerCase();
 		var directSections = new Set(pane.settingRows.filter(r => Search.fieldScore(r.label, ql) !== -1).map(r => r.section));
@@ -359,15 +353,17 @@ LauncherPane {
 		var appScore = it => it.entry ? Search.appScore(it.entry, pane.q) : Search.itemScore(it, pane.q);
 		var pageScore = it => Search.matchScore([[it.label, 0], [it.keywords, 6]], pane.q);
 		var apps = Search.rank(pane.apps, appScore, byUse);
-		// Avoid showing a command that duplicates a matched Setting row (the Setting already carries an inline control).
-		var settingNames = new Set(pane.settingRows.map(r => r.label.toLowerCase()));
-		var commands = Search.rank(pane.commands.filter(c => !settingNames.has(c.rawName.toLowerCase())), it => Search.itemScore(it, pane.q), byUse);
+		var commands = Search.rank(pane.commands, it => Search.itemScore(it, pane.q), byUse);
 		var settingPages = Search.rank(pages, pageScore);
+		var settingsRows = settingPages.concat(pane.settingRows);
+		var appsScore = apps.length ? appScore(apps[0]) : 99;
+		var commandsScore = commands.length ? Search.itemScore(commands[0], pane.q) : 99;
+		var settingsScore = Math.min(settingPages.length ? pageScore(settingPages[0]) : 99,
+			pane.settingRows.length ? pane.settingRows[0].score : 99);
 		var groups = [
-			{ heading: "apps", rows: apps, score: apps.length ? appScore(apps[0]) : -1 },
-			{ heading: "commands", rows: commands, score: commands.length ? Search.itemScore(commands[0], pane.q) : -1 },
-			{ heading: "settings", rows: settingPages.concat(pane.settingRows), score: Math.min(settingPages.length ? pageScore(settingPages[0]) : 99,
-				pane.settingRows.length ? Search.settingScore(pane.settingRows[0].setting, pane.q, false) : 99) }
+			{ heading: "apps", rows: apps, score: appsScore },
+			{ heading: "commands", rows: commands, score: commandsScore },
+			{ heading: "settings", rows: settingsRows, score: commands.length ? Math.max(settingsScore, commandsScore) : settingsScore }
 		].map((g, order) => Object.assign(g, { order: order })).filter(g => g.rows.length > 0);
 		groups.sort((a, b) => a.score - b.score || a.order - b.order);
 		var titled = groups.length > 1 || files.items.length > 0;

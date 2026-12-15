@@ -1,17 +1,36 @@
-// ~/.config/weather.json: the place the forecast is for, coordinates and all.
-function parseLocationFile(raw) {
-	var data = {};
-	try {
-		data = JSON.parse(String(raw || "")) || {};
-	} catch (e) {}
-	var latitude = parseFloat(data.latitude);
-	var longitude = parseFloat(data.longitude);
-	var hasCoordinates = !isNaN(latitude) && !isNaN(longitude);
-	return {
-		name: typeof data.name === "string" ? data.name.trim() : "",
-		latitude: hasCoordinates ? latitude : null,
-		longitude: hasCoordinates ? longitude : null
-	};
+// Parses `nmcli -t -f BSSID,SIGNAL dev wifi list` into Ichnaea wifiAccessPoints
+// sorted strongest first (deduplicated, capped at 20).
+function parseWifiAps(raw) {
+	var byMac = {};
+	for (const line of String(raw || "").split("\n")) {
+		if (!line)
+			continue;
+		var parts = line.replace(/\\:/g, "@").split(":");
+		if (parts.length < 2)
+			continue;
+		var mac = parts[0].replace(/@/g, ":").trim().toLowerCase();
+		if (!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(mac))
+			continue;
+		var sig = parseInt(parts[1], 10);
+		var dbm = isNaN(sig) ? -70 : Math.round(sig / 2 - 100);
+		if (byMac[mac] === undefined || dbm > byMac[mac])
+			byMac[mac] = dbm;
+	}
+	return Object.keys(byMac)
+		.map(mac => ({ macAddress: mac, signalStrength: byMac[mac] }))
+		.sort((a, b) => b.signalStrength - a.signalStrength || (a.macAddress < b.macAddress ? -1 : 1))
+		.slice(0, 20);
+}
+
+// Extracts a city or town name from BigDataCloud or Nominatim reverse-geocoding JSON.
+function parseReverseCity(data) {
+	if (!data || typeof data !== "object")
+		return "";
+	var addr = data.address && typeof data.address === "object" ? data.address : null;
+	var raw = data.city || data.locality
+		|| (addr ? (addr.city || addr.town || addr.village || addr.municipality || addr.county) : "")
+		|| data.principalSubdivision || "";
+	return typeof raw === "string" ? raw.trim() : "";
 }
 
 function dayName(date) {

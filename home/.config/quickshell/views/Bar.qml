@@ -205,14 +205,9 @@ PanelWindow {
 			var fill = Battery.percent > 0
 				? '<rect x="3.4" y="3.9" width="' + fillW + '" height="8.2" rx="1.3" fill="' + c + '"/>'
 				: "";
-			// When Battery Care is armed (on battery or charging below cap), show a crisp 80% limit tick.
-			var careTick = Modes.batteryCare && !batRoot.careHeld
-				? '<rect x="22.1" y="3.3" width="1.6" height="9.4" rx="0.8" fill="' + c + '" opacity="0.55"/>'
-				: "";
 			var body = crit
 				+ '<rect x="1" y="1.5" width="29" height="13" rx="3.2" fill="none" stroke="' + c + '" stroke-width="1.5"/>'
 				+ fill
-				+ careTick
 				+ '<rect x="31.8" y="5.5" width="2.2" height="5" rx="1" fill="' + c + '"/>';
 			var badgePath = batRoot.careHeld ? batRoot.shieldPath : batRoot.boltPath;
 			var svg = Battery.plugged
@@ -415,16 +410,31 @@ PanelWindow {
 		height: bar.peeking ? parent.height : 0
 	}
 
-	// The wheel steps along the workspaces from the whole band, the screen's edge and sides
-	// too: a pointer thrown at the top has nothing to stop on but the edge. A touchpad sends
-	// many small turns, so they add up to a notch.
+	// The wheel steps along the monitor's workspaces from the whole band, the screen's edge and
+	// sides too: a pointer thrown at the top has nothing to stop on but the edge. Clicking any
+	// empty area of the bar (including the top edge) closes panels first, or hides a special.
 	Item {
 		id: wheelZone
 		width: parent.width
-		height: bar.overFullscreen ? 0 : Theme.barMarginY + Theme.barHeight
+		height: bar.overFullscreen && !bar.peeking ? 0 : Theme.barMarginY + Theme.barHeight
+
+		MouseArea {
+			anchors.fill: parent
+			enabled: Panels.active !== "" || bar.visibleSpecial !== ""
+			property bool hides: false
+			onPressed: {
+				hides = Panels.active === "";
+				Panels.close();
+			}
+			onReleased: {
+				if (hides && bar.visibleSpecial !== "")
+					Hypr.toggleSpecial(bar.visibleSpecial, bar.screenName);
+			}
+		}
 
 		WheelSteps {
-			onStepped: delta => Hypr.stepWorkspace(delta > 0 ? "right" : "left")
+			enabled: !bar.overFullscreen
+			onStepped: delta => Hypr.stepWorkspace(delta > 0 ? "right" : "left", bar.screenName)
 		}
 	}
 
@@ -551,22 +561,6 @@ PanelWindow {
 		width: parent.width - Theme.barMarginX * 2
 		height: Theme.barHeight
 
-		MouseArea {
-			anchors.fill: parent
-			z: -1
-			enabled: Panels.active !== "" || bar.visibleSpecial !== ""
-			// Panels first; with none open, the click puts the special away.
-			property bool hides: false
-			onPressed: {
-				hides = Panels.active === "";
-				Panels.close();
-			}
-			onReleased: {
-				if (hides && bar.visibleSpecial !== "")
-					Hypr.toggleSpecial(bar.visibleSpecial);
-			}
-		}
-
 		RowLayout {
 			anchors.left: parent.left
 			anchors.verticalCenter: parent.verticalCenter
@@ -660,7 +654,7 @@ PanelWindow {
 					textColor: System.memoryPercent >= 90 ? Theme.critical
 						: System.memoryPercent >= 75 ? Theme.warning
 						: isActive ? Theme.accentBlue : Theme.textDim
-					onReleased: Hypr.toggleSpecial("activity")
+					onReleased: Hypr.toggleSpecial("activity", bar.screenName)
 					onRightClicked: Hypr.closeSpecial("activity")
 					hoverHint: Prefs.findSpecial("activity")?.title ?? "Activity Monitor"
 				}
@@ -689,7 +683,7 @@ PanelWindow {
 						isActive: modelData === bar.visibleSpecial
 						textColor: isActive ? Theme.accentBlue : (player?.isPlaying ? Theme.accentGreen : Theme.textDim)
 						hoverHint: player?.trackTitle ? [player.trackArtist, player.trackTitle].filter(t => t).join(" – ") : special?.title ?? modelData
-						onReleased: Hypr.toggleSpecial(modelData)
+						onReleased: Hypr.toggleSpecial(modelData, bar.screenName)
 						onRightClicked: Hypr.closeSpecial(modelData)
 
 						MonoIcon {
@@ -993,8 +987,9 @@ PanelWindow {
 
 			Pill {
 				id: system
+				readonly property bool actionsOpenHere: Panels.active === "actions" && bar.screenName === (Panels.screen?.name ?? "")
 				readonly property bool showBatteryIcon: Battery.present && Prefs.values.batteryIcon
-				readonly property bool showBatteryPercent: Battery.present && Prefs.values.batteryPercent
+				readonly property bool showBatteryPercent: Battery.present && (Prefs.values.batteryPercent || actionsOpenHere)
 				readonly property bool showBattery: showBatteryIcon || showBatteryPercent
 				custom: true
 				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
@@ -1011,8 +1006,7 @@ PanelWindow {
 
 				Row {
 					id: batteryRow
-					property color tint: Battery.color
-					Behavior on tint { ColorAnimation { duration: Theme.animFast } }
+					readonly property color tint: Battery.color
 					anchors.verticalCenter: parent.verticalCenter
 					visible: system.showBattery
 
@@ -1107,8 +1101,9 @@ PanelWindow {
 				Component.onCompleted: seen = count
 
 				StyledText {
+					visible: Prefs.values.clockDate !== "off"
 					anchors.verticalCenter: parent.verticalCenter
-					text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), Prefs.values.clockWeekday ? "ddd d MMM" : "d MMM")
+					text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), Prefs.values.clockDate === "full" ? "ddd d MMM" : "d MMM")
 					font.bold: true
 					font.pixelSize: Theme.fontSizeBar
 				}

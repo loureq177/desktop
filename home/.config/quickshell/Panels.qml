@@ -23,14 +23,36 @@ Singleton {
 	property string osdScreen: ""
 	// The screen whose bar is back over a fullscreen window (hyprland/binds.lua), until left.
 	property string peekScreen: ""
-	// Single shared 1 Hz wall clock for all bars and time displays (instead of one per monitor).
+	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
+	// otherwise sleeps cleanly to the next whole minute (or scheduled night-light ramp).
 	property date now: new Date()
+	readonly property bool fastClock: Prefs.values.clockSeconds || Modes.focusUntil > 0
+
+	function scheduleClock(): void {
+		var t = new Date();
+		root.now = t;
+		if (root.fastClock) {
+			clockTimer.interval = Math.max(50, 1000 - t.getMilliseconds());
+		} else {
+			var toMin = 60000 - (t.getSeconds() * 1000 + t.getMilliseconds());
+			var toRamp = Modes.nextRampMs(t);
+			clockTimer.interval = Math.max(250, Math.min(toMin, toRamp) + 25);
+		}
+		clockTimer.restart();
+	}
+
+	onFastClockChanged: scheduleClock()
+	Component.onCompleted: scheduleClock()
+
+	Connections {
+		target: Modes
+		function onNightStartChanged() { root.scheduleClock(); }
+		function onDayStartChanged() { root.scheduleClock(); }
+	}
 
 	Timer {
-		interval: 1000
-		running: true
-		repeat: true
-		onTriggered: root.now = new Date()
+		id: clockTimer
+		onTriggered: root.scheduleClock()
 	}
 
 	// Where the panels, the OSD and the toasts show: the focused monitor.

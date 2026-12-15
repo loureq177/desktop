@@ -72,13 +72,15 @@ Singleton {
 		dispatch("hl.dsp.exec_cmd(" + quote(line) + ")");
 	}
 
-	// One workspace along the row; dir is "left" or "right".
-	function stepWorkspace(dir: string): void {
-		dispatch("function() require(\"hyprland.workspaces\").step(" + quote(dir) + ") end");
+	// One workspace along the monitor's own row; dir is "left" or "right".
+	function stepWorkspace(dir: string, monitor): void {
+		var arg = monitor ? ", " + quote(monitor) : "";
+		dispatch("function() require(\"hyprland.workspaces\").step(" + quote(dir) + arg + ") end");
 	}
 
-	function toggleSpecial(name: string): void {
-		dispatch("function() require(\"hyprland.specials\").toggle(" + quote(name) + ") end");
+	function toggleSpecial(name: string, monitor): void {
+		var arg = monitor ? ", " + quote(monitor) : "";
+		dispatch("function() require(\"hyprland.specials\").toggle(" + quote(name) + arg + ") end");
 	}
 
 	function showSpecial(name: string): void {
@@ -89,10 +91,9 @@ Singleton {
 		dispatch("hl.dsp.focus({ workspace = " + id + " })");
 	}
 
-	// The window of an app, by its class (any case).
-	function focusApp(appClass: string): void {
-		var regex = "^(?i)" + appClass.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$";
-		dispatch("hl.dsp.focus({ window = " + quote("class:" + regex) + " })");
+	// The window of an app, by its class (any case), preferring one whose title matches `titleHint`.
+	function focusApp(appClass: string, titleHint): void {
+		dispatch("function() require(\"hyprland.util\").focus_app(" + quote(appClass) + ", " + quote(titleHint || "") + ") end");
 	}
 
 	// Moving the cursor to where it already is hands the pointer to whatever lies under it.

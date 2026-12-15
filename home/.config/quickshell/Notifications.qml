@@ -95,18 +95,24 @@ Singleton {
 	// nid -> RetainableLock, see keepImage().
 	property var imageLocks: ({})
 
+	// Exact origin hostname for a web-app special (from apply-apps `host` or its URL in `exe`).
+	function specialHost(sp): string {
+		if (sp.host)
+			return String(sp.host).toLowerCase();
+		var m = /https?:\/\/([^\/\s'"]+)/i.exec(sp.exe || "");
+		return m ? m[1].toLowerCase() : "";
+	}
+
 	// Human-readable app name: resolves reverse-DNS ids (com.mitchellh.ghostty -> Ghostty)
-	// and groups browser web-app notifications under their special app (web.whatsapp.com -> WhatsApp).
+	// and groups browser web-app notifications under their special app by exact origin host
+	// (web.whatsapp.com -> WhatsApp, without misrouting gemini.google.com to Google Calendar).
 	function specialForBody(body: string): var {
 		var first = (body || "").trim().split("\n")[0].trim().toLowerCase();
 		if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(first))
 			return null;
-		var parts = first.split(".");
 		return Prefs.specials.find(sp => {
-			if (!sp.app)
-				return false;
-			var token = sp.app.toLowerCase().replace(/[^a-z0-9]/g, "");
-			return parts.some(p => p.length >= 4 && (token.includes(p) || p.includes(token)));
+			var host = root.specialHost(sp);
+			return host !== "" && (first === host || first.endsWith("." + host));
 		}) ?? null;
 	}
 
@@ -424,26 +430,52 @@ Singleton {
 		var i = root.indexIn(root.history, nid);
 		var entry = i >= 0 ? root.history.get(i) : null;
 		var isDefault = a => a.identifier === "default";
-		// One the app has closed (WhatsApp closes the last on each message): its newest
-		// open one leads to the same window, which a class can't find for the web apps.
+		var sp = entry ? Prefs.specials.find(s => s.app === entry.appName) : null;
 		var key = entry ? (entry.desktopEntry || entry.rawApp || entry.appName) : "";
-		var n = root.live(nid) ?? (entry ? server.trackedNotifications.values.filter(t =>
+		var titleHint = entry ? entry.summary : "";
+		// For a special web-app that closes its prior notification on each message (WhatsApp),
+		// its newest open one leads to the same window. Never borrow another tab's action for a
+		// multi-tab browser, which would focus the wrong tab.
+		var n = root.live(nid) ?? (sp && entry ? server.trackedNotifications.values.filter(t =>
 			root.displayAppName(t) === entry.appName && t.actions.some(isDefault)).pop() : null);
 		var action = n?.actions.find(isDefault);
-		if (action)
-			action.invoke();
-		// After the browser's own activation: arriving together, they left the special closed.
-		var sp = entry ? Prefs.specials.find(s => s.app === entry.appName) : null;
-		if (sp) {
-			specialAfterAction.name = sp.name;
-			specialAfterAction.restart();
-		} else if (!action && key !== "")
-			Hypr.focusApp(key);
-		// A critical one (the timer's alarm) is seen once clicked: it closes.
-		if (root.live(nid)?.urgency === NotificationUrgency.Critical)
-			root.dismiss(nid);
-		else
-			root.removeFrom(root.toasts, nid);
+		var critical = root.live(nid)?.urgency === NotificationUrgency.Critical;
+		// Close any exclusive-keyboard drawer first so Hyprland accepts the app's activation.
+		var hadPanel = Panels.active !== "";
+		if (hadPanel)
+			Panels.close();
+		var run = () => {
+			if (action)
+				action.invoke();
+			// After the browser's own activation: arriving together, they left the special closed.
+			if (sp) {
+				specialAfterAction.name = sp.name;
+				specialAfterAction.restart();
+			} else if (!action && key !== "")
+				Hypr.focusApp(key, titleHint);
+			// A critical one (the timer's alarm) is seen once clicked: it closes.
+			if (critical)
+				root.dismiss(nid);
+		};
+		root.removeFrom(root.toasts, nid);
+		if (hadPanel) {
+			pendingActivation = run;
+			activateAfterClose.restart();
+		} else {
+			run();
+		}
+	}
+
+	property var pendingActivation: null
+	Timer {
+		id: activateAfterClose
+		interval: 40
+		onTriggered: {
+			var fn = root.pendingActivation;
+			root.pendingActivation = null;
+			if (fn)
+				fn();
+		}
 	}
 
 	Timer {

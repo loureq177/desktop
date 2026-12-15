@@ -14,6 +14,11 @@ ShellRoot {
 		Bar {}
 	}
 
+	Variants {
+		model: Quickshell.screens
+		SpecialOverlay {}
+	}
+
 	// The drawers under the bar (Actions, Notifications, Weather) in one standby window.
 	StandbyWindow {
 		id: drawerWindow
@@ -52,9 +57,9 @@ ShellRoot {
 
 	Osd {}
 
-	// Stops with the main thread, and systemd then restarts the shell (WatchdogSec).
+	// Stops with the main thread, and systemd then restarts the shell (WatchdogSec=30).
 	Timer {
-		interval: 5000
+		interval: 12000
 		running: true
 		repeat: true
 		onTriggered: Quickshell.execDetached(["systemd-notify", "WATCHDOG=1"])

@@ -5,7 +5,8 @@ import QtQuick
 import "WeatherModel.js" as WeatherModel
 
 // Open-Meteo's forecast every 15 minutes, for the town set in the settings (Open-Meteo's
-// geocoding finds it), ~/.config/weather.json's place, or wherever ipwho.is puts this IP.
+// geocoding finds it), or automatically via nearby Wi-Fi AP geolocation (Positon / BeaconDB)
+// with IP geolocation (ipwho.is) as fallback when Wi-Fi is unavailable.
 Singleton {
 	id: root
 
@@ -22,6 +23,8 @@ Singleton {
 	property int retries: 0
 	// The town set in the settings, once found: { city, name, latitude, longitude }.
 	property var cityPlace: null
+	// Cached Wi-Fi geolocation for the strongest visible BSSID: { bssid, name, latitude, longitude }.
+	property var wifiPlace: null
 	property bool refreshPending: false
 
 	// Open-Meteo answered curl's own User-Agent with 403 (2026-11-20); a name of its own passes.
@@ -40,20 +43,23 @@ Singleton {
 		retries = 0;
 	}
 
-	// Single-flight JSON fetcher: coalesces overlapping refreshes instead of dropping or racing.
-	function fetchJson(url: string, timeoutSec: int, onOk, onErr): void {
-		if (fetcher.running) {
+	// Single-flight JSON fetcher (GET or POST with JSON body).
+	function fetchJson(url: string, timeoutSec: int, onOk, onErr, postBody): void {
+		if (fetcher.running || wifiScanner.running) {
 			refreshPending = true;
 			return;
 		}
 		fetcher.onOk = onOk;
 		fetcher.onErr = onErr;
-		fetcher.command = root.curl.concat(["--max-time", String(timeoutSec), url]);
+		var args = root.curl.concat(["--max-time", String(timeoutSec)]);
+		if (postBody !== undefined && postBody !== null)
+			args = args.concat(["-X", "POST", "-H", "Content-Type: application/json", "-d", JSON.stringify(postBody)]);
+		fetcher.command = args.concat([url]);
 		fetcher.running = true;
 	}
 
 	function refresh(): void {
-		if (fetcher.running) {
+		if (fetcher.running || wifiScanner.running) {
 			refreshPending = true;
 			return;
 		}
@@ -72,7 +78,7 @@ Singleton {
 					var found = data?.results?.[0] ?? null;
 					if (!found) {
 						root.lastError = "No place called " + city;
-						root.fetchByIp(true);
+						root.detectAuto(true);
 						return;
 					}
 					root.cityPlace = { city: city, name: found.name, latitude: found.latitude, longitude: found.longitude };
@@ -81,11 +87,60 @@ Singleton {
 				() => root.fail("Offline — couldn't find " + city));
 			return;
 		}
-		var place = WeatherModel.parseLocationFile(placeFile.text());
-		if (place.latitude !== null)
-			fetchForecast(place.latitude, place.longitude, place.name, false);
-		else
-			fetchByIp(false);
+		detectAuto(false);
+	}
+
+	function detectAuto(keepError: bool): void {
+		wifiScanner.keepError = keepError;
+		wifiScanner.running = true;
+	}
+
+	function fetchByWifi(aps: var, keepError: bool): void {
+		var body = { wifiAccessPoints: aps, fallbacks: { ipf: false } };
+		var strongest = aps[0].macAddress;
+		var onCoords = (lat, lon) => root.reverseGeocode(lat, lon, strongest, keepError);
+		var tryBeaconDb = () => {
+			root.fetchJson("https://api.beacondb.net/v1/geolocate", 4,
+				found => {
+					var loc = found?.location;
+					if (loc && typeof loc.lat === "number" && typeof loc.lng === "number")
+						onCoords(loc.lat, loc.lng);
+					else
+						root.fetchByIp(keepError);
+				},
+				() => root.fetchByIp(keepError), body);
+		};
+		fetchJson("https://api.positon.xyz/v1/geolocate?key=test", 4,
+			found => {
+				var loc = found?.location;
+				if (loc && typeof loc.lat === "number" && typeof loc.lng === "number")
+					onCoords(loc.lat, loc.lng);
+				else
+					tryBeaconDb();
+			},
+			() => tryBeaconDb(), body);
+	}
+
+	function reverseGeocode(lat: real, lon: real, bssid: string, keepError: bool): void {
+		var finish = name => {
+			if (name !== "")
+				root.wifiPlace = { bssid: bssid, name: name, latitude: lat, longitude: lon };
+			root.fetchForecast(lat, lon, name, keepError);
+		};
+		var tryNominatim = () => {
+			root.fetchJson("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=10&accept-language=en&lat=" + lat + "&lon=" + lon, 4,
+				data => finish(WeatherModel.parseReverseCity(data)),
+				() => finish(""));
+		};
+		fetchJson("https://api.bigdatacloud.net/data/reverse-geocode-client?localityLanguage=en&latitude=" + lat + "&longitude=" + lon, 4,
+			data => {
+				var name = WeatherModel.parseReverseCity(data);
+				if (name !== "")
+					finish(name);
+				else
+					tryNominatim();
+			},
+			() => tryNominatim());
 	}
 
 	function fetchByIp(keepError: bool): void {
@@ -139,20 +194,36 @@ Singleton {
 		printErrors: false
 	}
 
-	FileView {
-		id: placeFile
-		path: (Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config") + "/weather.json"
-		blockLoading: true
-		printErrors: false
-		watchChanges: true
-		onFileChanged: reload()
-	}
-
 	Connections {
 		target: Prefs.values
 		function onWeatherCityChanged() {
 			root.retries = 0;
 			root.refresh();
+		}
+	}
+
+	Process {
+		id: wifiScanner
+		property bool keepError: false
+		command: ["nmcli", "-t", "-f", "BSSID,SIGNAL", "dev", "wifi", "list"]
+		stdout: StdioCollector { id: wifiOut }
+		onExited: code => {
+			if (root.refreshPending) {
+				root.refreshPending = false;
+				Qt.callLater(root.refresh);
+				return;
+			}
+			var aps = code === 0 ? WeatherModel.parseWifiAps(wifiOut.text) : [];
+			if (aps.length === 0) {
+				Qt.callLater(() => root.fetchByIp(wifiScanner.keepError));
+				return;
+			}
+			if (root.wifiPlace && root.wifiPlace.bssid === aps[0].macAddress) {
+				var p = root.wifiPlace;
+				Qt.callLater(() => root.fetchForecast(p.latitude, p.longitude, p.name, wifiScanner.keepError));
+				return;
+			}
+			Qt.callLater(() => root.fetchByWifi(aps, wifiScanner.keepError));
 		}
 	}
 
@@ -189,7 +260,8 @@ Singleton {
 	Connections {
 		target: System
 		function onOnlineChanged() {
-			if (System.online && !root.current) {
+			if (System.online) {
+				root.wifiPlace = null;
 				root.retries = 0;
 				root.refresh();
 			}

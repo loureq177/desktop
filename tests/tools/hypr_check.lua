@@ -428,21 +428,118 @@ do
 	end
 end
 
--- 6. step() walks the row and allocates a new workspace past its end when non-empty.
+-- 6. step() stays on the requested monitor and allocates a new workspace on it (never jumps monitors).
 do
-	local m1 = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0 }
+	local m1 = { id = 0, name = "eDP-1", x = 910, y = 1080, width = 1920, height = 1080, scale = 1, transform = 0 }
+	local m2 = { id = 1, name = "DP-6", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0 }
 	local ws1 = { id = 1, name = "1", monitor = m1, windows = 1, special = false }
 	local ws2 = { id = 2, name = "2", monitor = m1, windows = 1, special = false }
-	local fake = make_fake_hl({ monitors = { m1 }, workspaces = { ws1, ws2 }, active_ws = ws1 })
+	local ws3 = { id = 3, name = "3", monitor = m2, windows = 1, special = false }
+	m1.active_workspace, m2.active_workspace = ws1, ws3
+	local fake = make_fake_hl({ monitors = { m1, m2 }, workspaces = { ws1, ws2, ws3 }, active_ws = ws1 })
 	local eng = ws_mod.create({ hl = fake.hl })
 	eng.step("right")
 	if fake.active_ws ~= ws2 then
-		die("step('right') did not focus next workspace in row")
+		die("step('right') did not focus next workspace on same monitor")
 	end
 	eng.step("right")
 	local last_focus = fake.focus_calls[#fake.focus_calls]
-	if not last_focus or last_focus.workspace ~= 3 then
-		die("step('right') past end of non-empty row did not allocate id 3")
+	if not last_focus or last_focus.workspace ~= 4 then
+		die("step('right') past end of monitor's workspaces jumped monitors instead of allocating id 4")
+	end
+	-- Scrolling an unfocused monitor's bar stays on that monitor and allocates a workspace on it.
+	eng.step("right", "DP-6")
+	local mon_focus = fake.focus_calls[#fake.focus_calls - 1]
+	local ws_focus = fake.focus_calls[#fake.focus_calls]
+	if not mon_focus or mon_focus.monitor ~= "DP-6" or not ws_focus or ws_focus.workspace ~= 4 then
+		die("step('right', 'DP-6') did not allocate a new workspace on DP-6")
+	end
+end
+
+-- 7. 2D arrangement-aware focus() and throw() across T-shaped 3-monitor layout:
+--    DP-6 (0,0) + DP-5 (1920,0) above eDP-1 (910,1080).
+do
+	local edp = { id = 0, name = "eDP-1", x = 910, y = 1080, width = 1920, height = 1080, scale = 1, transform = 0 }
+	local dp6 = { id = 2, name = "DP-6", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0 }
+	local dp5 = { id = 1, name = "DP-5", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0 }
+	local ws_edp = { id = 1, name = "1", monitor = edp, windows = 1, special = false, visible = true }
+	local ws_dp6_a = { id = 2, name = "2", monitor = dp6, windows = 1, special = false, visible = true }
+	local ws_dp6_b = { id = 3, name = "3", monitor = dp6, windows = 1, special = false, visible = false }
+	local ws_dp5 = { id = 4, name = "4", monitor = dp5, windows = 1, special = false, visible = true }
+	edp.active_workspace, dp6.active_workspace, dp5.active_workspace = ws_edp, ws_dp6_a, ws_dp5
+	local w_edp_left = { address = "0xe1", workspace = ws_edp, monitor = edp, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 1000, y = 1120 }, size = { x = 800, y = 900 } }
+	local w_edp_right = { address = "0xe2", workspace = ws_edp, monitor = edp, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 2000, y = 1120 }, size = { x = 800, y = 900 } }
+	local w_dp6 = { address = "0x61", workspace = ws_dp6_a, monitor = dp6, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 10, y = 40 }, size = { x = 1900, y = 1030 } }
+	local w_dp5 = { address = "0x51", workspace = ws_dp5, monitor = dp5, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 1930, y = 40 }, size = { x = 1900, y = 1030 } }
+	local fake = make_fake_hl({
+		monitors = { edp, dp5, dp6 },
+		workspaces = { ws_edp, ws_dp6_a, ws_dp6_b, ws_dp5 },
+		windows = { w_edp_left, w_dp6, w_dp5 },
+		active_ws = ws_edp,
+		active_win = w_edp_left,
+	})
+	local eng = ws_mod.create({ hl = fake.hl })
+	-- Up from left half of eDP-1 goes to DP-6.
+	eng.focus("up")
+	if fake.active_ws ~= ws_dp6_a then
+		die("focus('up') from left half of eDP-1 did not focus DP-6")
+	end
+	-- Right on DP-6 walks its own ws_dp6_b before crossing to DP-5.
+	fake.active_win = w_dp6
+	eng.focus("right")
+	if fake.active_ws ~= ws_dp6_b then
+		die("focus('right') on DP-6 skipped its second workspace")
+	end
+	-- Right from DP-6's last workspace crosses to DP-5.
+	fake.active_win = nil
+	eng.focus("right")
+	if fake.active_ws ~= ws_dp5 then
+		die("focus('right') at edge of DP-6 did not cross to DP-5")
+	end
+	-- Down from DP-5 goes to eDP-1.
+	fake.active_win = w_dp5
+	eng.focus("down")
+	if fake.active_ws ~= ws_edp then
+		die("focus('down') from DP-5 did not focus eDP-1")
+	end
+	-- Up from right half of eDP-1 goes to DP-5.
+	fake.windows = { w_edp_right, w_dp6, w_dp5 }
+	fake.active_win = w_edp_right
+	eng.focus("up")
+	if fake.active_ws ~= ws_dp5 then
+		die("focus('up') from right half of eDP-1 did not focus DP-5")
+	end
+	-- Throw up from left half of eDP-1 moves window to DP-6's active workspace (ws_dp6_b).
+	fake.windows = { w_edp_left, w_dp6, w_dp5 }
+	fake.active_ws = ws_edp
+	fake.active_win = w_edp_left
+	eng.throw("up")
+	if not fake.moved_win["0xe1"] or fake.moved_win["0xe1"].workspace ~= ws_dp6_b.id then
+		die("throw('up') from eDP-1 did not move window to DP-6's active workspace")
+	end
+end
+
+-- 8. util.focus_app prefers non-special window whose title matches the hint.
+do
+	local focused = nil
+	local orig_get_windows = _G.hl.get_windows
+	local orig_dispatch = _G.hl.dispatch
+	local ws_norm = { id = 4, name = "4", special = false }
+	local ws_spec = { id = -99, name = "special:calendar", special = true }
+	local w_other = { address = "0x1", class = "helium", title = "Docs - Helium", workspace = ws_norm, focus_history_id = 0 }
+	local w_gemini = { address = "0x2", class = "helium", title = "Chat - Google Gemini - Helium", workspace = ws_norm, focus_history_id = 2 }
+	local w_spec = { address = "0x3", class = "helium", title = "Gemini Special", workspace = ws_spec, focus_history_id = 1 }
+	_G.hl.get_windows = function() return { w_other, w_gemini, w_spec } end
+	_G.hl.dispatch = function(cmd)
+		if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
+			focused = cmd.args[1].window
+		end
+	end
+	util.focus_app("helium", "Gemini")
+	_G.hl.get_windows = orig_get_windows
+	_G.hl.dispatch = orig_dispatch
+	if focused ~= w_gemini then
+		die("util.focus_app did not prefer non-special window matching title hint")
 	end
 end
 

@@ -27,7 +27,16 @@ end
 
 -- Hiding one over an empty workspace leaves the keyboard on its window, and the next
 -- panel to close brings it back, unless the cursor is over no surface: for that moment, it is.
-local function toggle(name)
+-- If `monitor_name` currently shows `name`, focus it first so toggle_special hides it there
+-- instead of pulling the special onto another focused monitor.
+local function toggle(name, monitor_name)
+	if monitor_name ~= nil and monitor_name ~= "" then
+		local target = hl.get_monitor(monitor_name)
+		local on_target = target ~= nil and target.active_special_workspace or nil
+		if target ~= nil and on_target ~= nil and name_of(on_target) == name and not target.focused then
+			hl.dispatch(hl.dsp.focus({ monitor = target.name }))
+		end
+	end
 	local showing = hl.get_active_special_workspace()
 	local ws = hl.get_active_workspace()
 	if showing == nil or name_of(showing) ~= name or ws == nil or ws.windows > 0 then
@@ -94,6 +103,32 @@ hl.on("workspace.created", function(ws)
 	end
 end)
 
+local function last_special()
+	local last
+	for _, w in ipairs(hl.get_windows()) do
+		local age = w.focus_history_id
+		if w.workspace ~= nil and w.workspace.special and age ~= nil and age >= 0 then
+			if last == nil or age < last.focus_history_id then
+				last = w
+			end
+		end
+	end
+	return last and name_of(last.workspace) or nil
+end
+
+-- Hides the showing special workspace, or brings back the most recently focused one.
+local function toggle_last()
+	local showing = hl.get_active_special_workspace()
+	if showing ~= nil then
+		toggle(name_of(showing))
+		return
+	end
+	local name = last_special()
+	if name ~= nil then
+		toggle(name)
+	end
+end
+
 -- Three fingers up bring back the special workspace used last, down put away
 -- the one that is showing.
 hl.gesture({
@@ -103,17 +138,9 @@ hl.gesture({
 		if hl.get_active_special_workspace() ~= nil then
 			return
 		end
-		local last
-		for _, w in ipairs(hl.get_windows()) do
-			local age = w.focus_history_id
-			if w.workspace ~= nil and w.workspace.special and age ~= nil and age >= 0 then
-				if last == nil or age < last.focus_history_id then
-					last = w
-				end
-			end
-		end
-		if last ~= nil then
-			toggle(name_of(last.workspace))
+		local name = last_special()
+		if name ~= nil then
+			toggle(name)
 		end
 	end,
 })
@@ -129,4 +156,4 @@ hl.gesture({
 	end,
 })
 
-return { list = specials, toggle = toggle, show = show }
+return { list = specials, toggle = toggle, show = show, toggle_last = toggle_last }

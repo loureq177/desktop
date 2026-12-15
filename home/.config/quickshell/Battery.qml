@@ -30,28 +30,16 @@ Singleton {
 		: low ? Theme.warning
 		: Theme.textMain
 
-	// "2 h 10 min", or "" while UPower does not know yet.
-	function duration(seconds: real): string {
-		if (!(seconds > 0))
-			return "";
-		var m = Math.round(seconds / 60), h = Math.floor(m / 60);
-		return h > 0 ? h + " h " + (m % 60) + " min" : m + " min";
-	}
-
-	// What the battery's tip says: the level, and remaining time when known.
-	readonly property string summary: {
-		var left = duration(device?.timeToEmpty ?? 0), toFull = duration(device?.timeToFull ?? 0);
-		var state = full ? "Full" : charging ? (toFull !== "" ? toFull + " to full" : "Charging")
-			: onBattery && left !== "" ? left : "";
-		return [percent + "%", state].filter(t => t !== "").join(" · ");
-	}
+	// What the battery's tip says: the level, and charging state when plugged in.
+	readonly property string summary: [percent + "%", full ? "Full" : charging ? "Charging" : ""].filter(t => t !== "").join(" · ")
 
 	// The lowest level warned of: once at 10% and 5%, again after charging; UPower
 	// takes over at 2%.
 	property int warnedAt: 101
 
+	// Safety-net fallback poll; udevadm monitor below handles kernel uevents immediately.
 	Timer {
-		interval: 5000
+		interval: 30000
 		running: root.present
 		repeat: true
 		triggeredOnStart: true

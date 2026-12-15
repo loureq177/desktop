@@ -72,11 +72,10 @@ do
 		end
 	end
 	each("SUPER + ", "Focus window", function(d)
-		return d.x ~= 0 and calls(workspaces.focus, d.dir) or hl.dsp.focus({ direction = d.dir })
+		return calls(workspaces.focus, d.dir)
 	end)
 	each("SUPER + SHIFT + ", "Move window", function(d)
-		return d.x ~= 0 and calls(workspaces.throw, d.dir)
-			or hl.dsp.window.swap({ direction = d.dir })
+		return calls(workspaces.throw, d.dir)
 	end)
 	each("SUPER + CTRL + ", "Resize window", function(d)
 		return hl.dsp.window.resize({ x = d.x * 25, y = d.y * 25, relative = true })
@@ -100,6 +99,7 @@ end
 do
 	-- In the order of their keys.
 	local bind = section("Special workspaces")
+	bind("SUPER + grave", "Toggle special workspace", specials.toggle_last)
 	local keyed = {}
 	for name, app in pairs(specials.list) do
 		if app.key then

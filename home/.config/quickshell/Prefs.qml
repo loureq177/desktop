@@ -20,7 +20,7 @@ Singleton {
 		batteryPercent: false,
 		weather: true,
 		clockSeconds: false,
-		clockWeekday: true,
+		clockDate: "full",
 		weatherCity: "",
 		focusWallpaper: true,
 		focusDim: true
@@ -63,7 +63,7 @@ Singleton {
 			property bool batteryPercent: root.defaults.batteryPercent
 			property bool weather: root.defaults.weather
 			property bool clockSeconds: root.defaults.clockSeconds
-			property bool clockWeekday: root.defaults.clockWeekday
+			property string clockDate: root.defaults.clockDate
 			property string weatherCity: root.defaults.weatherCity
 			property bool focusWallpaper: root.defaults.focusWallpaper
 			property bool focusDim: root.defaults.focusDim

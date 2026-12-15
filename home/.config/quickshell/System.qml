@@ -10,11 +10,11 @@ import QtQuick
 Singleton {
 	id: root
 
-	// --- Memory (/proc/meminfo every 5 s; -1 until read) ---------------------
+	// --- Memory (/proc/meminfo: 5 s while Actions is open or RAM > 70%, 15 s idle) -
 	property int memoryPercent: -1
 
 	Timer {
-		interval: 5000
+		interval: Panels.active === "actions" || root.memoryPercent > 70 ? 5000 : 15000
 		running: true
 		repeat: true
 		triggeredOnStart: true

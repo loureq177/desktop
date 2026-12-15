@@ -6,8 +6,9 @@ import Quickshell.Io
 import QtQuick
 import QtQuick.Layouts
 
-// Sectioned emoji grid with calm text category tabs and a dedicated Recent section;
-// Tab / Shift+Tab jumps categories, arrows / Ctrl+HJKL move cells, Enter inserts.
+// Sectioned emoji picker with pill category tabs, live scroll-spy, ranked search,
+// and a quiet footer naming the picked emoji. Tab / Shift+Tab jumps categories,
+// arrows / Ctrl+HJKL move cells, Enter or click types and copies.
 LauncherPane {
 	id: pane
 
@@ -28,17 +29,41 @@ LauncherPane {
 	]
 
 	function caption(raw: string): string {
+		var text = String(raw || "").trim();
+		if (text === "")
+			return "";
+		var flagMatch = /flag:\s*([^_]+?)(?:\s+[a-z]+_[a-z_]+|$)/i.exec(text);
+		if (flagMatch) {
+			var parts = [];
+			var seenFlag = {};
+			for (const w of flagMatch[1].trim().split(/\s+/)) {
+				var lw = w.toLowerCase();
+				if (!w || seenFlag[lw])
+					continue;
+				seenFlag[lw] = true;
+				parts.push(w === "&" ? "&" : w.charAt(0).toUpperCase() + w.slice(1));
+			}
+			return "Flag: " + parts.join(" ");
+		}
+		var tokens = text.split(/\s+/);
+		var plain = tokens.filter(t => !t.includes("_"));
+		var source = plain.length > 0 ? plain : text.replace(/_/g, " ").split(/\s+/);
 		var seen = {};
 		var words = [];
-		for (const w of String(raw || "").replace(/_/g, " ").split(/\s+/)) {
-			if (!w || seen[w])
+		for (const w of source) {
+			var key = w.toLowerCase();
+			if (!w || seen[key])
 				continue;
-			seen[w] = true;
+			seen[key] = true;
 			words.push(w);
-			if (words.length >= 4)
+			if (words.length >= 5)
 				break;
 		}
-		return words.join(" ");
+		var stop = ["with", "of", "on", "in", "the", "a", "an", "and", "for", "to"];
+		while (words.length > 2 && stop.includes(words[words.length - 1].toLowerCase()))
+			words.pop();
+		var out = words.join(" ");
+		return out === "" ? "" : out.charAt(0).toUpperCase() + out.slice(1);
 	}
 
 	function chunk(items: var, cols: int, group: string, heading: string): var {
@@ -55,19 +80,50 @@ LauncherPane {
 
 	readonly property string needle: query.trim().toLowerCase()
 	readonly property bool browsing: needle === ""
-	readonly property int cellTarget: 80
-	readonly property int cellHeight: 74
-	readonly property int headingHeight: Theme.fontSizeTiny + 12
+	readonly property int cellTarget: 76
+	readonly property int cellHeight: 70
+	readonly property int headingHeight: Theme.fontSizeTiny + 14
 	readonly property int tabBarHeight: Theme.controlHeight
+	readonly property int footerHeight: Theme.controlHeightSmall + 10
 	readonly property int columns: Math.max(1, Math.floor((width - 12) / cellTarget))
+
+	// Precomputed once per emoji table / column width change.
+	readonly property var browseCategoryRows: {
+		if (emojis.length === 0)
+			return [];
+		var cols = pane.columns;
+		var byGroup = {};
+		for (var it of emojis) {
+			if (!it?.e || !it.g)
+				continue;
+			if (!byGroup[it.g])
+				byGroup[it.g] = [];
+			byGroup[it.g].push(it);
+		}
+		var out = [];
+		for (var c of allCategories) {
+			if (c.key === "recent")
+				continue;
+			var items = byGroup[c.key];
+			if (items && items.length > 0)
+				out = out.concat(chunk(items, cols, c.key, c.heading));
+		}
+		return out;
+	}
 
 	readonly property var recentEmojis: {
 		if (!pane.visible || emojis.length === 0)
 			return [];
-		return emojis
-			.filter(it => it?.e && Prefs.usageScore("emoji:" + it.e) > 0)
-			.sort((a, b) => Prefs.usageScore("emoji:" + b.e) - Prefs.usageScore("emoji:" + a.e))
-			.slice(0, columns * 2);
+		var scored = [];
+		for (var it of emojis) {
+			if (!it?.e)
+				continue;
+			var u = Prefs.usageScore("emoji:" + it.e);
+			if (u > 0)
+				scored.push({ item: it, u: u });
+		}
+		scored.sort((a, b) => b.u - a.u);
+		return scored.slice(0, columns).map(x => x.item);
 	}
 
 	readonly property var categories: allCategories.filter(c => c.key !== "recent" || recentEmojis.length > 0)
@@ -76,66 +132,96 @@ LauncherPane {
 		if (!pane.visible || emojis.length === 0 || needle === "")
 			return { rows: [], total: 0 };
 		var tokens = needle.split(/\s+/).filter(t => t !== "");
-		var found = emojis.filter(it => {
+		var scored = [];
+		for (var i = 0; i < emojis.length; i++) {
+			var it = emojis[i];
 			if (!it?.e)
-				return false;
+				continue;
 			var hay = String(it.k || "").toLowerCase();
-			return tokens.every(t => hay.includes(t));
-		});
-		var cols = pane.columns;
-		var used = found.filter(it => Prefs.usageScore("emoji:" + it.e) > 0)
-			.sort((a, b) => Prefs.usageScore("emoji:" + b.e) - Prefs.usageScore("emoji:" + a.e));
-		var rest = found.filter(it => Prefs.usageScore("emoji:" + it.e) === 0);
-		var built = used.length > 0 && rest.length > 0
-			? chunk(used, cols, "recent", "Recent").concat(chunk(rest, cols, "matches", "Matches"))
-			: chunk(used.length > 0 ? used : rest, cols, "matches", "");
-		return { rows: built, total: found.length };
+			if (!tokens.every(t => hay.includes(t)))
+				continue;
+			var words = hay.split(/[^a-z0-9]+/).filter(w => w !== "");
+			var score = 0;
+			for (var t of tokens) {
+				if (words.includes(t))
+					score += 0;
+				else if (words.some(w => w.startsWith(t)))
+					score += 1;
+				else
+					score += 2;
+			}
+			scored.push({ item: it, score: score, usage: Prefs.usageScore("emoji:" + it.e), len: hay.length, order: i });
+		}
+		scored.sort((a, b) => a.score - b.score || b.usage - a.usage || a.len - b.len || a.order - b.order);
+		return { rows: chunk(scored.map(x => x.item), pane.columns, "matches", ""), total: scored.length };
 	}
 
 	readonly property var rows: {
 		if (!pane.visible || emojis.length === 0)
 			return [];
-		if (needle !== "")
+		if (!browsing)
 			return searchResult.rows;
-		var cols = pane.columns;
-		var out = recentEmojis.length > 0 ? chunk(recentEmojis, cols, "recent", "Recent") : [];
-		for (var c of allCategories) {
-			if (c.key === "recent")
-				continue;
-			var items = emojis.filter(it => it?.e && it.g === c.key);
-			if (items.length > 0)
-				out = out.concat(chunk(items, cols, c.key, c.heading));
-		}
-		return out;
+		var recent = recentEmojis.length > 0 ? chunk(recentEmojis, pane.columns, "recent", "Recent") : [];
+		return recent.concat(browseCategoryRows);
 	}
 
+	readonly property int rowsHeight: rows.reduce((h, r) => h + cellHeight + (r.heading !== "" ? headingHeight : 0), 0)
 	readonly property var currentRow: rows[list.currentIndex] ?? null
 	readonly property var current: currentRow ? (currentRow.cells[Math.min(colIndex, currentRow.cells.length - 1)] ?? null) : null
-	readonly property string activeGroup: currentRow?.group ?? categories[0]?.key ?? ""
+
+	// Live scroll-spy: follows the picked row while it is on screen, otherwise the top visible category.
+	readonly property string activeGroup: {
+		if (!browsing || rows.length === 0)
+			return "";
+		var y = list.contentY;
+		var cur = list.currentItem;
+		if (cur && cur.y + cur.height / 2 > y && cur.y + cur.height / 2 < y + list.height)
+			return currentRow?.group ?? categories[0]?.key ?? "";
+		var topIdx = list.indexAt(10, y + pane.headingHeight + 6);
+		if (topIdx >= 0 && topIdx < rows.length)
+			return rows[topIdx].group;
+		return currentRow?.group ?? categories[0]?.key ?? "";
+	}
+	readonly property string activeHeading: (allCategories.find(c => c.key === activeGroup)?.heading) ?? ""
 
 	icon: "smile"
-	placeholder: current ? current.e + "  " + caption(current.k) : "Search emoji…"
-	hint: current ? placeholder : ""
+	placeholder: "Search emoji…"
+	hint: ""
 	grid: true
-	preferredHeight: Theme.listHeight
+	preferredHeight: browsing ? Theme.listHeight
+		: rows.length === 0 ? 120
+		: Math.min(Theme.listHeight, rowsHeight + footerHeight + 6)
 
-	function clampCol(rowIdx: int): void {
-		var row = rows[rowIdx];
-		if (row && colIndex >= row.cells.length)
-			colIndex = Math.max(0, row.cells.length - 1);
+	function currentVisible(): bool {
+		var cur = list.currentItem;
+		return cur !== null && cur.y + cur.height / 2 > list.contentY && cur.y + cur.height / 2 < list.contentY + list.height;
+	}
+
+	function visibleRowIndex(): int {
+		var idx = list.indexAt(10, list.contentY + pane.headingHeight + 6);
+		if (idx >= 0 && idx < rows.length)
+			return idx;
+		return Math.max(0, Math.min(rows.length - 1, list.currentIndex));
 	}
 
 	function step(delta: int, repeat: bool): void {
 		if (rows.length === 0)
 			return;
-		var next = ListNav.wrap(list.currentIndex, delta, rows.length, repeat);
-		list.currentIndex = next;
-		clampCol(next);
+		if (!currentVisible()) {
+			list.currentIndex = visibleRowIndex();
+			return;
+		}
+		list.currentIndex = ListNav.wrap(list.currentIndex, delta, rows.length, repeat);
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
 		if (rows.length === 0)
 			return;
+		if (!currentVisible()) {
+			list.currentIndex = visibleRowIndex();
+			colIndex = 0;
+			return;
+		}
 		var row = rows[list.currentIndex];
 		if (!row)
 			return;
@@ -184,8 +270,8 @@ LauncherPane {
 
 	function opened(): void {
 		colIndex = 0;
-		list.currentIndex = 0;
-		list.positionViewAtBeginning();
+		if (list.count > 0)
+			list.jumpTo(0);
 	}
 
 	onRowsChanged: {
@@ -198,20 +284,19 @@ LauncherPane {
 		} else if (list.currentIndex >= rows.length) {
 			list.currentIndex = 0;
 			colIndex = 0;
-		} else {
-			clampCol(list.currentIndex);
 		}
 	}
 	Component.onCompleted: rowsChanged()
 
 	onQueryChanged: {
 		colIndex = 0;
-		list.currentIndex = 0;
-		list.positionViewAtBeginning();
+		if (list.count > 0)
+			list.jumpTo(0);
 	}
 
 	FileView {
 		path: Quickshell.shellDir + "/emojis.json"
+		blockLoading: true
 		onLoaded: {
 			try {
 				pane.emojis = JSON.parse(text());
@@ -221,50 +306,53 @@ LauncherPane {
 		}
 	}
 
-	// Fixed-height header strip: text category tabs while browsing, quiet match count while searching.
+	// Category pill tabs while browsing; collapsed while searching so results sit right below search.
 	Item {
-		id: headerBar
+		id: tabBar
 		anchors {
 			top: parent.top
 			left: parent.left
 			right: parent.right
 		}
-		height: pane.tabBarHeight
+		height: pane.browsing && pane.rows.length > 0 ? pane.tabBarHeight + 4 : 0
+		visible: height > 0
 
-		Row {
-			visible: pane.browsing && pane.rows.length > 0
-			anchors.centerIn: parent
+		RowLayout {
+			anchors {
+				left: parent.left
+				right: parent.right
+				verticalCenter: parent.verticalCenter
+			}
 			spacing: 4
 
 			Repeater {
 				model: pane.categories
 
-				delegate: Item {
+				delegate: Rectangle {
 					id: catTab
 					required property var modelData
 					readonly property bool active: pane.activeGroup === modelData.key
 
-					width: catLabel.implicitWidth + 16
-					height: headerBar.height
+					Layout.fillWidth: true
+					Layout.preferredHeight: pane.tabBarHeight - 2
+					radius: Theme.roundingSubtle
+					color: active ? Theme.tint(Theme.accentBlue) : catArea.containsMouse ? Theme.hoverBg : "transparent"
+					border.color: active ? Theme.tintBorder(Theme.accentBlue) : "transparent"
+					border.width: Theme.hairline
 
 					StyledText {
-						id: catLabel
-						anchors.centerIn: parent
+						anchors {
+							fill: parent
+							leftMargin: 6
+							rightMargin: 6
+						}
+						horizontalAlignment: Text.AlignHCenter
+						verticalAlignment: Text.AlignVCenter
 						text: catTab.modelData.label
 						font.pixelSize: Theme.fontSizeSmall
 						font.bold: catTab.active
 						color: catTab.active ? Theme.accentBlue : catArea.containsMouse ? Theme.textMain : Theme.textDim
-					}
-
-					Rectangle {
-						anchors {
-							horizontalCenter: parent.horizontalCenter
-							bottom: parent.bottom
-						}
-						width: catTab.active ? catLabel.implicitWidth : 0
-						height: 2
-						radius: 1
-						color: Theme.accentBlue
+						elide: Text.ElideRight
 					}
 
 					MouseArea {
@@ -277,58 +365,22 @@ LauncherPane {
 				}
 			}
 		}
-
-		StyledText {
-			visible: !pane.browsing
-			anchors {
-				left: parent.left
-				leftMargin: 12
-				verticalCenter: parent.verticalCenter
-			}
-			text: pane.searchResult.total === 0 ? "No matches"
-				: pane.searchResult.total === 1 ? "1 match"
-				: pane.searchResult.total + " matches"
-			tabular: true
-			font.pixelSize: Theme.fontSizeSmall
-			color: Theme.textDim
-		}
-
-		Rectangle {
-			anchors {
-				left: parent.left
-				right: parent.right
-				bottom: parent.bottom
-			}
-			height: 1
-			color: Theme.tileBorder
-		}
 	}
 
 	SelectList {
 		id: list
 		anchors {
-			top: headerBar.bottom
-			topMargin: 6
+			top: tabBar.bottom
+			topMargin: tabBar.visible ? 6 : 0
 			left: parent.left
 			right: parent.right
-			bottom: parent.bottom
+			bottom: footerBar.top
+			bottomMargin: footerBar.visible ? 4 : 0
 		}
 		wrap: true
 		// Stable slot model so typing never destroys and recreates emoji rows.
 		model: ListModel {
 			id: slots
-		}
-		onMovementEnded: {
-			if (!pane.browsing || count === 0)
-				return;
-			var cur = currentItem;
-			if (cur && cur.y + cur.height >= contentY && cur.y <= contentY + height)
-				return;
-			var topIdx = indexAt(10, contentY + pane.headingHeight + 4);
-			if (topIdx >= 0 && topIdx < count) {
-				currentIndex = topIdx;
-				pane.clampCol(topIdx);
-			}
 		}
 		onActivated: index => {
 			var row = pane.rows[index];
@@ -389,22 +441,24 @@ LauncherPane {
 				}
 			}
 
+			// Integer Repeater model keeps cell delegates alive across searches (zero churn).
 			Row {
 				y: emojiRow.topInset
 
 				Repeater {
-					model: emojiRow.rowData.cells
+					model: pane.columns
 
 					delegate: Item {
 						id: cell
-						required property var modelData
 						required property int index
+						readonly property var item: emojiRow.rowData.cells[index] ?? null
 
 						width: emojiRow.cellWidth
 						height: pane.cellHeight
+						visible: item !== null
 
 						HoverSelect {
-							enabled: !list.dragging
+							enabled: cell.item !== null && !list.dragging
 							onSelected: {
 								list.currentIndex = emojiRow.index;
 								pane.colIndex = cell.index;
@@ -419,20 +473,22 @@ LauncherPane {
 
 						MouseArea {
 							anchors.fill: parent
+							enabled: cell.item !== null
 							cursorShape: Qt.PointingHandCursor
 							onPressed: cellPress.restart()
 							onClicked: {
 								list.currentIndex = emojiRow.index;
 								pane.colIndex = cell.index;
-								pane.pick(cell.modelData.e);
+								if (cell.item?.e)
+									pane.pick(cell.item.e);
 							}
 						}
 
 						Text {
 							id: glyph
 							anchors.centerIn: parent
-							text: cell.modelData.e
-							font.pixelSize: 42
+							text: cell.item?.e ?? ""
+							font.pixelSize: 44
 						}
 					}
 				}
@@ -440,9 +496,65 @@ LauncherPane {
 		}
 	}
 
+	// Quiet bottom readout: picked emoji & clean name on the left, category or match count on the right.
+	Item {
+		id: footerBar
+		anchors {
+			left: parent.left
+			right: parent.right
+			bottom: parent.bottom
+		}
+		height: pane.rows.length > 0 ? pane.footerHeight : 0
+		visible: height > 0
+
+		Rectangle {
+			anchors {
+				top: parent.top
+				left: parent.left
+				right: parent.right
+			}
+			height: 1
+			color: Theme.tileBorder
+		}
+
+		RowLayout {
+			anchors {
+				fill: parent
+				topMargin: 4
+				leftMargin: 6
+				rightMargin: 6
+			}
+			spacing: 8
+
+			Text {
+				visible: !!pane.current
+				text: pane.current?.e ?? ""
+				font.pixelSize: 22
+			}
+
+			StyledText {
+				Layout.fillWidth: true
+				text: pane.current ? pane.caption(pane.current.k) : ""
+				font.pixelSize: Theme.fontSizeSmall
+				color: Theme.textMain
+				elide: Text.ElideRight
+			}
+
+			StyledText {
+				visible: !pane.browsing || pane.activeHeading !== ""
+				text: !pane.browsing
+					? (pane.searchResult.total === 1 ? "1 match" : pane.searchResult.total + " matches")
+					: pane.activeHeading
+				tabular: !pane.browsing
+				font.pixelSize: Theme.fontSizeTiny
+				color: Theme.textMuted
+			}
+		}
+	}
+
 	EmptyState {
 		visible: pane.rows.length === 0
-		anchors.centerIn: parent
+		anchors.centerIn: list
 		icon: pane.emojis.length === 0 ? "smile" : "search"
 		text: pane.emojis.length === 0 ? "Loading emojis…" : "Nothing matches"
 	}

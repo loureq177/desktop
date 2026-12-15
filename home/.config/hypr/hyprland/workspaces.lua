@@ -10,7 +10,7 @@ local PARKED = "-20000x-20000"
 local PARKED_WS = 999
 local GAP = 1500
 local nowhere = { x = math.huge, y = math.huge }
-local opposite = { left = "right", right = "left" }
+local entry_side = { left = "right", right = "left", up = "bottom", down = "top" }
 
 -- Resolve the lid ACPI path once; subsequent reads use io.open with zero shell forks.
 local lid_checked, lid_path = false, nil
@@ -188,6 +188,15 @@ function M.create(env)
 		return top
 	end
 
+	local function next_free_id(workspaces)
+		local used = taken_ids()
+		local id = max_id(workspaces) + 1
+		while used[id] do
+			id = id + 1
+		end
+		return id
+	end
+
 	-- The id of a new workspace past the end of the row. Hyprland makes it on the focused
 	-- monitor: the row's last one, or it would land in the middle of the row.
 	local function new_last(workspaces)
@@ -195,12 +204,92 @@ function M.create(env)
 		if last ~= nil and last.monitor ~= nil then
 			api.dispatch(api.dsp.focus({ monitor = last.monitor.name }))
 		end
-		local used = taken_ids()
-		local id = max_id(workspaces) + 1
-		while used[id] do
-			id = id + 1
+		return next_free_id(workspaces)
+	end
+
+	-- Workspaces belonging to monitor `name`, in row order, and the index of `ws_id` among them.
+	local function own_workspaces(workspaces, name, ws_id)
+		local own, idx = {}, nil
+		for _, ws in ipairs(workspaces) do
+			if ws.monitor ~= nil and ws.monitor.name == name then
+				table.insert(own, ws)
+				if ws_id ~= nil and ws.id == ws_id then
+					idx = #own
+				end
+			end
 		end
-		return id
+		return own, idx
+	end
+
+	-- Nearest active monitor in 2D direction `dir` from `from`, matching the display arrangement.
+	-- `rx, ry` (window center or cursor) picks between side-by-side monitors above/below.
+	local function neighbor_monitor(from, dir, rx, ry)
+		if from == nil then
+			return nil
+		end
+		local fw, fh = util.logical_size(from)
+		local fx, fy = from.x, from.y
+		local cx = rx or (fx + fw / 2)
+		local cy = ry or (fy + fh / 2)
+		local best, best_gap, best_dist, best_center
+		for _, m in ipairs(api.get_monitors()) do
+			if m.name ~= from.name and m.name ~= "FALLBACK" and m.name ~= parked and not m.disabled then
+				local mw, mh = util.logical_size(m)
+				local mx, my = m.x, m.y
+				local gap, overlap, dist, cdist
+				if dir == "left" and mx + mw <= fx + 4 then
+					overlap = math.min(my + mh, fy + fh) - math.max(my, fy)
+					gap = math.max(0, fx - (mx + mw))
+					dist = cy < my and (my - cy) or cy > my + mh and (cy - (my + mh)) or 0
+					cdist = math.abs((my + mh / 2) - cy)
+				elseif dir == "right" and mx >= fx + fw - 4 then
+					overlap = math.min(my + mh, fy + fh) - math.max(my, fy)
+					gap = math.max(0, mx - (fx + fw))
+					dist = cy < my and (my - cy) or cy > my + mh and (cy - (my + mh)) or 0
+					cdist = math.abs((my + mh / 2) - cy)
+				elseif dir == "up" and my + mh <= fy + 4 then
+					overlap = math.min(mx + mw, fx + fw) - math.max(mx, fx)
+					gap = math.max(0, fy - (my + mh))
+					dist = cx < mx and (mx - cx) or cx > mx + mw and (cx - (mx + mw)) or 0
+					cdist = math.abs((mx + mw / 2) - cx)
+				elseif dir == "down" and my >= fy + fh - 4 then
+					overlap = math.min(mx + mw, fx + fw) - math.max(mx, fx)
+					gap = math.max(0, my - (fy + fh))
+					dist = cx < mx and (mx - cx) or cx > mx + mw and (cx - (mx + mw)) or 0
+					cdist = math.abs((mx + mw / 2) - cx)
+				end
+				if overlap ~= nil and overlap > 0 then
+					local better = best == nil
+						or gap < best_gap
+						or (gap == best_gap and dist < best_dist)
+						or (gap == best_gap and dist == best_dist and cdist < best_center)
+					if better then
+						best, best_gap, best_dist, best_center = m, gap, dist, cdist
+					end
+				end
+			end
+		end
+		return best
+	end
+
+	local function visible_workspace_of(mon, workspaces)
+		if mon == nil then
+			return nil
+		end
+		local active = mon.active_workspace
+		if active ~= nil and not active.special then
+			local live_ws = api.get_workspace(active.id)
+			if live_ws ~= nil then
+				return live_ws
+			end
+			return active
+		end
+		for _, ws in ipairs(workspaces) do
+			if ws.monitor ~= nil and ws.monitor.name == mon.name then
+				return ws
+			end
+		end
+		return nil
 	end
 
 	-- A new id before the row's start, or before id `from`: the workspaces from there
@@ -223,6 +312,17 @@ function M.create(env)
 			api.dispatch(api.dsp.workspace.change_id({ workspace = id, id = id + 1 }))
 		end
 		return free
+	end
+
+	-- Allocates a new workspace id before `own[1]` (left) or past `max_id` (right) on monitor `mon`.
+	local function new_on_monitor(workspaces, own, mon, dir)
+		if mon ~= nil then
+			api.dispatch(api.dsp.focus({ monitor = mon.name }))
+		end
+		if dir == "left" and own[1] ~= nil then
+			return new_first(workspaces, own[1].id)
+		end
+		return next_free_id(workspaces)
 	end
 
 	-- A swipe makes a new workspace only past the last; by id (use_r), also before the first: that
@@ -528,10 +628,18 @@ function M.create(env)
 		if win == nil or win.workspace == nil or win.floating or (win.fullscreen or 0) > 0 then
 			return false
 		end
+		local horiz = dir == "left" or dir == "right"
 		for _, w in ipairs(api.get_windows({ workspace = win.workspace, mapped = true, floating = false })) do
-			local past = dir == "left" and w.at.x + w.size.x <= win.at.x
-				or dir == "right" and w.at.x >= win.at.x + win.size.x
-			local level = math.min(w.at.y + w.size.y, win.at.y + win.size.y) - math.max(w.at.y, win.at.y)
+			local past, level
+			if horiz then
+				past = dir == "left" and w.at.x + w.size.x <= win.at.x
+					or dir == "right" and w.at.x >= win.at.x + win.size.x
+				level = math.min(w.at.y + w.size.y, win.at.y + win.size.y) - math.max(w.at.y, win.at.y)
+			else
+				past = dir == "up" and w.at.y + w.size.y <= win.at.y
+					or dir == "down" and w.at.y >= win.at.y + win.size.y
+				level = math.min(w.at.x + w.size.x, win.at.x + win.size.x) - math.max(w.at.x, win.at.x)
+			end
 			if not w.hidden and past and level > 1 then
 				return true
 			end
@@ -542,11 +650,12 @@ function M.create(env)
 	-- From a floating window Hyprland only looks among the floating ones: the nearest
 	-- of any kind on that side, by its middle.
 	local function nearest_from_floating(win, dir)
-		local middle = win.at.x + win.size.x / 2
+		local horiz = dir == "left" or dir == "right"
+		local middle = horiz and (win.at.x + win.size.x / 2) or (win.at.y + win.size.y / 2)
 		local best, best_distance
 		for _, w in ipairs(api.get_windows({ workspace = win.workspace, mapped = true })) do
-			local x = w.at.x + w.size.x / 2
-			local distance = dir == "left" and middle - x or x - middle
+			local pos = horiz and (w.at.x + w.size.x / 2) or (w.at.y + w.size.y / 2)
+			local distance = (dir == "left" or dir == "up") and (middle - pos) or (pos - middle)
 			if not w.hidden and distance > 0 and (best == nil or distance < best_distance) then
 				best, best_distance = w, distance
 			end
@@ -554,19 +663,36 @@ function M.create(env)
 		return best
 	end
 
-	-- The tiled window of `ws` nearest its `side`, the top one of a column: the way in from that side.
+	-- The tiled window of `ws` nearest its `side` ("left", "right", "top", "bottom").
 	local function window_at_side(ws, side)
-		local best, best_key
+		local best, best_key, best_tie
 		for _, w in ipairs(api.get_windows({ workspace = ws, mapped = true, floating = false })) do
-			local key = side == "left" and w.at.x or -(w.at.x + w.size.x)
-			if
-				not w.hidden
-				and (best == nil or key < best_key or key == best_key and w.at.y < best.at.y)
-			then
-				best, best_key = w, key
+			local key, tie
+			if side == "left" then
+				key, tie = w.at.x, w.at.y
+			elseif side == "right" then
+				key, tie = -(w.at.x + w.size.x), w.at.y
+			elseif side == "top" then
+				key, tie = w.at.y, w.at.x
+			else
+				key, tie = -(w.at.y + w.size.y), w.at.x
+			end
+			if not w.hidden and (best == nil or key < best_key or (key == best_key and tie < best_tie)) then
+				best, best_key, best_tie = w, key, tie
 			end
 		end
 		return best
+	end
+
+	local function reference_point(win)
+		if win ~= nil and type(win.at) == "table" and type(win.size) == "table" then
+			return win.at.x + win.size.x / 2, win.at.y + win.size.y / 2
+		end
+		local c = api.get_cursor_pos and api.get_cursor_pos() or nil
+		if c ~= nil then
+			return c.x, c.y
+		end
+		return nil, nil
 	end
 
 	local function move(win, id)
@@ -588,6 +714,9 @@ function M.create(env)
 		move(win, ws and ws.id or n < 1 and new_first(workspaces) or new_last(workspaces))
 	end
 
+	-- Focus in 2D: within workspace first; horizontally walks the monitor's own workspaces before
+	-- crossing to the adjacent monitor in `dir`; vertically crosses directly to the monitor above/below;
+	-- on an outer left/right edge creates a new workspace on the same monitor if non-empty.
 	function S.focus(dir)
 		local win = api.get_active_window()
 		if anything_beyond(win, dir) then
@@ -603,21 +732,68 @@ function M.create(env)
 		if i == nil then
 			return
 		end
-		local n = i + (dir == "left" and -1 or 1)
-		local ws = workspaces[n]
-		if ws == nil then
-			if workspaces[i].windows > 0 then
-				api.dispatch(api.dsp.focus({ workspace = n < 1 and new_first(workspaces) or new_last(workspaces) }))
+		local current = workspaces[i]
+		local mon = current.monitor
+		local horiz = dir == "left" or dir == "right"
+		local own, own_i = {}, nil
+		if mon ~= nil then
+			own, own_i = own_workspaces(workspaces, mon.name, current.id)
+		end
+		if horiz and own_i ~= nil then
+			local target = own[own_i + (dir == "left" and -1 or 1)]
+			if target ~= nil then
+				api.dispatch(api.dsp.focus({ workspace = target.id }))
+				local entry = window_at_side(target, entry_side[dir])
+				if entry ~= nil then
+					api.dispatch(api.dsp.focus({ window = entry }))
+				end
+				return
+			end
+		end
+		local rx, ry = reference_point(win)
+		local neighbor = neighbor_monitor(mon, dir, rx, ry)
+		if neighbor ~= nil then
+			local target = visible_workspace_of(neighbor, workspaces)
+			if target ~= nil then
+				api.dispatch(api.dsp.focus({ workspace = target.id }))
+				local entry = window_at_side(target, entry_side[dir])
+				if entry ~= nil then
+					api.dispatch(api.dsp.focus({ window = entry }))
+				end
+			else
+				api.dispatch(api.dsp.focus({ monitor = neighbor.name }))
 			end
 			return
 		end
-		api.dispatch(api.dsp.focus({ workspace = ws.id }))
-		local entry = window_at_side(ws, opposite[dir])
-		if entry ~= nil then
-			api.dispatch(api.dsp.focus({ window = entry }))
+		if horiz and (current.windows or 0) > 0 then
+			local id = new_on_monitor(workspaces, own, mon, dir)
+			api.dispatch(api.dsp.focus({ workspace = id }))
 		end
 	end
 
+	local function aim_cursor_at_entry(ws, dir)
+		local edge = ws and window_at_side(ws, entry_side[dir])
+		local m = edge and ws.monitor
+		if m == nil then
+			return
+		end
+		local mw, mh = util.logical_size(m)
+		local x, y
+		if dir == "left" or dir == "right" then
+			local from_right = dir == "left"
+			x = from_right and m.x + mw - 1 or m.x
+			y = edge.at.y + edge.size.y / 2 + (from_right and 1 or -1)
+		else
+			local from_bottom = dir == "up"
+			x = edge.at.x + edge.size.x / 2 + (from_bottom and 1 or -1)
+			y = from_bottom and m.y + mh - 1 or m.y
+		end
+		api.dispatch(api.dsp.cursor.move({ x = x, y = y }))
+	end
+
+	-- Move window in 2D: swaps within workspace first; horizontally walks the monitor's own workspaces
+	-- before crossing to an adjacent monitor; vertically throws to the monitor above/below;
+	-- on an outer left/right edge creates a new workspace on the same monitor (if not alone).
 	function S.throw(dir)
 		local win = api.get_active_window()
 		if anything_beyond(win, dir) then
@@ -628,31 +804,64 @@ function M.create(env)
 		if win == nil or i == nil then
 			return
 		end
-		local n = i + (dir == "left" and -1 or 1)
-		local edge = workspaces[n] and window_at_side(workspaces[n], opposite[dir])
-		local m = edge and workspaces[n].monitor
-		if m ~= nil then
-			local last = dir == "left"
-			local mw = util.logical_size(m)
-			api.dispatch(api.dsp.cursor.move({
-				x = last and m.x + mw - 1 or m.x,
-				y = edge.at.y + edge.size.y / 2 + (last and 1 or -1),
-			}))
+		local current = workspaces[i]
+		local mon = current.monitor
+		local horiz = dir == "left" or dir == "right"
+		local own, own_i = {}, nil
+		if mon ~= nil then
+			own, own_i = own_workspaces(workspaces, mon.name, current.id)
 		end
-		send(win, workspaces, n)
+		local target
+		if horiz and own_i ~= nil then
+			target = own[own_i + (dir == "left" and -1 or 1)]
+		end
+		if target == nil then
+			local rx, ry = reference_point(win)
+			local neighbor = neighbor_monitor(mon, dir, rx, ry)
+			if neighbor ~= nil then
+				target = visible_workspace_of(neighbor, workspaces)
+			end
+		end
+		if target ~= nil then
+			aim_cursor_at_entry(target, dir)
+			move(win, target.id)
+			return
+		end
+		if horiz and (current.windows or 0) > 1 then
+			local id = new_on_monitor(workspaces, own, mon, dir)
+			move(win, id)
+		end
 	end
 
-	function S.step(dir)
-		local workspaces, i = here()
+	-- Steps along a single monitor's workspaces (defaulting to the focused monitor),
+	-- creating a new workspace on that same monitor at either end when non-empty.
+	function S.step(dir, monitor_name)
+		local workspaces = row()
+		local mon, current
+		if monitor_name ~= nil and monitor_name ~= "" then
+			mon = api.get_monitor(monitor_name)
+			if mon == nil then
+				return
+			end
+			current = visible_workspace_of(mon, workspaces)
+		else
+			local _, i = here()
+			current = i and workspaces[i] or nil
+			mon = current and current.monitor or nil
+		end
+		if mon == nil or current == nil then
+			return
+		end
+		local own, i = own_workspaces(workspaces, mon.name, current.id)
 		if i == nil then
 			return
 		end
-		local n = i + (dir == "left" and -1 or 1)
-		local ws = workspaces[n]
+		local ws = own[i + (dir == "left" and -1 or 1)]
 		if ws ~= nil then
 			api.dispatch(api.dsp.focus({ workspace = ws.id }))
-		elseif workspaces[i].windows > 0 then
-			api.dispatch(api.dsp.focus({ workspace = n < 1 and new_first(workspaces) or new_last(workspaces) }))
+		elseif (current.windows or 0) > 0 then
+			local id = new_on_monitor(workspaces, own, mon, dir)
+			api.dispatch(api.dsp.focus({ workspace = id }))
 		end
 	end
 

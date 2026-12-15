@@ -25,10 +25,9 @@ Drawer {
 		list.forceActiveFocus();
 	}
 
-	// What the notification leads to takes the place of the center.
+	// What the notification leads to takes the place of the center (activate closes the panel first).
 	function activate(nid): void {
 		Notifications.activate(nid);
-		Panels.close("notifications");
 	}
 
 	function dismissOrClose(remaining: int, action: var): void {

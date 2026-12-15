@@ -354,7 +354,10 @@ Singleton {
 			entry("batteryPercent", "Top bar", "Battery percentage", "Show the percentage on the bar, not only on hover", "battery-medium"),
 			entry("weather", "Top bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
 			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
-			entry("clockWeekday", "Clock", "Day of the week", "Before the date: Wed 4 Nov", "calendar", { keywords: "date" }),
+			entry("clockDate", "Clock", "Date", "Before the time on the bar", "calendar", {
+				kind: "enum", keywords: "weekday day calendar",
+				choices: [{ label: "Off", value: "off" }, { label: "4 Nov", value: "short" }, { label: "Wed 4 Nov", value: "full" }]
+			}),
 			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
 				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" })
 		];

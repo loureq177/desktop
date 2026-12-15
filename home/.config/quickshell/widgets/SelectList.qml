@@ -11,7 +11,7 @@ ListView {
 	// A thin bar while the rows overflow; rows leave room for it.
 	property bool scrollBar: true
 	// The highlight over the rows: for rows that paint a background of their own.
-	property alias highlightOver: highlight.over
+	property alias highlightOver: selectionHighlight.over
 	// One highlight sliding from row to row; off for rows that light up on
 	// their own (ListHighlight), as the notification cards do.
 	property bool slidingHighlight: true
@@ -37,14 +37,16 @@ ListView {
 	function jumpTo(index: int): void {
 		if (index < 0 || index >= count)
 			return;
-		currentIndex = index;
 		scrolling.stop();
+		selectionHighlight.gliding = false;
+		ListNav.pick(() => { currentIndex = index; });
 		positionViewAtIndex(index, ListView.Beginning);
 		Qt.callLater(() => {
 			if (currentIndex === index) {
 				scrolling.stop();
 				positionViewAtIndex(index, ListView.Beginning);
 			}
+			selectionHighlight.gliding = selectionHighlight.item !== null;
 		});
 	}
 
@@ -84,7 +86,7 @@ ListView {
 	}
 
 	ListHighlight {
-		id: highlight
+		id: selectionHighlight
 		view: list
 		item: list.slidingHighlight ? list.currentItem : null
 	}

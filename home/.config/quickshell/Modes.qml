@@ -199,6 +199,21 @@ Singleton {
 		return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
 	}
 
+	// Milliseconds until the next scheduled night-light ramp trigger (always > 0).
+	function nextRampMs(now: date): int {
+		var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+		var ms = now.getMilliseconds();
+		var nightAt = (secondsOfDay(nightStart) - nightLightRampSec + 86400) % 86400;
+		var dayAt = (secondsOfDay(dayStart) - nightLightRampSec + 86400) % 86400;
+		var toNight = ((nightAt - sec + 86400) % 86400) * 1000 - ms;
+		var toDay = ((dayAt - sec + 86400) % 86400) * 1000 - ms;
+		if (toNight <= 0)
+			toNight += 86400000;
+		if (toDay <= 0)
+			toDay += 86400000;
+		return Math.min(toNight, toDay);
+	}
+
 	function startNightLightRamp(toOn: bool, durationMs: int): void {
 		var targetK = toOn ? nightLightKelvin : nightLightNeutral;
 		nightLight = toOn;

@@ -72,6 +72,35 @@ function M.focus_when_free(address, tries)
 	hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
 end
 
+-- Focuses a mapped window matching `app_class`, preferring one whose title contains `title_hint`
+-- (and non-special workspaces over special ones) when multiple windows share the class.
+function M.focus_app(app_class, title_hint)
+	local cls = type(app_class) == "string" and app_class:lower() or ""
+	if cls == "" then
+		return
+	end
+	local hint = type(title_hint) == "string" and title_hint:lower() or ""
+	local best, best_rank, best_age = nil, -1, math.huge
+	for _, w in ipairs(hl.get_windows({ mapped = true }) or {}) do
+		local wcls = type(w.class) == "string" and w.class:lower() or ""
+		if wcls == cls then
+			local special = w.workspace ~= nil and w.workspace.special
+			local title_hit = hint ~= "" and type(w.title) == "string" and w.title:lower():find(hint, 1, true) ~= nil
+			local rank = (special and 0 or 2) + (title_hit and 1 or 0)
+			local age = type(w.focus_history_id) == "number" and w.focus_history_id or math.huge
+			if rank > best_rank or (rank == best_rank and age < best_age) then
+				best, best_rank, best_age = w, rank, age
+			end
+		end
+	end
+	if best ~= nil then
+		hl.dispatch(hl.dsp.focus({ window = best }))
+		return
+	end
+	local escaped = app_class:gsub("([%.%+%*%?%^%$%(%)%[%]%{%}%|%\\])", "\\%1")
+	hl.dispatch(hl.dsp.focus({ window = "class:^(?i)" .. escaped .. "$" }))
+end
+
 -- Closes every window on special workspace `name`, removing it.
 function M.close_special(name)
 	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name })) do

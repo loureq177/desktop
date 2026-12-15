@@ -113,14 +113,21 @@ test("Search.timerSeconds and spokenDuration match home/.local/bin/timer", () =>
 // --- WeatherModel.js ---------------------------------------------------------
 const Weather = loadQmlJs("WeatherModel.js");
 
-test("WeatherModel.parseLocationFile handles valid JSON, invalid JSON, and partial coords", () => {
-	same(Weather.parseLocationFile('{"name":" Warsaw ","latitude":52.23,"longitude":21.01}'), {
-		name: "Warsaw",
-		latitude: 52.23,
-		longitude: 21.01,
-	});
-	same(Weather.parseLocationFile("not json"), { name: "", latitude: null, longitude: null });
-	same(Weather.parseLocationFile('{"name":"X","latitude":52}'), { name: "X", latitude: null, longitude: null });
+test("WeatherModel parses nmcli Wi-Fi APs and reverse-geocoded city names", () => {
+	const raw = [
+		"90\\:5C\\:44\\:53\\:E1\\:FC:92",
+		"AC\\:22\\:05\\:B2\\:54\\:65:59",
+		"90\\:5C\\:44\\:53\\:E1\\:FC:80",
+		"invalid:50",
+		"",
+	].join("\n");
+	same(Weather.parseWifiAps(raw), [
+		{ macAddress: "90:5c:44:53:e1:fc", signalStrength: -54 },
+		{ macAddress: "ac:22:05:b2:54:65", signalStrength: -70 },
+	]);
+	assert.equal(Weather.parseReverseCity({ city: "Jaworzno", locality: "Jaworzno" }), "Jaworzno");
+	assert.equal(Weather.parseReverseCity({ address: { town: "Chrzanów" } }), "Chrzanów");
+	assert.equal(Weather.parseReverseCity(null), "");
 });
 
 test("WeatherModel parses current, hourly, daily, high/low, and chart points", () => {

@@ -195,6 +195,10 @@ def shell_special(s, exe):
         "keywords": " ".join(dict.fromkeys([s["name"], s["title"].lower(), s["app"].lower()])),
         "exe": exe,
     }
+    if "url" in s:
+        host = (urlsplit(s["url"]).hostname or "").lower()
+        if host:
+            out["host"] = host
     if "desktop" in s:
         out["desktop"] = s["desktop"]
     if "player" in s:

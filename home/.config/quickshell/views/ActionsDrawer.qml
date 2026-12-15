@@ -324,7 +324,7 @@ Drawer {
 			event.accepted = true;
 		}
 
-		// The memory in use, and Keep awake.
+		// The memory in use and Keep awake.
 		RowLayout {
 			Layout.fillWidth: true
 			spacing: 8
