@@ -16,11 +16,125 @@ Drawer {
 	property int closingHeight: 140
 	contentHeight: list.showing ? list.contentHeight : closeWhenCleared ? closingHeight : 140
 
+	// Collapse any app group past this many rows until the user expands it.
+	readonly property int maxPerApp: 3
+	property var expandedApps: ({})
+	property bool suppressAnim: true
+	property bool syncQueued: false
+
+	ListModel {
+		id: visibleModel
+	}
+
+	function copyActions(src: var): var {
+		var out = [];
+		if (!src)
+			return out;
+		var len = src.count !== undefined ? src.count : (src.length || 0);
+		for (var i = 0; i < len; i++) {
+			var a = src.get ? src.get(i) : src[i];
+			out.push({ identifier: a.identifier, text: a.text });
+		}
+		return out;
+	}
+
+	function queueSync(): void {
+		if (syncQueued)
+			return;
+		syncQueued = true;
+		Qt.callLater(win.syncVisible);
+	}
+
+	function syncVisible(): void {
+		syncQueued = false;
+		var seen = {};
+		var want = [];
+		var wantIds = {};
+		var n = Notifications.history.count;
+		for (var i = 0; i < n; i++) {
+			var r = Notifications.history.get(i);
+			var app = r.appName;
+			var idx = seen[app] || 0;
+			seen[app] = idx + 1;
+			var expanded = !!expandedApps[app];
+			if (!expanded && idx >= maxPerApp)
+				continue;
+			var lastShown = expanded ? (idx === r.groupCount - 1) : (idx === Math.min(r.groupCount, maxPerApp) - 1);
+			wantIds[r.nid] = true;
+			want.push({
+				nid: r.nid,
+				appName: app,
+				summary: r.summary,
+				body: r.body,
+				image: r.image,
+				appIcon: r.appIcon,
+				desktopEntry: r.desktopEntry,
+				actions: copyActions(r.actions),
+				time: r.time,
+				groupHead: r.groupHead,
+				groupCount: r.groupCount,
+				hiddenCount: (!expanded && lastShown && r.groupCount > maxPerApp) ? (r.groupCount - maxPerApp) : 0,
+				canCollapse: expanded && lastShown && r.groupCount > maxPerApp
+			});
+		}
+		for (var j = visibleModel.count - 1; j >= 0; j--) {
+			if (!wantIds[visibleModel.get(j).nid])
+				visibleModel.remove(j);
+		}
+		for (var k = 0; k < want.length; k++) {
+			var target = want[k];
+			var cur = -1;
+			for (var m = k; m < visibleModel.count; m++) {
+				if (visibleModel.get(m).nid === target.nid) {
+					cur = m;
+					break;
+				}
+			}
+			if (cur < 0) {
+				visibleModel.insert(k, target);
+			} else {
+				if (cur !== k)
+					visibleModel.move(cur, k, 1);
+				visibleModel.set(k, target);
+			}
+		}
+	}
+
+	function toggleApp(appName: string): void {
+		var next = Object.assign({}, expandedApps);
+		if (next[appName])
+			delete next[appName];
+		else
+			next[appName] = true;
+		expandedApps = next;
+		suppressAnim = true;
+		syncVisible();
+		suppressAnim = false;
+	}
+
+	Connections {
+		target: Notifications.history
+		function onRowsInserted(): void { win.queueSync(); }
+		function onRowsRemoved(): void { win.queueSync(); }
+		function onRowsMoved(): void { win.queueSync(); }
+		function onDataChanged(): void { win.queueSync(); }
+		function onModelReset(): void { win.queueSync(); }
+	}
+
+	Component.onCompleted: {
+		syncVisible();
+		suppressAnim = false;
+	}
+
 	// When an action empties the list, let the cards finish fading out first, then close the drawer.
 	property bool closeWhenCleared: false
 
 	onOpened: {
 		closeWhenCleared = false;
+		expandedApps = ({});
+		suppressAnim = true;
+		syncVisible();
+		suppressAnim = false;
 		list.currentIndex = 0;
 		list.forceActiveFocus();
 	}
@@ -83,9 +197,9 @@ Drawer {
 					Panels.close("notifications");
 			}
 			spacing: 8
-			model: Notifications.history
+			model: visibleModel
 			onActivated: index => {
-				var item = Notifications.history.get(index);
+				var item = visibleModel.get(index);
 				if (item)
 					win.activate(item.nid);
 			}
@@ -97,7 +211,7 @@ Drawer {
 					win.clearAll();
 					event.accepted = true;
 				} else if (event.key === Qt.Key_X || event.key === Qt.Key_Delete) {
-					var item = currentIndex >= 0 ? Notifications.history.get(currentIndex) : null;
+					var item = currentIndex >= 0 ? visibleModel.get(currentIndex) : null;
 					if (item)
 						win.dismissOrClose(Notifications.history.count - 1, () => Notifications.dismiss(item.nid));
 					event.accepted = true;
@@ -124,6 +238,8 @@ Drawer {
 				required property double time
 				required property bool groupHead
 				required property int groupCount
+				required property int hiddenCount
+				required property bool canCollapse
 				readonly property bool expandable: card.expandable
 				property alias expanded: card.expanded
 				property bool heads: true
@@ -164,17 +280,20 @@ Drawer {
 				}
 
 				// One that comes while the center is open slides in, as a toast does.
-				ListView.onAdd: enter.start()
+				ListView.onAdd: {
+					if (!win.suppressAnim && win.visible)
+						enter.start();
+				}
 				ParallelAnimation {
 					id: enter
 					NumberAnimation { target: row; property: "opacity"; from: 0; to: 1; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 					NumberAnimation { target: row; property: "x"; from: 60; to: 0; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 				}
 
-				// Kept in its place till it has gone: then the rest closes up. Skip off-screen clears.
+				// Kept in its place till it has gone: then the rest closes up. Skip off-screen clears and group toggles.
 				ListView.onRemove: {
 					enter.stop();
-					if (!win.visible)
+					if (!win.visible || win.suppressAnim)
 						return;
 					row.ListView.delayRemove = true;
 					list.leaving++;
@@ -293,6 +412,23 @@ Drawer {
 						win.activate(nid);
 					}
 					onDismissed: win.dismissOrClose(Notifications.history.count - 1, () => Notifications.dismiss(nid))
+				}
+
+				Item {
+					width: 1
+					height: 6
+					visible: moreBtn.visible
+				}
+
+				TextButton {
+					id: moreBtn
+					visible: row.hiddenCount > 0 || row.canCollapse
+					anchors.horizontalCenter: parent.horizontalCenter
+					implicitHeight: Theme.controlHeightSmall
+					subtle: true
+					outlined: false
+					text: row.hiddenCount > 0 ? ("Show " + row.hiddenCount + " more") : "Show less"
+					onClicked: win.toggleApp(row.appName)
 				}
 			}
 
