@@ -402,8 +402,8 @@ Singleton {
 			return [];
 		var times = halfHours(20, 23);
 		return [{
-			id: "bedtime", source: "bedtime", name: "Wi-Fi off at", section: "desktop", sub: "Bedtime", group: "Desktop › Bedtime",
-			label: "Wi-Fi off at", icon: "moon", kind: "enum", value: bedtime.at, keywords: "bedtime curfew night sleep wifi",
+			id: "bedtime", source: "bedtime", name: "Bedtime at", section: "desktop", sub: "Bedtime", group: "Desktop › Bedtime",
+			label: "Bedtime at", icon: "moon", kind: "enum", value: bedtime.at, keywords: "bedtime curfew night sleep dim",
 			desc: "Each night until 07:00, with a warning 15 minutes before",
 			choices: times.concat(times.includes(bedtime.at) ? [] : [bedtime.at]).map(t => ({ label: t, value: t })),
 			apply: v => setBedtime(v), isChanged: () => bedtime.at !== bedtime.def, reset: () => setBedtime(bedtime.def)
