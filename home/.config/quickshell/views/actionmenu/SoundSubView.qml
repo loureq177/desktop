@@ -73,9 +73,10 @@ SubViewPage {
 	}
 
 	component Heading: StyledText {
-		Layout.topMargin: 4
+		Layout.topMargin: 2
 		font.pixelSize: Theme.fontSizeTiny
 		font.bold: true
+		font.letterSpacing: 0.6
 		color: Theme.textDim
 	}
 
@@ -315,7 +316,7 @@ SubViewPage {
 
 	Heading {
 		visible: root.streams.length > 0
-		text: "Apps"
+		text: "APPS"
 	}
 
 	Repeater {
@@ -324,7 +325,16 @@ SubViewPage {
 		AppRow {}
 	}
 
-	Heading { text: "Output" }
+	Rectangle {
+		visible: root.streams.length > 0
+		Layout.fillWidth: true
+		Layout.topMargin: 6
+		Layout.bottomMargin: 2
+		Layout.preferredHeight: 1
+		color: Theme.border
+	}
+
+	Heading { text: "OUTPUT" }
 
 	Repeater {
 		model: root.outputs
@@ -335,7 +345,15 @@ SubViewPage {
 		}
 	}
 
-	Heading { text: "Microphone" }
+	Rectangle {
+		Layout.fillWidth: true
+		Layout.topMargin: 6
+		Layout.bottomMargin: 2
+		Layout.preferredHeight: 1
+		color: Theme.border
+	}
+
+	Heading { text: "MICROPHONE" }
 
 	SliderRow {
 		current: root.navRow === root.micRow
