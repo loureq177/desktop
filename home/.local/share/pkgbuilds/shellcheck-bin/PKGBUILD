@@ -1,0 +1,25 @@
+# Static ShellCheck binary from its makers' releases (avoids Arch's 50+ Haskell shared libs).
+
+pkgname=shellcheck-bin
+pkgver=0.12.0
+pkgrel=1
+pkgdesc="Shell script analysis tool (static prebuilt binary)"
+arch=('x86_64')
+url="https://github.com/koalaman/shellcheck"
+license=('GPL-3.0-or-later')
+provides=('shellcheck')
+conflicts=('shellcheck')
+options=('!strip' '!debug')
+source=("$pkgname-$pkgver.tar.xz::$url/releases/download/v$pkgver/shellcheck-v$pkgver.linux.x86_64.tar.xz")
+sha256sums=('28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754')
+
+# The newest release (sysupdate asks).
+_latest() {
+    curl -fsSI --max-time 15 -o /dev/null -w '%{redirect_url}' "$url/releases/latest" | sed -nE 's#.*/tag/v?##p'
+}
+
+package() {
+    cd "shellcheck-v$pkgver"
+    install -Dm755 shellcheck "$pkgdir/usr/bin/shellcheck"
+    install -Dm644 LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE.txt"
+}
