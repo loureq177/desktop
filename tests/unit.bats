@@ -142,3 +142,17 @@ EOF
     [[ "$output" == *"top_fs=0"* ]] || fail "fullscreen workspace should not reserve bar:" "$output"
     [[ "$output" == *"prefs_override=250 750 300 200"* ]] || fail "read_cam_prefs failed or clobbered CLI size:" "$output"
 }
+
+@test "common.sh _file_link emits OSC 8 file URI on tty and plain label otherwise" {
+    run bash -c '
+        set -euo pipefail
+        source "$1/home/.local/lib/dotfiles/common.sh"
+        plain=$(_file_link "/tmp/my log.log" "~/my log.log")
+        _C_NC=$'\''\033[0m'\''
+        linked=$(_file_link "/tmp/my log.log" "~/my log.log")
+        printf "plain=%s\nlinked=%q\n" "$plain" "$linked"
+    ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"plain=~/my log.log"* ]] || fail "unexpected plain label:" "$output"
+    [[ "$output" == *"file:///tmp/my%20log.log"* ]] || fail "missing encoded OSC 8 URI:" "$output"
+}

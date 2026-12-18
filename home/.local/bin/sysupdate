@@ -260,6 +260,6 @@ if ((TASKS_FAILED)); then
 else
     _log_total "System updated" "$elapsed"
 fi
-printf '  %sLog: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"
+printf '  %sLog: %s%s\n' "$_C_DIM" "$(_file_link "$TASKS_LOG" "${TASKS_LOG/#$HOME/\~}")" "$_C_NC"
 
 exit "$pacman_rc"

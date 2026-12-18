@@ -193,4 +193,4 @@ AVAIL_AFTER=$(avail_bytes "${MOUNTS[@]}")
 FREED=$((AVAIL_AFTER - AVAIL_BEFORE))
 ((FREED >= 0)) || FREED=0
 _log_total "$(numfmt --to=iec-i --suffix=B -- "$FREED") freed" "$(_elapsed "$RUN_START")"
-printf '  %sLog: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"
+printf '  %sLog: %s%s\n' "$_C_DIM" "$(_file_link "$TASKS_LOG" "${TASKS_LOG/#$HOME/\~}")" "$_C_NC"

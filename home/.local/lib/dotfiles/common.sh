@@ -55,6 +55,16 @@ _log_total() {
     printf '\n%s%s\n' "$_C_BOLD" "$(_gradient "✓ $1 · $2")"
 }
 
+# _file_link PATH [LABEL]: OSC 8 clickable file:// link on a tty, plain label otherwise.
+_file_link() {
+    local path=$1 label=${2:-$1}
+    if [[ -n "$_C_NC" ]]; then
+        printf '\033]8;;file://%s\033\\%s\033]8;;\033\\' "${path// /%20}" "$label"
+    else
+        printf '%s' "$label"
+    fi
+}
+
 # _join SEP ITEM...: the items with SEP between them.
 _join() {
     local sep=$1 out="" x
