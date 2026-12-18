@@ -83,7 +83,7 @@ StandbyWindow {
 
 	open: shown || progress > 0
 	backdropOpacity: 0
-	backdropEnabled: true
+	backdropEnabled: shown
 	onBackdropPressed: closeOrBack()
 	WlrLayershell.keyboardFocus: shown ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 	WlrLayershell.namespace: "quickshell"

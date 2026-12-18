@@ -32,7 +32,7 @@ PanelWindow {
 	exclusiveZone: 0
 	implicitWidth: 1
 	implicitHeight: 1
-	mask: open ? null : clickThrough
+	mask: open && WlrLayershell.keyboardFocus !== WlrKeyboardFocus.None ? null : clickThrough
 
 	screen: Panels.screen
 
