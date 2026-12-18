@@ -101,14 +101,24 @@ Drawer {
 	}
 
 	function toggleApp(appName: string): void {
+		var collapsing = !!expandedApps[appName];
 		var next = Object.assign({}, expandedApps);
-		if (next[appName])
+		if (collapsing)
 			delete next[appName];
 		else
 			next[appName] = true;
 		expandedApps = next;
 		suppressAnim = true;
 		syncVisible();
+		if (collapsing) {
+			var lastOfApp = -1;
+			for (var i = 0; i < visibleModel.count; i++) {
+				if (visibleModel.get(i).appName === appName)
+					lastOfApp = i;
+			}
+			if (lastOfApp >= 0 && (list.currentIndex >= visibleModel.count || visibleModel.get(list.currentIndex)?.appName !== appName))
+				list.currentIndex = lastOfApp;
+		}
 		suppressAnim = false;
 	}
 
@@ -215,7 +225,14 @@ Drawer {
 					if (item)
 						win.dismissOrClose(Notifications.history.count - 1, () => Notifications.dismiss(item.nid));
 					event.accepted = true;
-				} else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Space) {
+				} else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) {
+					var cur = currentIndex >= 0 ? visibleModel.get(currentIndex) : null;
+					if (cur && cur.groupCount > win.maxPerApp)
+						win.toggleApp(cur.appName);
+					else if (currentItem?.expandable)
+						currentItem.expanded = !currentItem.expanded;
+					event.accepted = true;
+				} else if (event.key === Qt.Key_Space) {
 					if (currentItem?.expandable)
 						currentItem.expanded = !currentItem.expanded;
 					event.accepted = true;
@@ -422,11 +439,13 @@ Drawer {
 
 				TextButton {
 					id: moreBtn
+					readonly property bool activeGroup: list.currentIndex >= 0 && visibleModel.get(list.currentIndex)?.appName === row.appName
 					visible: row.hiddenCount > 0 || row.canCollapse
 					anchors.horizontalCenter: parent.horizontalCenter
 					implicitHeight: Theme.controlHeightSmall
 					subtle: true
 					outlined: false
+					key: activeGroup ? "Tab" : ""
 					text: row.hiddenCount > 0 ? ("Show " + row.hiddenCount + " more") : "Show less"
 					onClicked: win.toggleApp(row.appName)
 				}
