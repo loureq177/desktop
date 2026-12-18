@@ -23,16 +23,32 @@ Singleton {
 		clockDate: "full",
 		weatherCity: "",
 		focusWallpaper: true,
-		focusDim: true
+		focusDim: true,
+		recordAudio: true,
+		recordMic: false,
+		recordCam: false,
+		recordMode: "screen",
+		recordCamX: 1000,
+		recordCamY: 1000,
+		recordCamW: 360,
+		recordCamH: 202
 	})
 
 	function set(key: string, value: var): void {
-		adapter[key] = value;
-		// Keep at least one battery indicator on the bar so it stays the Actions anchor.
-		if (key === "batteryIcon" && !value && !adapter.batteryPercent)
-			adapter.batteryPercent = true;
-		else if (key === "batteryPercent" && !value && !adapter.batteryIcon)
-			adapter.batteryIcon = true;
+		var patch = {};
+		patch[key] = value;
+		setMany(patch);
+	}
+
+	function setMany(patch: var): void {
+		for (const key of Object.keys(patch)) {
+			adapter[key] = patch[key];
+			// Keep at least one battery indicator on the bar so it stays the Actions anchor.
+			if (key === "batteryIcon" && !patch[key] && !adapter.batteryPercent)
+				adapter.batteryPercent = true;
+			else if (key === "batteryPercent" && !patch[key] && !adapter.batteryIcon)
+				adapter.batteryIcon = true;
+		}
 		prefsFile.writeAdapter();
 	}
 
@@ -67,6 +83,14 @@ Singleton {
 			property string weatherCity: root.defaults.weatherCity
 			property bool focusWallpaper: root.defaults.focusWallpaper
 			property bool focusDim: root.defaults.focusDim
+			property bool recordAudio: root.defaults.recordAudio
+			property bool recordMic: root.defaults.recordMic
+			property bool recordCam: root.defaults.recordCam
+			property string recordMode: root.defaults.recordMode
+			property int recordCamX: root.defaults.recordCamX
+			property int recordCamY: root.defaults.recordCamY
+			property int recordCamW: root.defaults.recordCamW
+			property int recordCamH: root.defaults.recordCamH
 		}
 	}
 

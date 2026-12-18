@@ -28,7 +28,7 @@ fi
 # What the chosen browser and specials need from one source (pacman or flatpak).
 picked() { home/.local/bin/apply-apps --packages | awk -v source="$1" '$1 == source { print $2 }'; }
 enable_user_unit() {
-    if [[ "$1" == *.timer ]]; then
+    if [[ "$1" == *.timer || "$1" == *.path ]]; then
         systemctl --user enable --now "$1" 2>/dev/null || _log_warn "Failed to enable $1."
     else
         systemctl --user enable "$1" 2>/dev/null || _log_warn "Failed to enable $1."
@@ -163,7 +163,7 @@ systemctl --user daemon-reload 2>/dev/null || true
 # units in ~/.config/systemd/user are somebody else's business.
 while IFS= read -r unit; do
     enable_user_unit "$(basename "$unit")"
-done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket} 2>/dev/null | sort)
+done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket,path} 2>/dev/null | sort)
 # Shipped by their packages, configured here; the session starts them.
 systemctl --user enable hypridle.service 2>/dev/null || _log_warn "Failed to enable hypridle.service."
 systemctl --user enable app-com.mitchellh.ghostty.service 2>/dev/null || _log_warn "Failed to enable Ghostty's service."

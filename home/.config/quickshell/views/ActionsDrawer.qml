@@ -11,9 +11,10 @@ Drawer {
 	id: win
 
 	name: "actions"
-	// "main", or the page of the volume or of one tile ("sound", "wifi", "bluetooth", "nightlight", "focus").
+	// "main", or the page of the volume or of one tile ("sound", "wifi", "bluetooth", "nightlight", "focus", "record").
 	property string subView: "main"
-	readonly property var pages: ({ main: mainPage, sound: soundPage, wifi: wifiPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage })
+	property string prevSubView: "main"
+	readonly property var pages: ({ main: mainPage, sound: soundPage, wifi: wifiPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
@@ -44,7 +45,12 @@ Drawer {
 	}
 
 	onOpened: mode => {
-		subView = pages[mode] ? mode : "main";
+		var next = pages[mode] ? mode : "main";
+		prevSubView = next;
+		subView = next;
+		pageSwap.stop();
+		pageLayer.opacity = 1;
+		pageShift.x = 0;
 		Brightness.read();
 		Modes.readNightLight();
 		navRow = 0;
@@ -54,7 +60,18 @@ Drawer {
 	onSubViewChanged: {
 		if (Panels.active === "actions")
 			Panels.mode = subView === "main" ? "" : subView;
+		if (shown && subView !== prevSubView) {
+			pageShiftIn.from = subView === "main" ? -18 : 18;
+			pageSwap.restart();
+		}
+		prevSubView = subView;
 		(pages[subView] ?? mainPage).forceActiveFocus();
+	}
+
+	ParallelAnimation {
+		id: pageSwap
+		NumberAnimation { target: pageLayer; property: "opacity"; from: 0; to: 1; duration: Theme.animFast; easing.type: Easing.OutCubic }
+		NumberAnimation { id: pageShiftIn; target: pageShift; property: "x"; from: 18; to: 0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 	}
 
 	// Brightness changed here lifts the dim behind until the row loses focus.
@@ -68,16 +85,18 @@ Drawer {
 		default property alias content: statusRow.data
 		property var run: null
 		property bool active: false
+		property color tone: Theme.accentBlue
 		property string key: ""
 
 		implicitWidth: statusRow.implicitWidth + 20 + (key !== "" ? 12 : 0)
 		implicitHeight: Theme.controlHeight
 		radius: Theme.roundingElement
-		color: active ? Theme.tint(Theme.accentBlue) : statusArea.containsMouse ? Theme.track : Theme.raised
-		border.color: active ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
+		color: active ? Theme.tint(tone) : statusArea.containsMouse ? Theme.track : Theme.raised
+		border.color: active ? Theme.tintBorder(tone) : Theme.tileBorder
 		border.width: Theme.hairline
 
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
+		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
 		MouseArea {
 			id: statusArea
@@ -254,6 +273,11 @@ Drawer {
 		}
 	}
 
+	Item {
+		id: pageLayer
+		anchors.fill: parent
+		transform: Translate { id: pageShift }
+
 	ColumnLayout {
 		id: mainPage
 		anchors.fill: parent
@@ -315,6 +339,10 @@ Drawer {
 					awakeChip.run();
 					break;
 				}
+				if (event.key === recordChip.key.charCodeAt(0)) {
+					(event.modifiers & Qt.ShiftModifier) ? (Modes.recording ? Modes.stopRecording() : Modes.startRecording()) : recordChip.run();
+					break;
+				}
 				tile = win.tiles.find(t => t.key !== "" && event.key === t.key.charCodeAt(0));
 				if (!tile)
 					return;
@@ -349,6 +377,28 @@ Drawer {
 
 			Item {
 				Layout.fillWidth: true
+			}
+
+			Status {
+				id: recordChip
+				active: Modes.recording
+				tone: Theme.critical
+				run: () => { win.subView = "record"; }
+				key: "R"
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					name: Modes.recording ? "circle-stop" : "video"
+					color: recordChip.active ? Theme.critical : Theme.textDim
+				}
+
+				StyledText {
+					anchors.verticalCenter: parent.verticalCenter
+					text: Modes.recording ? "Recording" : "Record"
+					font.pixelSize: Theme.fontSizeSmall
+					font.bold: true
+					color: recordChip.active ? Theme.critical : Theme.textMain
+				}
 			}
 
 			Status {
@@ -533,5 +583,13 @@ Drawer {
 		anchors.fill: parent
 		visible: win.subView === "bluetooth"
 		onBackRequested: win.subView = "main"
+	}
+
+	RecordSubView {
+		id: recordPage
+		anchors.fill: parent
+		visible: win.subView === "record"
+		onBackRequested: win.subView = "main"
+	}
 	}
 }

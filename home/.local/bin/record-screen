@@ -1,64 +1,211 @@
 #!/usr/bin/env bash
-# record-screen [--mic] [--cam]: stops the running recording, or records an area,
-# a window or a monitor.
+# record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]
+# Records the focused screen (wf-recorder + optional webcam overlay) or a chosen window,
+# workspace, region, or monitor (via PipeWire portal) with live-toggleable audio and microphone.
 set -euo pipefail
 
 OUT_DIR="$HOME/Videos/Screencasts"
 mkdir -p "$OUT_DIR"
 RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATUS_FILE="$RUN_DIR/recording_status"
+STATE_FILE="$RUN_DIR/recording_state"
+REC_PID_FILE="$RUN_DIR/recording.pid"
+OVERLAY_REQ_FILE="$RUN_DIR/record_overlay_req"
+OVERLAY_ANS_FILE="$RUN_DIR/record_overlay_ans"
+CAM_SAVED_FILE="$RUN_DIR/record_cam_saved"
+CAM_SPAWN_FILE="$RUN_DIR/recording_webcam_spawn"
+PORTAL_READY_FILE="$RUN_DIR/record_portal_ready"
 
 CAM_PID_FILE="$RUN_DIR/recording_webcam.pid"
-AUDIO_MODULES_FILE="$RUN_DIR/recording_audio_modules"
+MIX_MODULE_FILE="$RUN_DIR/recording_mix_module"
+AUDIO_LOOP_FILE="$RUN_DIR/recording_audio_loop"
+MIC_LOOP_FILE="$RUN_DIR/recording_mic_loop"
 MIC_UNMUTED="$RUN_DIR/recording_mic_unmuted"
 CAM_TITLE="WebcamOverlay"
-CAM_MARGIN=24
+CAM_MARGIN=16
+CAM_MIN_SIDE=120
+CAM_MAX_SIDE=640
+CAM_DEFAULT_X=1000
+CAM_DEFAULT_Y=1000
+CAM_DEFAULT_W=360
+CAM_DEFAULT_H=202
+COUNTDOWN_SEC=3
+WEBCAM_HELPER="$HOME/.local/lib/dotfiles/webcam-overlay.py"
+PORTAL_HELPER="$HOME/.local/lib/dotfiles/record-portal.py"
 
 source "$HOME/.local/lib/dotfiles/capture.sh"
-single_instance record_slurp
 
-# Undo everything a recording sets up besides wf-recorder itself.
-cleanup_extras() {
+# Read border size and bar height from ui.json so camera margins match Hyprland and Quickshell to the pixel.
+BORDER_SIZE=2
+BAR_OFFSET=34
+if [[ -r "$CFG_DIR/quickshell/ui.json" ]]; then
+    read -r BORDER_SIZE BAR_OFFSET < <(
+        jq -r '[(.border.size // 2), (.derived.bar_offset // 34)] | @tsv' \
+            "$CFG_DIR/quickshell/ui.json" 2>/dev/null || echo "2 34"
+    )
+fi
+
+unload_module_file() {
+    local f=$1 mod
+    [[ -f "$f" ]] || return 0
+    mod=$(<"$f")
+    rm -f "$f"
+    [[ -z "$mod" ]] || pactl unload-module "$mod" 2>/dev/null || true
+}
+
+cam_running() {
+    [[ -f "$CAM_PID_FILE" ]] && kill -0 "$(<"$CAM_PID_FILE")" 2>/dev/null
+}
+
+recorder_running() {
+    if pgrep -x wf-recorder >/dev/null; then
+        return 0
+    fi
+    [[ -f "$REC_PID_FILE" ]] && kill -0 "$(<"$REC_PID_FILE")" 2>/dev/null
+}
+
+write_state() {
+    local a=false m=false c=false tmp
+    [[ -f "$AUDIO_LOOP_FILE" ]] && a=true
+    [[ -f "$MIC_LOOP_FILE" ]] && m=true
+    cam_running && c=true
+    tmp="$STATE_FILE.tmp.$$"
+    printf '{"audio":%s,"mic":%s,"cam":%s}\n' "$a" "$m" "$c" >"$tmp"
+    mv -f "$tmp" "$STATE_FILE"
+}
+
+# Persist any manual drag or resize of the live webcam window back to Quickshell Prefs.
+save_webcam_geometry() {
+    [[ -f "$CAM_SPAWN_FILE" ]] || return 0
+    cam_running || return 0
+    local spawn_x spawn_y spawn_at_x spawn_at_y spawn_w spawn_h req_w req_h ux uy uw uh
+    read -r spawn_x spawn_y spawn_at_x spawn_at_y spawn_w spawn_h req_w req_h ux uy uw uh <"$CAM_SPAWN_FILE" || return 0
+    local at_x at_y cur_w cur_h
+    read -r at_x at_y cur_w cur_h < <(
+        hyprctl clients -j 2>/dev/null |
+            jq -r --arg t "$CAM_TITLE" 'first(.[] | select(.title == $t) | "\(.at[0]) \(.at[1]) \(.size[0]) \(.size[1])") // empty'
+    ) || return 0
+    [[ -n "${cur_w:-}" && -n "${cur_h:-}" ]] || return 0
+
+    local dx=$((at_x - spawn_at_x)) dy=$((at_y - spawn_at_y))
+    local dw=$((cur_w - spawn_w)) dh=$((cur_h - spawn_h))
+    ((dx < 0)) && dx=$((-dx))
+    ((dy < 0)) && dy=$((-dy))
+    ((dw < 0)) && dw=$((-dw))
+    ((dh < 0)) && dh=$((-dh))
+
+    local moved=false resized=false
+    ((dx > 4 || dy > 4)) && moved=true
+    ((dw > 4 || dh > 4)) && resized=true
+    if ! $moved && ! $resized; then
+        return 0
+    fi
+
+    local save_w=$req_w save_h=$req_h
+    if $resized; then
+        save_w=$cur_w
+        save_h=$cur_h
+    fi
+
+    local save_x=$spawn_x save_y=$spawn_y
+    if $moved || $resized; then
+        local outer_x=$((at_x - BORDER_SIZE)) outer_y=$((at_y - BORDER_SIZE))
+        local span_x=$((uw - cur_w - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
+        local span_y=$((uh - cur_h - 2 * BORDER_SIZE - 2 * CAM_MARGIN))
+        if ((span_x > 0)); then
+            save_x=$((((outer_x - (ux + CAM_MARGIN)) * 1000 + span_x / 2) / span_x))
+            ((save_x < 0)) && save_x=0
+            ((save_x > 1000)) && save_x=1000
+        fi
+        if ((span_y > 0)); then
+            save_y=$((((outer_y - (uy + CAM_MARGIN)) * 1000 + span_y / 2) / span_y))
+            ((save_y < 0)) && save_y=0
+            ((save_y > 1000)) && save_y=1000
+        fi
+    fi
+
+    local tmp="$CAM_SAVED_FILE.tmp.$$"
+    printf '%d %d %d %d %s\n' "$save_x" "$save_y" "$save_w" "$save_h" "${EPOCHREALTIME/[.,]/}" >"$tmp"
+    mv -f "$tmp" "$CAM_SAVED_FILE"
+
+    if [[ -f "$STATUS_FILE" ]]; then
+        local file geom stmp="$STATUS_FILE.tmp.$$"
+        file=$(sed -n '1p' "$STATUS_FILE")
+        geom=$(sed -n '2p' "$STATUS_FILE")
+        if [[ -n "$file" && -n "$geom" ]]; then
+            printf '%s\n%s\n%d %d %d %d\n' "$file" "$geom" "$save_x" "$save_y" "$save_w" "$save_h" >"$stmp"
+            mv -f "$stmp" "$STATUS_FILE"
+        fi
+    fi
+}
+
+stop_webcam() {
+    save_webcam_geometry || true
     if [[ -f "$CAM_PID_FILE" ]]; then
         kill "$(<"$CAM_PID_FILE")" 2>/dev/null || true
         rm -f "$CAM_PID_FILE"
     fi
-    if [[ -f "$AUDIO_MODULES_FILE" ]]; then
-        # Reverse order: the loopbacks go before the null sink they feed.
-        tac "$AUDIO_MODULES_FILE" | while read -r module; do
-            pactl unload-module "$module" 2>/dev/null || true
-        done
-        rm -f "$AUDIO_MODULES_FILE"
-    fi
-    mic_restore "$MIC_UNMUTED"
+    rm -f "$CAM_SPAWN_FILE"
 }
 
-# Desktop audio always; with the microphone both are mixed in a throwaway null
-# sink, because wf-recorder records a single device.
-audio_device() {
-    local sink source module
-    sink=$(pactl get-default-sink 2>/dev/null) || sink=""
-    if ! $MIC; then
-        [[ -z "$sink" ]] || echo "$sink.monitor"
-        return
+cleanup_extras() {
+    stop_webcam
+    # Unload loopbacks before the null sink they feed.
+    unload_module_file "$AUDIO_LOOP_FILE"
+    unload_module_file "$MIC_LOOP_FILE"
+    unload_module_file "$MIX_MODULE_FILE"
+    mic_restore "$MIC_UNMUTED"
+    rm -f "$STATE_FILE" "$PORTAL_READY_FILE"
+}
+
+set_desktop_audio() {
+    local on=$1 sink mod
+    if [[ "$on" == on ]]; then
+        [[ ! -f "$AUDIO_LOOP_FILE" ]] || return 0
+        sink=$(pactl get-default-sink 2>/dev/null) || sink=""
+        [[ -n "$sink" ]] || return 0
+        if mod=$(pactl load-module module-loopback source="$sink.monitor" sink=record_mix latency_msec=20 2>/dev/null); then
+            echo "$mod" >"$AUDIO_LOOP_FILE"
+        fi
+    else
+        unload_module_file "$AUDIO_LOOP_FILE"
     fi
-    source=$(pactl get-default-source 2>/dev/null) || source=""
-    mic_unmute "$MIC_UNMUTED"
-    if [[ -n "$sink" && -n "$source" ]] &&
-        module=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
-        echo "$module" >"$AUDIO_MODULES_FILE"
-        for input in "$sink.monitor" "$source"; do
-            module=$(pactl load-module module-loopback source="$input" sink=record_mix latency_msec=20 2>/dev/null) || continue
-            echo "$module" >>"$AUDIO_MODULES_FILE"
-        done
-        echo "record_mix.monitor"
-        return
+}
+
+set_mic_audio() {
+    local on=$1 source mod
+    if [[ "$on" == on ]]; then
+        [[ ! -f "$MIC_LOOP_FILE" ]] || return 0
+        source=$(pactl get-default-source 2>/dev/null) || source=""
+        [[ -n "$source" ]] || return 0
+        mic_unmute "$MIC_UNMUTED"
+        if mod=$(pactl load-module module-loopback source="$source" sink=record_mix latency_msec=20 2>/dev/null); then
+            echo "$mod" >"$MIC_LOOP_FILE"
+        fi
+    else
+        unload_module_file "$MIC_LOOP_FILE"
+        mic_restore "$MIC_UNMUTED"
     fi
-    echo "$source"
 }
 
 # Encodes on Hyprland's GPU (first of AQ_DRM_DEVICES): NVENC on NVIDIA, VA-API
 # elsewhere, x264 without an H.264 encoder.
+primary_gpu_driver() {
+    local card="${AQ_DRM_DEVICES:-}" cards dev
+    card="${card%%:*}"
+    if [[ -z "$card" ]]; then
+        shopt -s nullglob
+        cards=(/dev/dri/card*)
+        shopt -u nullglob
+        card="${cards[0]:-}"
+    fi
+    if [[ -n "$card" && -e "$card" ]]; then
+        dev="/sys/class/drm/$(basename "$(readlink -f "$card")")/device"
+        readlink -f "$dev/driver" 2>/dev/null || true
+    fi
+}
+
 encoder_args() {
     local card="${AQ_DRM_DEVICES:-}" cards dev drv node
     card="${card%%:*}"
@@ -97,24 +244,113 @@ webcam_device() {
     done
 }
 
-# start_webcam "x,y WxH": float the camera in the bottom-right corner of the
-# recorded area. Float/pin come from the WebcamOverlay window rule.
+# Focused monitor's logical rect ("x,y WxH"), matching output_rects in capture.sh.
+focused_monitor_geom() {
+    timeout 5 hyprctl monitors -j 2>/dev/null | jq -r '
+      (first(.[] | select(.focused)) // .[0]) // empty |
+      (if .transform % 2 == 1 then [.height, .width] else [.width, .height] end) as $s |
+      "\(.x),\(.y) \($s[0] / .scale | floor)x\($s[1] / .scale | floor)"
+    ' 2>/dev/null || true
+}
+
+# Top edge below the bar for camera placement inside GEOM ("x,y WxH").
+region_safe_top() {
+    local x y w h
+    IFS=', x' read -r x y w h <<<"$1"
+    local cx=$((x + w / 2)) cy=$((y + h / 2))
+    local mons ws mon_y fs=false
+    mons=$(timeout 5 hyprctl monitors -j 2>/dev/null || echo "[]")
+    ws=$(timeout 5 hyprctl workspaces -j 2>/dev/null || echo "[]")
+    read -r mon_y fs < <(
+        jq -rn --argjson mons "$mons" --argjson ws "$ws" --argjson cx "$cx" --argjson cy "$cy" '
+          (first($mons[] |
+            (if .transform % 2 == 1 then [.height, .width] else [.width, .height] end) as $s |
+            select($cx >= .x and $cx < .x + ($s[0] / .scale | floor) and $cy >= .y and $cy < .y + ($s[1] / .scale | floor))
+          ) // $mons[0]) as $m |
+          if $m == null then empty else
+            ([ $ws[] | select(.id == $m.activeWorkspace.id) | .hasfullscreen ] | first // false) as $f |
+            "\($m.y) \($f)"
+          end
+        ' 2>/dev/null || true
+    )
+    local top=$y
+    if [[ -n "${mon_y:-}" && "$fs" != "true" ]] && ((y < mon_y + BAR_OFFSET)); then
+        top=$((mon_y + BAR_OFFSET))
+    fi
+    ((top > y + h - 1)) && top=$y
+    echo "$top"
+}
+
+# Clamp requested camera size to the usable region while preserving aspect ratio.
+clamp_cam_size() {
+    local req_w=$1 req_h=$2 uw=$3 uh=$4
+    local avail_w=$((uw - 2 * CAM_MARGIN - 2 * BORDER_SIZE))
+    local avail_h=$((uh - 2 * CAM_MARGIN - 2 * BORDER_SIZE))
+    ((avail_w < 64)) && avail_w=64
+    ((avail_h < 64)) && avail_h=64
+
+    local max_w=$((uw * 45 / 100)) max_h=$((uh * 45 / 100))
+    ((max_w > CAM_MAX_SIDE)) && max_w=$CAM_MAX_SIDE
+    ((max_h > CAM_MAX_SIDE)) && max_h=$CAM_MAX_SIDE
+    ((max_w > avail_w)) && max_w=$avail_w
+    ((max_h > avail_h)) && max_h=$avail_h
+    local min_w=$CAM_MIN_SIDE min_h=$CAM_MIN_SIDE
+    ((min_w > avail_w)) && min_w=$avail_w
+    ((min_h > avail_h)) && min_h=$avail_h
+    ((max_w < min_w)) && max_w=$min_w
+    ((max_h < min_h)) && max_h=$min_h
+
+    local w=$req_w h=$req_h
+    ((w < min_w)) && w=$min_w
+    ((h < min_h)) && h=$min_h
+    local scale=1000 sw=1000 sh=1000
+    ((w > max_w)) && sw=$((max_w * 1000 / w))
+    ((h > max_h)) && sh=$((max_h * 1000 / h))
+    ((sw < scale)) && scale=$sw
+    ((sh < scale)) && scale=$sh
+    if ((scale < 1000)); then
+        w=$((w * scale / 1000))
+        h=$((h * scale / 1000))
+        ((w < 64)) && w=64
+        ((h < 64)) && h=64
+    fi
+    printf '%d %d\n' "$w" "$h"
+}
+
+# start_webcam "x,y WxH" [pos_x 0..1000] [pos_y 0..1000] [req_w] [req_h]:
+# float a resizable, center-cropped camera inside the padded recording region.
 start_webcam() {
-    local dev x y w h cam_w cam_h addr
+    local geom=$1 pos_x=${2:-$CAM_DEFAULT_X} pos_y=${3:-$CAM_DEFAULT_Y} req_w=${4:-$CAM_DEFAULT_W} req_h=${5:-$CAM_DEFAULT_H}
+    if cam_running; then
+        return 0
+    fi
+    local dev
     dev=$(webcam_device)
     if [[ -z "$dev" ]]; then
         notify-send --app-name "Screen recording" -i "dialog-warning" "No camera found" "Recording without the camera overlay" 2>/dev/null || true
-        return
+        return 0
     fi
-    IFS=', x' read -r x y w h <<<"$1"
-    cam_w=$((w / 5))
-    ((cam_w < 200)) && cam_w=200
-    ((cam_w > 480)) && cam_w=480
-    cam_h=$((cam_w * 9 / 16))
+    local x y w h safe_top ux uy uw uh cam_w cam_h cam_x cam_y addr
+    IFS=', x' read -r x y w h <<<"$geom"
+    safe_top=$(region_safe_top "$geom")
+    ux=$x
+    uy=$safe_top
+    uw=$w
+    uh=$((y + h - safe_top))
+    read -r cam_w cam_h < <(clamp_cam_size "$req_w" "$req_h" "$uw" "$uh")
 
-    ffplay -f v4l2 -input_format mjpeg -video_size 640x360 -framerate 30 -i "$dev" \
-        -fflags nobuffer -flags low_delay -an -noborder -loglevel quiet \
-        -window_title "$CAM_TITLE" -x "$cam_w" -y "$cam_h" 200>&- >/dev/null 2>&1 &
+    local outer_w=$((cam_w + 2 * BORDER_SIZE))
+    local outer_h=$((cam_h + 2 * BORDER_SIZE))
+    local span_x=$((uw - outer_w - 2 * CAM_MARGIN))
+    local span_y=$((uh - outer_h - 2 * CAM_MARGIN))
+    ((span_x < 0)) && span_x=0
+    ((span_y < 0)) && span_y=0
+    local outer_x=$((ux + CAM_MARGIN + (span_x * pos_x + 500) / 1000))
+    local outer_y=$((uy + CAM_MARGIN + (span_y * pos_y + 500) / 1000))
+    cam_x=$((outer_x + BORDER_SIZE))
+    cam_y=$((outer_y + BORDER_SIZE))
+
+    python3 "$WEBCAM_HELPER" "$dev" "$cam_w" "$cam_h" "$CAM_TITLE" 200>&- >/dev/null 2>&1 &
     echo $! >"$CAM_PID_FILE"
     disown
 
@@ -126,40 +362,137 @@ start_webcam() {
     done
     [[ -n "$addr" ]] || return 0
     hyprctl dispatch "hl.dsp.window.resize({ window = \"address:$addr\", x = $cam_w, y = $cam_h })" >/dev/null || true
-    hyprctl dispatch "hl.dsp.window.move({ window = \"address:$addr\", x = $((x + w - cam_w - CAM_MARGIN)), y = $((y + h - cam_h - CAM_MARGIN)) })" >/dev/null || true
+    hyprctl dispatch "hl.dsp.window.move({ window = \"address:$addr\", x = $cam_x, y = $cam_y })" >/dev/null || true
+    printf '%d %d %d %d %d %d %d %d %d %d %d %d\n' \
+        "$pos_x" "$pos_y" "$cam_x" "$cam_y" "$cam_w" "$cam_h" "$req_w" "$req_h" "$ux" "$uy" "$uw" "$uh" >"$CAM_SPAWN_FILE"
 }
 
-if pkill -INT -x wf-recorder; then
+ask_overlay() {
+    local req=$1 ans="" tmp="$OVERLAY_REQ_FILE.tmp.$$"
+    rm -f "$OVERLAY_ANS_FILE" "$OVERLAY_REQ_FILE"
+    printf '%s\n' "$req" >"$tmp"
+    mv -f "$tmp" "$OVERLAY_REQ_FILE"
+    for _ in $(seq 1 2000); do
+        if [[ -s "$OVERLAY_ANS_FILE" ]]; then
+            ans=$(tr -d '\r\n' <"$OVERLAY_ANS_FILE")
+            break
+        fi
+        sleep 0.03
+    done
+    rm -f "$OVERLAY_REQ_FILE" "$OVERLAY_ANS_FILE"
+    printf '%s\n' "$ans"
+}
+
+pick_webcam_placement() {
+    local geom=$1 safe_top ans status px py w h
+    safe_top=$(region_safe_top "$geom")
+    ans=$(ask_overlay "place $geom $safe_top")
+    read -r status px py w h <<<"$ans" || true
+    if [[ "$status" == ok && "$px" =~ ^[0-9]+$ && "$py" =~ ^[0-9]+$ && "$w" =~ ^[0-9]+$ && "$h" =~ ^[0-9]+$ ]]; then
+        CAM_X="$px"
+        CAM_Y="$py"
+        CAM_W="$w"
+        CAM_H="$h"
+        return 0
+    fi
+    return 1
+}
+
+run_countdown() {
+    local geom=$1 secs=$2 ans
+    ans=$(ask_overlay "countdown $geom $secs")
+    [[ "$ans" == go ]]
+}
+
+read_cam_prefs() {
+    local prefs="$CFG_DIR/quickshell/prefs.json"
+    [[ -r "$prefs" ]] || return 0
+    local x y w h
+    read -r x y w h < <(
+        jq -r '[(.recordCamX // 1000), (.recordCamY // 1000), (.recordCamW // 360), (.recordCamH // 202)] | @tsv' \
+            "$prefs" 2>/dev/null || true
+    )
+    if [[ -z "$CAM_X" && "${x:-}" =~ ^[0-9]+$ ]]; then
+        CAM_X="$x"
+    fi
+    if [[ -z "$CAM_Y" && "${y:-}" =~ ^[0-9]+$ ]]; then
+        CAM_Y="$y"
+    fi
+    if [[ -z "$CAM_W" && "${w:-}" =~ ^[0-9]+$ ]]; then
+        CAM_W="$w"
+    fi
+    if [[ -z "$CAM_H" && "${h:-}" =~ ^[0-9]+$ ]]; then
+        CAM_H="$h"
+    fi
+    return 0
+}
+
+set_webcam() {
+    local on=$1 geom="" px=$CAM_DEFAULT_X py=$CAM_DEFAULT_Y cam_w=$CAM_DEFAULT_W cam_h=$CAM_DEFAULT_H
+    if [[ "$on" == on ]]; then
+        if [[ -f "$STATUS_FILE" ]]; then
+            geom=$(sed -n '2p' "$STATUS_FILE")
+            read -r px py cam_w cam_h <<<"$(sed -n '3p' "$STATUS_FILE")" || true
+        fi
+        # PipeWire portal recordings (window/workspace/region) do not place a floating webcam overlay.
+        [[ -n "$geom" && "$geom" != "portal" ]] || return 0
+        start_webcam "$geom" "${px:-$CAM_DEFAULT_X}" "${py:-$CAM_DEFAULT_Y}" "${cam_w:-$CAM_DEFAULT_W}" "${cam_h:-$CAM_DEFAULT_H}"
+    else
+        stop_webcam
+    fi
+}
+
+stop_recording() {
+    local stopped=false pid=""
+    if pkill -INT -x wf-recorder 2>/dev/null; then
+        stopped=true
+    fi
+    if [[ -f "$REC_PID_FILE" ]]; then
+        pid=$(<"$REC_PID_FILE")
+        rm -f "$REC_PID_FILE"
+        if [[ -n "$pid" ]] && kill -INT "$pid" 2>/dev/null; then
+            stopped=true
+        fi
+    fi
+
+    if ! $stopped; then
+        cleanup_extras
+        rm -f "$STATUS_FILE"
+        exit 0
+    fi
     cleanup_extras
 
-    FILE=""
+    local file=""
     if [[ -f "$STATUS_FILE" ]]; then
-        FILE=$(<"$STATUS_FILE")
+        file=$(head -n 1 "$STATUS_FILE")
         rm -f "$STATUS_FILE"
     fi
 
     for _ in $(seq 1 50); do
-        pgrep -x wf-recorder >/dev/null || break
+        if ! pgrep -x wf-recorder >/dev/null && [[ -z "$pid" || ! -d "/proc/$pid" ]]; then
+            break
+        fi
         sleep 0.1
     done
 
     exec 200>&-
 
-    if [[ -n "$FILE" && -f "$FILE" ]]; then
-        ACTION=$(notify-send \
+    if [[ -n "$file" && -f "$file" ]]; then
+        local action
+        action=$(notify-send \
             --app-name "Screen recording" \
             -t 8000 \
             -i "camera-video" \
             -A "default=Play" \
             "Recording saved" \
-            "$FILE" 2>/dev/null || true)
+            "$file" 2>/dev/null || true)
 
-        if [[ "$ACTION" == "default" ]]; then
+        if [[ "$action" == "default" ]]; then
             if command -v showtime >/dev/null 2>&1; then
-                showtime "$FILE" >/dev/null 2>&1 &
+                showtime "$file" >/dev/null 2>&1 &
                 disown
             else
-                xdg-open "$FILE" >/dev/null 2>&1 &
+                xdg-open "$file" >/dev/null 2>&1 &
                 disown
             fi
         fi
@@ -168,49 +501,205 @@ if pkill -INT -x wf-recorder; then
         notify-send --app-name "Screen recording" -t 5000 "Recording stopped" -i "camera-video" "No file was saved" 2>/dev/null || true
     fi
     exit 0
+}
+
+[[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
+
+# Live source switching while a recording is active (uses its own lock so it never collides with slurp).
+case "${1:-}" in
+set | toggle)
+    recorder_running || exit 0
+    single_instance record_ctrl
+    kind=${2:-}
+    mode=${3:-}
+    if [[ "$1" == toggle ]]; then
+        case "$kind" in
+        audio) [[ -f "$AUDIO_LOOP_FILE" ]] && mode=off || mode=on ;;
+        mic) [[ -f "$MIC_LOOP_FILE" ]] && mode=off || mode=on ;;
+        cam) cam_running && mode=off || mode=on ;;
+        esac
+    fi
+    case "$kind" in
+    audio) set_desktop_audio "$mode" ;;
+    mic) set_mic_audio "$mode" ;;
+    cam) set_webcam "$mode" ;;
+    *) exit 2 ;;
+    esac
+    write_state
+    exit 0
+    ;;
+stop)
+    single_instance record_slurp
+    stop_recording
+    ;;
+esac
+
+single_instance record_slurp
+
+if recorder_running; then
+    stop_recording
 fi
 
 # A previous recording that died on its own leaves these behind.
 cleanup_extras
-rm -f "$STATUS_FILE"
+rm -f "$STATUS_FILE" "$REC_PID_FILE"
 
+MODE="screen"
+AUDIO=true
 MIC=false
 CAM=false
+DELAY=$COUNTDOWN_SEC
+SKIP_PLACE=false
+CAM_X=""
+CAM_Y=""
+CAM_W=""
+CAM_H=""
 for arg in "$@"; do
     case "$arg" in
+    --screen) MODE="screen" ;;
+    --custom | --portal | --window) MODE="custom" ;;
+    --audio) AUDIO=true ;;
+    --no-audio) AUDIO=false ;;
     --mic) MIC=true ;;
+    --no-mic) MIC=false ;;
     --cam) CAM=true ;;
+    --no-cam) CAM=false ;;
+    --no-delay) DELAY=0 ;;
+    --corner=tl) CAM_X=0; CAM_Y=0; SKIP_PLACE=true ;;
+    --corner=tr) CAM_X=1000; CAM_Y=0; SKIP_PLACE=true ;;
+    --corner=bl) CAM_X=0; CAM_Y=1000; SKIP_PLACE=true ;;
+    --corner=br) CAM_X=1000; CAM_Y=1000; SKIP_PLACE=true ;;
+    --cam-pos=*,*)
+        CAM_X="${arg#--cam-pos=}"
+        CAM_Y="${CAM_X#*,}"
+        CAM_X="${CAM_X%,*}"
+        SKIP_PLACE=true
+        ;;
+    --cam-size=*x*)
+        CAM_W="${arg#--cam-size=}"
+        CAM_H="${CAM_W#*x}"
+        CAM_W="${CAM_W%x*}"
+        ;;
     esac
 done
 
-# Clean up picker/setup artifacts if aborted before wf-recorder is running.
+read_cam_prefs
+CAM_X="${CAM_X:-$CAM_DEFAULT_X}"
+CAM_Y="${CAM_Y:-$CAM_DEFAULT_Y}"
+CAM_W="${CAM_W:-$CAM_DEFAULT_W}"
+CAM_H="${CAM_H:-$CAM_DEFAULT_H}"
+
+# Clean up setup artifacts if aborted before the recorder is running.
 STARTED=false
+PORTAL_PID=""
 on_exit() {
-    stop_picker
+    rm -f "$OVERLAY_REQ_FILE" "$OVERLAY_ANS_FILE" "$PORTAL_READY_FILE"
     if ! $STARTED; then
-        rm -f "$STATUS_FILE"
+        if [[ -n "$PORTAL_PID" ]]; then
+            kill "$PORTAL_PID" 2>/dev/null || true
+        fi
+        rm -f "$STATUS_FILE" "$REC_PID_FILE"
         cleanup_extras
     fi
 }
 trap on_exit EXIT
+trap 'exit 143' INT TERM
 
-# Drag an area or click a window; a click on neither takes the monitor, as
-# screenshot does.
-pick_region --windows --outputs || exit 0
-is_click "$GEOM" && exit 0
+# --- Custom mode: PipeWire portal capture (window, workspace, region, or monitor) ---
+if [[ "$MODE" == custom ]]; then
+    FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
+    rm -f "$PORTAL_READY_FILE"
+    PORTAL_ENC="x264"
+    [[ "$(primary_gpu_driver)" == */nvidia ]] && PORTAL_ENC="nvenc"
+
+    python3 "$PORTAL_HELPER" \
+        --output "$FILE" \
+        --audio-source "record_mix.monitor" \
+        --encoder "$PORTAL_ENC" \
+        --ready-file "$PORTAL_READY_FILE" \
+        --wait-go 200>&- >/dev/null 2>&1 &
+    PORTAL_PID=$!
+
+    # Wait for user to pick a source in hyprland-share-picker (or cancel).
+    while :; do
+        if [[ -s "$PORTAL_READY_FILE" ]] && grep -q '^READY$' "$PORTAL_READY_FILE" 2>/dev/null; then
+            break
+        fi
+        if ! kill -0 "$PORTAL_PID" 2>/dev/null; then
+            exit 0
+        fi
+        sleep 0.05
+    done
+
+    MON_GEOM=$(focused_monitor_geom)
+    if ((DELAY > 0)) && [[ -n "$MON_GEOM" ]]; then
+        run_countdown "$MON_GEOM" "$DELAY" || exit 0
+    fi
+
+    if MIX_MOD=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
+        echo "$MIX_MOD" >"$MIX_MODULE_FILE"
+        $AUDIO && set_desktop_audio on
+        $MIC && set_mic_audio on
+    fi
+
+    printf '%s\nportal\n' "$FILE" >"$STATUS_FILE"
+    echo "$PORTAL_PID" >"$REC_PID_FILE"
+    exec 200>&-
+    disown "$PORTAL_PID" 2>/dev/null || true
+
+    kill -USR1 "$PORTAL_PID" 2>/dev/null || true
+    for _ in $(seq 1 40); do
+        if [[ -s "$PORTAL_READY_FILE" ]] && grep -q '^STARTED$' "$PORTAL_READY_FILE" 2>/dev/null; then
+            break
+        fi
+        kill -0 "$PORTAL_PID" 2>/dev/null || break
+        sleep 0.05
+    done
+    rm -f "$PORTAL_READY_FILE"
+
+    if ! kill -0 "$PORTAL_PID" 2>/dev/null; then
+        play_sound dialog-warning
+        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "Portal recorder exited right after starting" 2>/dev/null || true
+        exit 1
+    fi
+    write_state
+    STARTED=true
+    exit 0
+fi
+
+# --- Screen mode: current monitor (wf-recorder + optional webcam overlay) ----
+GEOM=$(focused_monitor_geom)
+[[ -n "$GEOM" ]] || exit 0
+
+if $CAM && ! $SKIP_PLACE; then
+    pick_webcam_placement "$GEOM" || exit 0
+fi
+
+# Show the live webcam before the countdown so you can see your frame before recording begins.
+if $CAM; then
+    start_webcam "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H"
+fi
+
+if ((DELAY > 0)); then
+    run_countdown "$GEOM" "$DELAY" || exit 0
+fi
 
 FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
-echo "$FILE" >"$STATUS_FILE"
+printf '%s\n%s\n%d %d %d %d\n' "$FILE" "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H" >"$STATUS_FILE"
 
 exec 200>&-
 
+# Always mix through a dedicated null sink so computer audio and microphone can be
+# toggled live mid-recording without restarting wf-recorder.
 AUDIO_ARGS=()
-AUDIO_DEVICE=$(audio_device)
-[[ -z "$AUDIO_DEVICE" ]] || AUDIO_ARGS=(-C aac "--audio=$AUDIO_DEVICE")
-
-if $CAM; then
-    start_webcam "$GEOM"
+if MIX_MOD=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
+    echo "$MIX_MOD" >"$MIX_MODULE_FILE"
+    $AUDIO && set_desktop_audio on
+    $MIC && set_mic_audio on
+    AUDIO_ARGS=(-C aac "--audio=record_mix.monitor")
 fi
+
+write_state
 
 read -ra ENCODER_ARGS <<<"$(encoder_args)"
 

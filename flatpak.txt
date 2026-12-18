@@ -3,3 +3,6 @@
 
 # LocalSend: files to and from the phone, started from the launcher.
 org.localsend.localsend_app
+
+# Gear Lever: manages and integrates AppImages (used by appimage-sync.path).
+it.mijorus.gearlever

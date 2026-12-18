@@ -105,11 +105,10 @@ Singleton {
 	// The most used first: the "/" list shows them in this order, and a name
 	// that matches two of them picks the first.
 	readonly property var all: (Modes.recording ? [
-		{ id: "record", group: "capture", name: "Stop recording", icon: "circle-stop", alert: true, run: () => script("record-screen") }
+		{ id: "record", group: "capture", name: "Stop recording", icon: "circle-stop", alert: true, run: () => Modes.stopRecording() },
+		{ id: "record-controls", group: "capture", name: "Recording controls", desc: "Computer audio, microphone, webcam", icon: "video", keywords: "webcam camera mic audio", run: () => open("actions", "record") }
 	] : [
-		{ id: "record", group: "capture", name: "Record screen", desc: "An area, a window or a monitor", icon: "video", keywords: "video", run: () => afterClose([bin + "record-screen"]) },
-		{ id: "record-mic", group: "capture", name: "Record screen with microphone", icon: "mic", run: () => afterClose([bin + "record-screen", "--mic"]) },
-		{ id: "record-cam", group: "capture", name: "Record screen with microphone and camera", icon: "webcam", keywords: "webcam", run: () => afterClose([bin + "record-screen", "--mic", "--cam"]) }
+		{ id: "record", group: "capture", name: "Record screen", desc: "Computer audio, microphone, webcam", icon: "video", keywords: "video audio mic microphone webcam camera", run: () => open("actions", "record") }
 	]).concat([
 		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => afterClose([bin + "screenshot", "region"]) },
 		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => script("dictation") },

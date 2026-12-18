@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/d2909d79-4228-4f4d-b8bc-892f29cc3b61
 
 ## Features
 
-This desktop is minimalistic (~24k LOC, ~16k of them the shell), but it doesn't
+This desktop is minimalistic (~26k LOC, ~18k of them the shell), but it doesn't
 compromise on functionality.
 
 ### Sane defaults

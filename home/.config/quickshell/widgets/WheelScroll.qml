@@ -8,6 +8,7 @@ MouseArea {
 	id: root
 
 	required property Flickable flickable
+	readonly property ListView listView: flickable as ListView
 	// The wheel scrolls it sideways: the hourly forecast.
 	property bool horizontal: false
 
@@ -59,16 +60,67 @@ MouseArea {
 		setPosition(Math.max(start, Math.min(end, p)));
 	}
 
-	function glideTo(p: real, duration: int): void {
+	// Target index for an active glideToIndex(), retargeted once ListView instantiates it.
+	property int glideIndex: -1
+	property double glideEndMs: 0
+
+	function glideTo(p: real, duration: int, quint: bool): void {
 		flickable.cancelFlick();
 		glide.stop();
+		glideIndex = -1;
 		glide.duration = duration;
-		glide.to = p;
+		glide.easing.type = quint === true ? Easing.BezierSpline : Easing.OutCubic;
+		glide.to = Math.max(start, Math.min(end, p));
+		glide.start();
+	}
+
+	function glideToIndex(index: int, duration: int): void {
+		if (!flickable.visible || !listView || index < 0) {
+			glide.stop();
+			glideIndex = -1;
+			return;
+		}
+		flickable.cancelFlick();
+		glide.stop();
+		var from = position();
+		listView.positionViewAtIndex(index, ListView.Beginning);
+		var to = position();
+		setPosition(from);
+		if (Math.abs(to - from) < 1) {
+			glideIndex = -1;
+			return;
+		}
+		glideIndex = index;
+		glideEndMs = Date.now() + duration;
+		glide.duration = duration;
+		glide.easing.type = Easing.BezierSpline;
+		glide.to = Math.max(start, Math.min(end, to));
 		glide.start();
 	}
 
 	function stop(): void {
+		glideIndex = -1;
 		glide.stop();
+	}
+
+	Connections {
+		target: root.flickable
+		enabled: glide.running && root.glideIndex >= 0
+		function onContentYChanged() {
+			if (root.horizontal || root.glideIndex < 0 || !glide.running || !root.listView)
+				return;
+			var it = root.listView.itemAtIndex(root.glideIndex);
+			if (!it)
+				return;
+			var exact = Math.max(root.start, Math.min(root.end, it.y));
+			if (Math.abs(exact - glide.to) <= 1)
+				return;
+			var left = Math.max(80, Math.round(root.glideEndMs - Date.now()));
+			glide.stop();
+			glide.duration = left;
+			glide.to = exact;
+			glide.start();
+		}
 	}
 
 	// Brings row `index` into sight as positionViewAtIndex(Contain) does, gliding in step
@@ -91,13 +143,14 @@ MouseArea {
 		var to = position();
 		// Further than a page it jumps: a glide past unmade rows ends where their guessed
 		// heights put it. Put right once they are made.
-		if (Math.abs(to - from) > flickable.height) {
+		var page = horizontal ? flickable.width : flickable.height;
+		if (Math.abs(to - from) > page) {
 			Qt.callLater(() => flickable.positionViewAtIndex(index, ListView.Contain));
 			return;
 		}
 		setPosition(from);
 		if (to !== from)
-			glideTo(to, Theme.animFast);
+			glideTo(to, Theme.animFast, false);
 	}
 
 	// Pixels a second, from the movements of the last tenth of a second.
@@ -142,7 +195,7 @@ MouseArea {
 			var a = wheel.angleDelta;
 			var notches = (horizontal && a.y === 0 ? a.x : a.y) / 120;
 			var from = glide.running ? glide.to : position();
-			glideTo(Math.max(start, Math.min(end, from - notches * root.notchStep)), Theme.animNormal);
+			glideTo(Math.max(start, Math.min(end, from - notches * root.notchStep)), Theme.animNormal, false);
 		}
 		wheel.accepted = true;
 	}
@@ -163,5 +216,7 @@ MouseArea {
 		target: root.flickable
 		property: root.horizontal ? "contentX" : "contentY"
 		easing.type: Easing.OutCubic
+		easing.bezierCurve: Theme.easeOutQuint
+		onFinished: root.glideIndex = -1
 	}
 }

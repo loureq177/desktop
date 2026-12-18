@@ -44,13 +44,30 @@ test("Search.fieldScore handles prefix, word boundary, substring, Polish letters
 	assert.equal(Search.fieldScore("Firefox", ""), -1);
 });
 
-test("Search.matchScore respects field weights and single-letter name-only filter", () => {
+test("Search.matchScore respects field weights, single-letter name-only filter, and multi-word queries", () => {
 	const fields = [["Ghostty", 0], ["Terminal Emulator", 3], ["shell console", 6]];
 	assert.equal(Search.matchScore(fields, ""), 0);
 	assert.equal(Search.matchScore(fields, "g"), 0);
 	assert.equal(Search.matchScore(fields, "t"), -1); // 1-char ignores weight > 0
 	assert.equal(Search.matchScore(fields, "term"), 3);
 	assert.equal(Search.matchScore(fields, "con"), 7); // weight 6 + word-start 1
+	assert.ok(Search.matchScore([["Record screen", 0], ["microphone audio", 6]], "record mic") > 0);
+	assert.equal(Search.matchScore([["Record screen", 0], ["microphone audio", 6]], "record missing"), -1);
+	assert.ok(Search.fieldScore("smiling face", "smile") >= 0);
+});
+
+test("Search.emojiScore matches exact, prefix, Damerau-Levenshtein typos/inflections, and avoids 2-char noise", () => {
+	assert.equal(Search.emojiScore("grinning face smile happy", "smile"), 0);
+	assert.ok(Search.emojiScore("slightly_smiling_face slightly smiling face", "smile") > 0);
+	assert.ok(Search.emojiScore("grinning face smile happy", "smiel") > 0);
+	assert.ok(Search.emojiScore("writing_hand writing hand", "write") < Search.emojiScore("white_heart white heart", "write"));
+	assert.equal(Search.emojiScore("ok_hand ok hand", "ok"), 0);
+	assert.equal(Search.emojiScore("broken_heart broken heart", "ok"), -1);
+	assert.ok(Search.emojiScore("smile_cat grinning cat with smiling eyes", "cat smile") >= 0);
+	assert.equal(Search.emojiScore("slightly smiling face", "cat smile"), -1);
+	// Fuzzy subsequence & typo tolerance in fieldScore too.
+	assert.ok(Search.fieldScore("Google Calendar", "gcal") >= 3);
+	assert.ok(Search.fieldScore("Bluetooth", "bluetoth") >= 3);
 });
 
 test("Search.rank preserves stable ordering and tie-breakers", () => {

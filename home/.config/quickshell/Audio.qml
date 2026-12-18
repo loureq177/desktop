@@ -1,6 +1,7 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import QtQuick
 
@@ -109,13 +110,104 @@ Singleton {
 			Pipewire.preferredDefaultAudioSource = node;
 	}
 
+	// Active playback client streams (Spotify, browsers, games, ...), excluding UI sounds & recording loopbacks.
+	readonly property var streams: Pipewire.nodes.values.filter(n => {
+		if (!n.audio || !n.isStream || !n.isSink)
+			return false;
+		var props = n.properties ?? ({});
+		var name = String(n.name || "");
+		var app = String(props["application.name"] || "");
+		var bin = String(props["application.process.binary"] || "");
+		var role = String(props["media.role"] || "").toLowerCase();
+		if (role === "event" || role === "notification")
+			return false;
+		var ignored = /^(pw-play|canberra|libcanberra|quickshell|record_mix)|loopback/i;
+		if (ignored.test(name) || ignored.test(app) || ignored.test(bin))
+			return false;
+		return true;
+	}).sort((a, b) => streamTitle(a).localeCompare(streamTitle(b)) || a.id - b.id)
+
+	function streamTitle(node: var): string {
+		var props = node?.properties ?? ({});
+		return String(props["application.name"] || node?.nickname || node?.description || node?.name || "App");
+	}
+
+	function mprisFor(node: var): var {
+		var props = node?.properties ?? ({});
+		var title = streamTitle(node).toLowerCase();
+		var bin = String(props["application.process.binary"] || "").toLowerCase();
+		var pid = String(props["application.process.id"] || "");
+		var players = (Mpris.players.values ?? []).filter(p => p && !String(p.dbusName || "").endsWith(".playerctld"));
+		if (pid !== "") {
+			var byPid = players.find(p => String(p.dbusName || "").endsWith(".instance" + pid));
+			if (byPid)
+				return byPid;
+		}
+		return players.find(p => {
+			var id = String(p.identity || "").toLowerCase();
+			var de = String(p.desktopEntry || "").toLowerCase();
+			return (id !== "" && (id === title || title.includes(id) || id.includes(title)))
+				|| (bin !== "" && de !== "" && (de === bin || de.includes(bin) || bin.includes(de)));
+		}) ?? null;
+	}
+
+	function streamSubtitle(node: var): string {
+		var props = node?.properties ?? ({});
+		var media = String(props["media.name"] || "").trim();
+		var title = streamTitle(node);
+		if (media !== ""
+			&& media.toLowerCase() !== title.toLowerCase()
+			&& !/^(playback|audiostream|audio-stream|alsa plug-in.*)$/i.test(media))
+			return media;
+		var player = mprisFor(node);
+		if (!player)
+			return "";
+		var track = String(player.trackTitle || "").trim();
+		var artist = String(player.trackArtist || "").trim();
+		if (track === "")
+			return "";
+		return artist !== "" && !track.toLowerCase().includes(artist.toLowerCase()) ? artist + " – " + track : track;
+	}
+
+	function streamIcon(node: var): string {
+		var props = node?.properties ?? ({});
+		var iconName = String(props["application.icon-name"] || "").trim();
+		if (iconName !== "") {
+			var resolved = Quickshell.iconPath(iconName, true);
+			if (resolved !== "")
+				return resolved;
+		}
+		var bin = String(props["application.process.binary"] || "").toLowerCase();
+		var app = streamTitle(node).toLowerCase();
+		var entry = (DesktopEntries.applications.values ?? []).find(e => {
+			var id = (e.id || "").toLowerCase();
+			var name = (e.name || "").toLowerCase();
+			return (bin !== "" && (id === bin || id.endsWith("." + bin))) || name === app;
+		});
+		return entry?.icon ? Commands.iconSource(entry.icon) : "";
+	}
+
+	function streamVolume(node: var): int {
+		return Math.round(Math.min(1, node?.audio?.volume ?? 0) * 100);
+	}
+
+	function setStreamVolume(node: var, percent: real): void {
+		if (node?.audio)
+			node.audio.volume = Math.max(0, Math.min(100, Math.round(percent))) / 100;
+	}
+
+	function toggleStreamMute(node: var): void {
+		if (node?.audio)
+			node.audio.muted = !node.audio.muted;
+	}
+
 	// What can be chosen: { label, value }.
 	function devices(sinks: bool): var {
-		return Pipewire.nodes.values.filter(n => n.audio && !n.isStream && n.isSink === sinks).map(n => ({ label: n.description || n.nickname || n.name, value: n.id }));
+		return Pipewire.nodes.values.filter(n => n.audio && !n.isStream && n.isSink === sinks && n.name !== "record_mix").map(n => ({ label: n.description || n.nickname || n.name, value: n.id }));
 	}
 
 	PwObjectTracker {
-		objects: [root.sink, root.source].filter(n => n)
+		objects: [root.sink, root.source].concat(root.streams).filter(n => n)
 	}
 
 	// A stream of its own on the source: only while dictation holds one open anyway.

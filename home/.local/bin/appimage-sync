@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Auto-integrate AppImages dropped into ~/Applications via Gear Lever.
+set -euo pipefail
+
+watch_dir="${1:-$HOME/Applications}"
+[[ -d "$watch_dir" ]] || exit 0
+command -v flatpak >/dev/null 2>&1 || exit 0
+flatpak info it.mijorus.gearlever >/dev/null 2>&1 || exit 0
+
+lock_file="${XDG_RUNTIME_DIR:-/tmp}/appimage-sync.lock"
+exec 9>"$lock_file"
+flock -n 9 || exit 0
+
+expected_arch=""
+case "$(uname -m)" in
+x86_64) expected_arch="x86-64" ;;
+aarch64) expected_arch="aarch64" ;;
+esac
+
+shopt -s nullglob nocaseglob
+changed=0
+for f in "$watch_dir"/*.AppImage; do
+    [[ -f "$f" && ! -L "$f" ]] || continue
+
+    if [[ -n "$expected_arch" ]] && command -v file >/dev/null 2>&1; then
+        info="$(file -b "$f" 2>/dev/null || true)"
+        if [[ "$info" == ELF* && "$info" != *"$expected_arch"* ]]; then
+            printf 'appimage-sync: skipping wrong arch: %s (%s)\n' "$f" "$info" >&2
+            continue
+        fi
+    fi
+
+    # Skip files still being written; the next close/write event will re-trigger us.
+    size1="$(stat -c %s "$f" 2>/dev/null)" || continue
+    sleep 0.5
+    size2="$(stat -c %s "$f" 2>/dev/null)" || continue
+    [[ "$size1" -gt 0 && "$size1" == "$size2" ]] || continue
+
+    if out="$(flatpak run it.mijorus.gearlever --integrate --replace -y "$f" 2>&1)"; then
+        dest="$(printf '%s\n' "$out" | sed -n 's|^\(.*\) was integrated successfully$|\1|p' | tail -n 1)"
+        if [[ -n "$dest" ]]; then
+            changed=1
+            if [[ -f "$f" && -f "$dest" ]] && cmp -s "$f" "$dest"; then
+                rm -f "$f"
+            fi
+        fi
+    else
+        printf 'appimage-sync: failed to integrate %s:\n%s\n' "$f" "$out" >&2
+    fi
+done
+
+if [[ "$changed" -eq 1 ]] && command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "${XDG_DATA_HOME:-$HOME/.local/share}/applications" 2>/dev/null || true
+fi

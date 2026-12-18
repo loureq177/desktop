@@ -69,6 +69,7 @@ Rectangle {
 			anchors.verticalCenter: parent.verticalCenter
 			key: root.key
 			lit: root.hovered
+			color: root.primary ? Theme.bgMain : root.danger ? Theme.critical : root.hovered ? Theme.textMain : Theme.textDim
 		}
 	}
 

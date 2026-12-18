@@ -447,11 +447,14 @@ PanelWindow {
 	property Item lastTipTarget: system
 	property string lastTipText: ""
 	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
+		: recPill.hovered && Modes.recording && !(Panels.active === "actions" && Panels.mode === "record") ? recPill
 		: awakePill.hovered && Modes.awake ? awakePill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Battery.present && Panels.active !== "actions" ? system
 		: null
-	readonly property string activeTipText: activeTipTarget === awakePill
+	readonly property string activeTipText: activeTipTarget === recPill
+		? "Recording · click for controls · right-click to stop"
+		: activeTipTarget === awakePill
 		? "Keep awake · click to turn off"
 		: activeTipTarget === btPill
 		? System.btConnected.map(d => {
@@ -903,19 +906,30 @@ PanelWindow {
 			}
 
 			Pill {
+				id: recPill
 				shown: Modes.recording
 				custom: true
 				textColor: Theme.critical
 				tone: Theme.critical
 				isActive: true
-				onActivated: Commands.run("record")
+				panel: "actions"
+				onActivated: Panels.toggle("actions", "record")
+				onRightClicked: Modes.stopRecording()
 
 				Rectangle {
+					id: recDot
 					anchors.verticalCenter: parent.verticalCenter
 					width: 7
 					height: 7
 					radius: 3.5
 					color: Theme.critical
+
+					SequentialAnimation on opacity {
+						running: Modes.recording
+						loops: Animation.Infinite
+						NumberAnimation { from: 1.0; to: 0.35; duration: 750; easing.type: Easing.InOutSine }
+						NumberAnimation { from: 0.35; to: 1.0; duration: 750; easing.type: Easing.InOutSine }
+					}
 				}
 
 				StyledText {
@@ -992,9 +1006,9 @@ PanelWindow {
 				readonly property bool showBatteryPercent: Battery.present && (Prefs.values.batteryPercent || actionsOpenHere)
 				readonly property bool showBattery: showBatteryIcon || showBatteryPercent
 				custom: true
-				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
+				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth" && !(Modes.recording && Panels.mode === "record")
 				panel: "actions"
-				onActivated: Panels.active === "actions" && Panels.mode === "bluetooth" ? Panels.open("actions") : Panels.toggle("actions")
+				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record")) ? Panels.open("actions") : Panels.toggle("actions")
 
 				// Only when down; online, only with no battery indicator to open Actions by.
 				LineIcon {

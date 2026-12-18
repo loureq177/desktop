@@ -85,6 +85,10 @@ Rectangle {
 					radius: parent.radius
 					color: row.muted ? Theme.textDim : row.tone
 
+					Behavior on width {
+						enabled: !slideArea.pressed
+						NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+					}
 					Behavior on color { ColorAnimation { duration: Theme.animFast } }
 				}
 

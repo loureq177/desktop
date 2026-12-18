@@ -1,0 +1,6 @@
+[Unit]
+Description=Integrate AppImages dropped into ~/Applications via Gear Lever
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/appimage-sync

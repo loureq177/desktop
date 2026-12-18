@@ -18,18 +18,18 @@ PopupWindow {
 	readonly property var actionable: entries.filter(e => !e.isSeparator && e.enabled)
 	readonly property bool tickRoom: entries.some(e => e.buttonType !== QsMenuButtonType.None)
 
+	property bool shown: false
+
 	function open(item: Item, handle: var): void {
 		menu = handle;
 		trail = [];
 		selectedIndex = -1;
 		anchor.item = item;
-		visible = true;
+		shown = true;
 	}
 
 	function close(): void {
-		visible = false;
-		trail = [];
-		selectedIndex = -1;
+		shown = false;
 	}
 
 	function pick(entry: var): void {
@@ -45,20 +45,29 @@ PopupWindow {
 	readonly property int shadowPad: 16
 	property real progress: 0
 
+	visible: shown || progress > 0
 	anchor.rect.x: -shadowPad
 	anchor.rect.y: anchor.item ? anchor.item.height + 6 : 0
 	anchor.rect.height: 1
 	anchor.edges: Edges.Top
 	anchor.gravity: Edges.Bottom
-	grabFocus: true
+	grabFocus: shown
 	color: "transparent"
 	implicitWidth: card.width + shadowPad * 2
 	implicitHeight: card.height + shadowPad * 2
 
+	onShownChanged: {
+		glideAnim.stop();
+		glideAnim.to = shown ? 1 : 0;
+		glideAnim.easing.type = shown ? Easing.BezierSpline : Easing.InCubic;
+		glideAnim.start();
+	}
 	onVisibleChanged: {
-		if (visible) {
+		if (!visible) {
+			shown = false;
 			progress = 0;
-			glideIn.restart();
+			trail = [];
+			selectedIndex = -1;
 		}
 	}
 
@@ -122,13 +131,10 @@ PopupWindow {
 		}
 
 		NumberAnimation {
-			id: glideIn
+			id: glideAnim
 			target: root
 			property: "progress"
-			from: 0
-			to: 1
 			duration: Theme.animFast
-			easing.type: Easing.BezierSpline
 			easing.bezierCurve: Theme.easeOutQuint
 		}
 
@@ -199,6 +205,8 @@ PopupWindow {
 		implicitHeight: Theme.controlHeight
 		radius: Theme.roundingElement
 		color: (area.containsMouse || highlighted) && enabled ? Theme.selectionBg : "transparent"
+
+		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 
 		RowLayout {
 			id: line

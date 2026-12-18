@@ -53,6 +53,8 @@ ShellRoot {
 
 	PowerView {}
 
+	RecordOverlay {}
+
 	NotificationToasts {}
 
 	Osd {}

@@ -16,6 +16,8 @@ ListView {
 	// their own (ListHighlight), as the notification cards do.
 	property bool slidingHighlight: true
 	readonly property int rowWidth: width - (scrollBar && ScrollBar.vertical.visible ? 10 : 0)
+	readonly property alias gliding: scrolling.gliding
+	readonly property alias pointerScrolling: scrolling.byPointer
 
 	signal activated(int index)
 	// The last activation was a click (ListRow), not Enter.
@@ -46,6 +48,17 @@ ListView {
 				scrolling.stop();
 				positionViewAtIndex(index, ListView.Beginning);
 			}
+			selectionHighlight.gliding = selectionHighlight.item !== null;
+		});
+	}
+
+	function glideTo(index: int, duration: int): void {
+		if (index < 0 || index >= count)
+			return;
+		selectionHighlight.gliding = false;
+		ListNav.pick(() => { currentIndex = index; });
+		scrolling.glideToIndex(index, duration);
+		Qt.callLater(() => {
 			selectionHighlight.gliding = selectionHighlight.item !== null;
 		});
 	}

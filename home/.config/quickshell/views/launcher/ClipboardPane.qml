@@ -27,7 +27,15 @@ LauncherPane {
 	editable: !expanded
 	preferredHeight: Theme.listHeight * 2
 
-	readonly property var items: entries.filter(e => e.preview.toLowerCase().includes(query.trim().toLowerCase()))
+	readonly property var items: {
+		var tokens = query.trim().toLowerCase().split(/\s+/).filter(t => t !== "");
+		if (tokens.length === 0)
+			return entries;
+		return entries.filter(e => {
+			var hay = e.preview.toLowerCase();
+			return tokens.every(t => hay.includes(t));
+		});
+	}
 	readonly property alias count: list.count
 	readonly property var current: items[list.currentIndex] ?? null
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR")

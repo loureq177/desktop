@@ -3,7 +3,7 @@ import "../../widgets"
 import QtQuick
 import QtQuick.Layouts
 
-// Shared shell for ActionsDrawer subviews: header with back button, title/subtitle, toggle switch,
+// Shared shell for ActionsDrawer subviews: header with back button, title/subtitle, optional toggle switch,
 // hairline divider, and a ColumnLayout body.
 FocusScope {
 	id: page
@@ -14,6 +14,7 @@ FocusScope {
 	property bool isScanning: false
 	property color tone: Theme.accentBlue
 	property string toggleKey: ""
+	property bool showToggle: true
 	property int spacing: 12
 	property bool fillHeight: false
 	property int minHeight: 0
@@ -75,10 +76,12 @@ FocusScope {
 			}
 
 			HotkeyHint {
+				visible: page.showToggle && page.toggleKey !== ""
 				key: page.toggleKey
 			}
 
 			Toggle {
+				visible: page.showToggle
 				on: page.enabledState
 				tone: page.tone
 				interactive: true

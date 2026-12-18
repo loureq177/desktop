@@ -1,4 +1,5 @@
 import "../.."
+import "../../Search.js" as Search
 import "../../widgets"
 import "../../widgets/Input.js" as ListNav
 import Quickshell
@@ -131,28 +132,18 @@ LauncherPane {
 	readonly property var searchResult: {
 		if (!pane.visible || emojis.length === 0 || needle === "")
 			return { rows: [], total: 0 };
-		var tokens = needle.split(/\s+/).filter(t => t !== "");
 		var scored = [];
 		for (var i = 0; i < emojis.length; i++) {
 			var it = emojis[i];
 			if (!it?.e)
 				continue;
-			var hay = String(it.k || "").toLowerCase();
-			if (!tokens.every(t => hay.includes(t)))
+			var hay = String(it.k || "");
+			var score = Search.emojiScore(hay, needle);
+			if (score === -1)
 				continue;
-			var words = hay.split(/[^a-z0-9]+/).filter(w => w !== "");
-			var score = 0;
-			for (var t of tokens) {
-				if (words.includes(t))
-					score += 0;
-				else if (words.some(w => w.startsWith(t)))
-					score += 1;
-				else
-					score += 2;
-			}
 			scored.push({ item: it, score: score, usage: Prefs.usageScore("emoji:" + it.e), len: hay.length, order: i });
 		}
-		scored.sort((a, b) => a.score - b.score || b.usage - a.usage || a.len - b.len || a.order - b.order);
+		scored.sort((a, b) => a.score - b.score || b.usage - a.usage || a.order - b.order || a.len - b.len);
 		return { rows: chunk(scored.map(x => x.item), pane.columns, "matches", ""), total: scored.length };
 	}
 
@@ -170,9 +161,13 @@ LauncherPane {
 	readonly property var current: currentRow ? (currentRow.cells[Math.min(colIndex, currentRow.cells.length - 1)] ?? null) : null
 
 	// Live scroll-spy: follows the picked row while it is on screen, otherwise the top visible category.
+	property string jumpingGroup: ""
+	property bool scrolledAwayByPointer: false
 	readonly property string activeGroup: {
 		if (!browsing || rows.length === 0)
 			return "";
+		if (jumpingGroup !== "" && list.gliding)
+			return jumpingGroup;
 		var y = list.contentY;
 		var cur = list.currentItem;
 		if (cur && cur.y + cur.height / 2 > y && cur.y + cur.height / 2 < y + list.height)
@@ -207,21 +202,25 @@ LauncherPane {
 	function step(delta: int, repeat: bool): void {
 		if (rows.length === 0)
 			return;
-		if (!currentVisible()) {
+		if (scrolledAwayByPointer && !currentVisible()) {
+			scrolledAwayByPointer = false;
 			list.currentIndex = visibleRowIndex();
 			return;
 		}
+		scrolledAwayByPointer = false;
 		list.currentIndex = ListNav.wrap(list.currentIndex, delta, rows.length, repeat);
 	}
 
 	function stepColumn(delta: int, repeat: bool): void {
 		if (rows.length === 0)
 			return;
-		if (!currentVisible()) {
+		if (scrolledAwayByPointer && !currentVisible()) {
+			scrolledAwayByPointer = false;
 			list.currentIndex = visibleRowIndex();
 			colIndex = 0;
 			return;
 		}
+		scrolledAwayByPointer = false;
 		var row = rows[list.currentIndex];
 		if (!row)
 			return;
@@ -242,7 +241,9 @@ LauncherPane {
 		if (idx < 0)
 			return;
 		colIndex = 0;
-		list.jumpTo(idx);
+		scrolledAwayByPointer = false;
+		jumpingGroup = key;
+		list.glideTo(idx, Theme.animNormal);
 	}
 
 	function tab(delta: int, repeat: bool): void {
@@ -270,6 +271,7 @@ LauncherPane {
 
 	function opened(): void {
 		colIndex = 0;
+		scrolledAwayByPointer = false;
 		if (list.count > 0)
 			list.jumpTo(0);
 	}
@@ -290,6 +292,7 @@ LauncherPane {
 
 	onQueryChanged: {
 		colIndex = 0;
+		scrolledAwayByPointer = false;
 		if (list.count > 0)
 			list.jumpTo(0);
 	}
@@ -309,13 +312,19 @@ LauncherPane {
 	// Category pill tabs while browsing; collapsed while searching so results sit right below search.
 	Item {
 		id: tabBar
+		readonly property bool shown: pane.browsing && pane.rows.length > 0
 		anchors {
 			top: parent.top
 			left: parent.left
 			right: parent.right
 		}
-		height: pane.browsing && pane.rows.length > 0 ? pane.tabBarHeight + 4 : 0
+		height: shown ? pane.tabBarHeight + 4 : 0
+		opacity: shown ? 1 : 0
 		visible: height > 0
+		clip: true
+
+		Behavior on height { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+		Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 
 		RowLayout {
 			anchors {
@@ -339,6 +348,9 @@ LauncherPane {
 					color: active ? Theme.tint(Theme.accentBlue) : catArea.containsMouse ? Theme.hoverBg : "transparent"
 					border.color: active ? Theme.tintBorder(Theme.accentBlue) : "transparent"
 					border.width: Theme.hairline
+
+					Behavior on color { ColorAnimation { duration: Theme.animFast } }
+					Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
 					StyledText {
 						anchors {
@@ -378,6 +390,14 @@ LauncherPane {
 			bottomMargin: footerBar.visible ? 4 : 0
 		}
 		wrap: true
+		onGlidingChanged: {
+			if (!gliding)
+				pane.jumpingGroup = "";
+		}
+		onPointerScrollingChanged: {
+			if (pointerScrolling)
+				pane.scrolledAwayByPointer = true;
+		}
 		// Stable slot model so typing never destroys and recreates emoji rows.
 		model: ListModel {
 			id: slots

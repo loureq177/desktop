@@ -18,11 +18,11 @@ avail_bytes() {
 }
 
 root_steps() {
-    local -a orphans=()
+    local -a notes=() orphans=()
     mapfile -t orphans < <(pacman -Qdtq || true)
     if ((${#orphans[@]})); then
-        _log_ok "Removing orphans: ${orphans[*]}"
-        pacman -Rns --noconfirm "${orphans[@]}"
+        pacman -Rns --noconfirm "${orphans[@]}" >/dev/null
+        notes+=("${#orphans[@]} orphans removed")
     fi
 
     if command -v paccache >/dev/null 2>&1; then
@@ -30,7 +30,7 @@ root_steps() {
         paccache -r -u -k 0 >/dev/null 2>&1 || true
     fi
 
-    local running_kernel dir ver
+    local running_kernel dir ver old_mods=0
     running_kernel=$(uname -r)
     for dir in /usr/lib/modules/*/; do
         dir="${dir%/}"
@@ -39,13 +39,21 @@ root_steps() {
         [[ "$ver" == "$running_kernel" ]] && continue
         [[ -e "$dir/modules.dep" ]] && pacman -Qo "$dir/modules.dep" &>/dev/null && continue
         pacman -Qo "$dir" &>/dev/null && continue
-        _log_ok "Removing old kernel modules: $ver"
         rm -rf -- "${dir:?module dir unset}"
+        old_mods=$((old_mods + 1))
     done
+    ((old_mods == 0)) || notes+=("$old_mods old kernel module dirs")
 
     local dumps=(/var/lib/systemd/coredump/*)
     ((${#dumps[@]})) && rm -rf -- "${dumps[@]}"
     journalctl --vacuum-size=200M --vacuum-time=2weeks >/dev/null 2>&1 || true
+
+    if ((${#notes[@]})); then
+        _join ", " "${notes[@]}"
+        printf '\n'
+    else
+        echo "Cache, coredumps, journal"
+    fi
 }
 
 if ((ROOT)); then
@@ -57,44 +65,54 @@ if ((ROOT)); then
     exit 0
 fi
 
-RUN_START=${EPOCHREALTIME/[.,]/}
-MOUNTS=()
-for m in / /home /boot; do
-    [[ -e "$m" ]] && MOUNTS+=("$m")
-done
-AVAIL_BEFORE=$(avail_bytes "${MOUNTS[@]}")
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysclean"
+mkdir -p "$STATE"
+TASKS_LOG="$STATE/last.log"
+: >"$TASKS_LOG"
+source "${SELF%/*}/../lib/dotfiles/tasks.sh"
 
-_log_info "System"
-if ((AUTO)); then
-    mapfile -t orphans < <(pacman -Qdtq || true)
-    if ((${#orphans[@]})); then
-        _log_warn "Skipped root cleanup (--auto); ${#orphans[@]} orphans: ${orphans[*]}"
-    else
-        _log_ok "Skipped root cleanup (--auto)"
-    fi
-elif sudo -v; then
-    sudo -n "$SELF" --root
-    _log_ok "Orphans, package cache, old modules, coredumps, journal"
-else
-    _log_warn "No sudo: skipped root cleanup"
+HAS_SUDO=0
+if ((!AUTO)) && sudo -v; then
+    HAS_SUDO=1
 fi
 
-_log_info "User caches"
-rm -rf "$HOME/.cache/pkgbuilds" "$HOME/.cache/thumbnails/"* "$HOME/.cache/debuginfod_client/"* 2>/dev/null || true
-_log_ok "Build files, thumbnails, debug symbols"
+step_system() {
+    if ((AUTO)); then
+        local -a orphans=()
+        mapfile -t orphans < <(pacman -Qdtq || true)
+        if ((${#orphans[@]})); then
+            echo "⚠ Skipped (--auto); ${#orphans[@]} orphans: ${orphans[*]}"
+        else
+            echo "Skipped (--auto)"
+        fi
+    elif ((HAS_SUDO)); then
+        task_status "Orphans, cache, journal"
+        sudo -n "$SELF" --root
+    else
+        echo "⚠ No sudo: skipped root cleanup"
+    fi
+}
 
-if command -v flatpak >/dev/null 2>&1; then
+step_caches() {
+    task_status "Clearing user caches"
+    rm -rf "$HOME/.cache/pkgbuilds" "$HOME/.cache/thumbnails/"* "$HOME/.cache/debuginfod_client/"* 2>/dev/null || true
+    echo "Builds, thumbnails, debuginfod"
+}
+
+step_flatpak() {
+    task_status "Unused runtimes"
     if ((AUTO)); then
         flatpak uninstall --user --unused -y >/dev/null 2>&1 || true
     else
         flatpak uninstall --unused -y --noninteractive >/dev/null 2>&1 || true
     fi
+    local apps app dir
+    local -a leftovers=()
     if apps=$(flatpak list --app --columns=application 2>/dev/null); then
         declare -A installed=()
         while IFS= read -r app; do
             [[ -n "$app" ]] && installed[$app]=1
         done <<<"$apps"
-        leftovers=()
         for dir in "$HOME/.var/app/"*/; do
             [[ -d "$dir" ]] || continue
             dir="${dir%/}"
@@ -106,35 +124,56 @@ if command -v flatpak >/dev/null 2>&1; then
                 flatpak permission-reset -- "$app" >/dev/null 2>&1 || true
             fi
         done
-        if ((${#leftovers[@]} && AUTO)); then
-            _log_warn "Data of ${#leftovers[@]} removed flatpaks left (run sysclean to delete): ${leftovers[*]}"
-        elif ((${#leftovers[@]})); then
-            _log_ok "Removed data of ${#leftovers[@]} uninstalled flatpaks"
-        fi
     fi
-    _log_ok "Flatpak unused runtimes"
-fi
+    if ((${#leftovers[@]} && AUTO)); then
+        echo "⚠ ${#leftovers[@]} removed app data left: ${leftovers[*]}"
+    elif ((${#leftovers[@]})); then
+        echo "Runtimes + ${#leftovers[@]} app data removed"
+    else
+        echo "Cleaned"
+    fi
+}
 
-if ((!AUTO)); then
+step_trash() {
+    task_status "Emptying trash"
     run_if gio gio trash --empty
-    _log_ok "Trash emptied"
-fi
+    echo "Emptied"
+}
 
-run_if uv uv cache prune
-run_if pip pip cache purge
-run_if bun bun pm cache rm
-run_if npm npm cache clean --force
-run_if pnpm pnpm store prune
-_log_ok "Dev caches pruned"
+step_dev() {
+    task_status "Pruning package caches"
+    run_if uv uv cache prune
+    run_if pip pip cache purge
+    run_if bun bun pm cache rm
+    run_if npm npm cache clean --force
+    run_if pnpm pnpm store prune
+    echo "Pruned"
+}
 
-if ((!AUTO)); then
+step_containers() {
+    task_status "Pruning images & build cache"
     run_if podman podman system prune -a --force
     run_if docker docker system prune -a -f
     run_if docker docker builder prune -f
-    if command -v podman >/dev/null 2>&1 || command -v docker >/dev/null 2>&1; then
-        _log_ok "Unused container images and build cache pruned"
-    fi
+    echo "Pruned"
+}
+
+RUN_START=${EPOCHREALTIME/[.,]/}
+MOUNTS=()
+for m in / /home /boot; do
+    [[ -e "$m" ]] && MOUNTS+=("$m")
+done
+AVAIL_BEFORE=$(avail_bytes "${MOUNTS[@]}")
+
+task "System" step_system
+task "User caches" step_caches
+command -v flatpak >/dev/null 2>&1 && task "Flatpak" step_flatpak
+((AUTO)) || ! command -v gio >/dev/null 2>&1 || task "Trash" step_trash
+task "Dev caches" step_dev
+if ((!AUTO)) && (command -v podman >/dev/null 2>&1 || command -v docker >/dev/null 2>&1); then
+    task "Containers" step_containers
 fi
+run_tasks "Cleaning"
 
 failed_sys=$(systemctl --failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' || true)
 failed_user=$(systemctl --user --failed --plain --no-legend --no-pager 2>/dev/null | awk '{ print $1 }' || true)
@@ -154,3 +193,4 @@ AVAIL_AFTER=$(avail_bytes "${MOUNTS[@]}")
 FREED=$((AVAIL_AFTER - AVAIL_BEFORE))
 ((FREED >= 0)) || FREED=0
 _log_total "$(numfmt --to=iec-i --suffix=B -- "$FREED") freed" "$(_elapsed "$RUN_START")"
+printf '  %sLog: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"

@@ -385,5 +385,37 @@ class TestBtAgent(unittest.TestCase):
             bt.check_pairable(FakeBus(True), "/org/bluez/hci0/dev_AA")
 
 
+class TestWebcamOverlay(unittest.TestCase):
+    def test_edge_at_detects_edges_corners_and_center(self):
+        try:
+            cam = load_module("webcam_overlay", LIB_DIR / "webcam-overlay.py")
+        except (ImportError, ValueError):
+            self.skipTest("GTK4/GStreamer bindings not available")
+        Gdk = cam.Gdk
+        self.assertEqual(cam.edge_at(4, 4, 300, 200), (Gdk.SurfaceEdge.NORTH_WEST, "nwse-resize"))
+        self.assertEqual(cam.edge_at(296, 4, 300, 200), (Gdk.SurfaceEdge.NORTH_EAST, "nesw-resize"))
+        self.assertEqual(cam.edge_at(4, 196, 300, 200), (Gdk.SurfaceEdge.SOUTH_WEST, "nesw-resize"))
+        self.assertEqual(cam.edge_at(296, 196, 300, 200), (Gdk.SurfaceEdge.SOUTH_EAST, "nwse-resize"))
+        self.assertEqual(cam.edge_at(4, 100, 300, 200), (Gdk.SurfaceEdge.WEST, "ew-resize"))
+        self.assertEqual(cam.edge_at(150, 196, 300, 200), (Gdk.SurfaceEdge.SOUTH, "ns-resize"))
+        self.assertEqual(cam.edge_at(150, 100, 300, 200), (None, "grab"))
+
+
+class TestRecordPortal(unittest.TestCase):
+    def test_pipeline_builder_includes_pipewire_and_optional_audio(self):
+        try:
+            rp = load_module("record_portal", LIB_DIR / "record-portal.py")
+        except (ImportError, ValueError):
+            self.skipTest("GStreamer/Gio bindings not available")
+        rp.Gst.init(None)
+        no_audio = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "", "x264")
+        self.assertIn("pipewiresrc fd=7 path=42", no_audio)
+        self.assertIn("x264enc", no_audio)
+        self.assertNotIn("pulsesrc", no_audio)
+        with_audio = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "record_mix.monitor", "x264")
+        self.assertIn('pulsesrc device="record_mix.monitor"', with_audio)
+        self.assertIn("avenc_aac", with_audio)
+
+
 if __name__ == "__main__":
     unittest.main()

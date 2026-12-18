@@ -2,63 +2,177 @@
 set -euo pipefail
 
 source "$HOME/.local/lib/dotfiles/common.sh"
+
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysupdate"
+mkdir -p "$STATE"
+TASKS_LOG="$STATE/last.log"
+: >"$TASKS_LOG"
+
+source "$HOME/.local/lib/dotfiles/tasks.sh"
 source "$HOME/.local/lib/dotfiles/pkgbuilds.sh"
 
 PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
-FAILED=0
 ATTENTION=()
+PENDING_BUILDS="$TASKS_DIR/pending_builds"
+
+queue() {
+    command -v "$2" >/dev/null 2>&1 || return 0
+    task "$1" "$3"
+}
 
 notify() {
     command -v notify-send >/dev/null 2>&1 || return 0
     notify-send --app-name="System update" --icon="$1" --urgency="$2" "$3" "$4" || true
 }
 
-# Run a step if its tool is installed; a failure warns and lets the rest finish.
-run_step() {
-    local label=$1 tool=$2
-    shift 2
-    command -v "$tool" >/dev/null 2>&1 || return 0
-    _log_info "$label"
-    if "$@"; then
-        _log_ok "$label done"
+detail_rows() {
+    local -a names=() rest=()
+    local name what width=0 i
+    while IFS=$'\t' read -r name what; do
+        [[ -n "$name" ]] || continue
+        names+=("$name")
+        rest+=("$what")
+        ((${#name} > width)) && width=${#name}
+    done
+    for i in "${!names[@]}"; do
+        task_detail "$(printf '    %-*s  %s%s%s' "$width" "${names[i]}" "$_C_DIM" "${rest[i]}" "$_C_NC")"
+    done
+}
+
+step_pacman() {
+    task_status "Syncing databases"
+    local line
+    sudo -n pacman -Syu --noconfirm 2>&1 | while IFS= read -r line; do
+        printf '%s\n' "$line"
+        case $line in
+        ":: Retrieving packages..." | *" downloading...") task_status "Downloading packages" ;;
+        "upgrading "* | "installing "* | "removing "*) task_status "Installing packages" ;;
+        ":: Running post-transaction hooks...") task_status "Running hooks" ;;
+        esac
+    done
+    local rc=${PIPESTATUS[0]}
+    printf '%s\n' "$rc" >"$TASKS_DIR/pacman.rc"
+    ((rc == 0)) || return "$rc"
+
+    command -v bat >/dev/null 2>&1 && bat cache --build >/dev/null 2>&1 || true
+
+    local changes="" count=0
+    if [[ -f "$PACMAN_LOG" ]] && ((pacman_log_start > 0)); then
+        changes=$(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
+            awk '/\[ALPM\] (upgraded|installed|removed) / {
+                op=$3; pkg=$4;
+                sub(/.*\[ALPM\] (upgraded|installed|removed) [^ ]+ /, "");
+                gsub(/^\(|\)$/, ""); gsub(/ -> /, " → ");
+                if (op == "upgraded") print pkg "\t" $0;
+                else print pkg "\t" op " " $0;
+            }' || true)
+        [[ -z "$changes" ]] || count=$(grep -c . <<<"$changes" || true)
+    fi
+    if ((count > 0)); then
+        detail_rows <<<"$changes"
+        echo "$count updated"
     else
-        FAILED=$((FAILED + 1))
-        _log_error "$label failed"
+        echo "Up to date"
     fi
 }
 
-update_builds() {
-    local name installed latest built=0
+step_check_builds() {
+    task_status "Checking releases"
+    local name installed latest count=0
+    : >"$PENDING_BUILDS"
     while IFS= read -r name; do
         installed=$(pacman -Q "$name" 2>/dev/null | awk '{ print $2 }') || true
         [[ -n "$installed" ]] || continue
-        latest=$(pkgbuild_latest "$name" 2>/dev/null) || {
-            _log_warn "No newest version found for $name"
-            continue
-        }
+        latest=$(pkgbuild_latest "$name" 2>/dev/null) || continue
         if (($(vercmp "$(pkgbuild_full "$name" "$latest")" "$installed") > 0)); then
-            pkgbuild_install "$name" "$latest"
-            built=$((built + 1))
+            printf '%s\t%s\t%s\n' "$name" "$installed" "$latest" >>"$PENDING_BUILDS"
+            count=$((count + 1))
         fi
     done < <(pkgbuild_names)
-    ((built)) || _log_ok "Local builds up to date"
-}
-
-update_firmware() {
-    fwupdmgr refresh >/dev/null 2>&1 || true
-    if fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
-        fwupdmgr update -y
+    if ((count > 0)); then
+        echo "$count to build"
     else
-        _log_ok "Firmware up to date"
+        echo "Up to date"
     fi
 }
 
-update_zsh() {
+step_build_pending() {
+    local name installed latest built=0 rows=""
+    while IFS=$'\t' read -r name installed latest; do
+        [[ -n "$name" ]] || continue
+        task_status "Building $name $latest"
+        pkgbuild_install "$name" "$latest"
+        rows+="${name}"$'\t'"${installed} → ${latest}"$'\n'
+        built=$((built + 1))
+    done <"$PENDING_BUILDS"
+    detail_rows <<<"$rows"
+    echo "$built built"
+}
+
+step_flatpak() {
+    task_status "Checking apps"
+    local out count
+    out=$(flatpak update -y --noninteractive 2>&1)
+    printf '%s\n' "$out"
+    count=$(grep -cE '^[[:space:]]*[0-9]+\.' <<<"$out" || true)
+    if ((count > 0)); then
+        echo "$count updated"
+    else
+        echo "Up to date"
+    fi
+}
+
+step_firmware() {
+    task_status "Refreshing metadata"
+    fwupdmgr refresh >/dev/null 2>&1 || true
+    if fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
+        task_status "Installing firmware"
+        fwupdmgr update -y
+        echo "Updated"
+    else
+        echo "Up to date"
+    fi
+}
+
+step_zsh() {
     local zinit="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
-    [[ -f "$zinit/zinit.zsh" ]] || return 0
+    [[ -f "$zinit/zinit.zsh" ]] || { echo "Skipped"; return 0; }
+    task_status "Updating plugins"
+    local out
     # Non-interactive (-fc): an interactive shell (-ic) leaves zinit's parallel jobs in its job
     # table and exits 1 with "warning: N jobs SIGHUPed".
-    zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit"
+    out=$(zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit" 2>&1)
+    printf '%s\n' "$out"
+    if grep -qiE 'Updating |Fast-forward|Compiling ' <<<"$out"; then
+        echo "Updated"
+    else
+        echo "Up to date"
+    fi
+}
+
+step_nvim() {
+    task_status "Syncing Lazy plugins"
+    nvim --headless "+Lazy! sync" +qa
+    echo "Synced"
+}
+
+step_uv() {
+    task_status "Upgrading tools"
+    local out upgraded
+    out=$(uv tool upgrade --all 2>&1)
+    printf '%s\n' "$out"
+    upgraded=$(grep -E '^Updated ' <<<"$out" | sed 's/^Updated //' || true)
+    if [[ -n "$upgraded" ]]; then
+        echo "$(grep -c . <<<"$upgraded") updated"
+    else
+        echo "Up to date"
+    fi
+}
+
+step_tldr() {
+    task_status "Refreshing cache"
+    tldr --update
+    echo "Updated"
 }
 
 check_pacnew() {
@@ -91,23 +205,25 @@ RUN_START=${EPOCHREALTIME/[.,]/}
 pacman_log_start=0
 [[ -f "$PACMAN_LOG" ]] && pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
 
-_log_info "System packages"
-pacman_rc=0
-sudo pacman -Syu --noconfirm || {
-    pacman_rc=$?
-    FAILED=$((FAILED + 1))
-    _log_error "pacman failed (exit $pacman_rc)"
-}
+task "System packages" step_pacman
+queue "Local builds" makepkg step_check_builds
+queue "Flatpak apps" flatpak step_flatpak
+queue "Firmware" fwupdmgr step_firmware
+queue "Zsh plugins" zsh step_zsh
+queue "Neovim plugins" nvim step_nvim
+queue "uv tools" uv step_uv
+queue "tldr pages" tldr step_tldr
+run_tasks "Updating"
 
-((pacman_rc != 0)) || run_step "Local builds" makepkg update_builds
-((pacman_rc != 0)) || run_step "bat theme cache" bat bat cache --build
-run_step "Flatpak apps" flatpak flatpak update -y --noninteractive
-run_step "Firmware" fwupdmgr update_firmware
-run_step "Zsh plugins" zsh update_zsh
-run_step "Neovim plugins" nvim nvim --headless "+Lazy! sync" +qa
-run_step "Claude Code" claude claude update
-run_step "uv tools" uv uv tool upgrade --all
-run_step "tldr pages" tldr tldr --update
+pacman_rc=0
+[[ -f "$TASKS_DIR/pacman.rc" ]] && pacman_rc=$(<"$TASKS_DIR/pacman.rc")
+if ((pacman_rc == 0)) && [[ -s "$PENDING_BUILDS" ]]; then
+    if [[ -t 0 ]]; then
+        sudo -v || true
+    fi
+    task "Local builds" step_build_pending
+    run_tasks "Building"
+fi
 
 command -v pacdiff >/dev/null 2>&1 && check_pacnew
 check_session
@@ -139,10 +255,11 @@ if ((${#ATTENTION[@]})); then
 fi
 
 elapsed=$(_elapsed "$RUN_START")
-if ((FAILED)); then
-    printf '\n%s✗ Finished in %s (%d step(s) failed)%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$FAILED" "$_C_NC"
+if ((TASKS_FAILED)); then
+    printf '\n%s✗ Finished in %s (%d step(s) failed)%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$TASKS_FAILED" "$_C_NC"
 else
     _log_total "System updated" "$elapsed"
 fi
+printf '  %sLog: %s%s\n' "$_C_DIM" "${TASKS_LOG/#$HOME/\~}" "$_C_NC"
 
 exit "$pacman_rc"

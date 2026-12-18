@@ -72,3 +72,73 @@ load helpers
         [[ "$output" == *"$XDG_CACHE_HOME/wallpaper/thumbs/"*".jpg"* ]] || fail "wallpaper thumbs did not cache JPEG thumbnails:" "$output"
     fi
 }
+
+@test "tasks.sh runs steps in parallel, records logs, prints details, and counts failures" {
+    local log="$BATS_TEST_TMPDIR/tasks.log"
+    run bash -c '
+        set -euo pipefail
+        source "$1/home/.local/lib/dotfiles/common.sh"
+        TASKS_LOG="$2"
+        source "$1/home/.local/lib/dotfiles/tasks.sh"
+        step_ok() { task_status "Working"; task_detail "    pkg  1 → 2"; echo "noisy line"; echo "✓ 1 updated"; }
+        step_warn() { echo "⚠ 2 orphans"; }
+        step_fail() { echo "boom details"; return 7; }
+        task "Alpha" step_ok
+        task "Beta" step_warn
+        task "Gamma" step_fail
+        run_tasks "Testing"
+        echo "FAILED=$TASKS_FAILED"
+    ' _ "$REPO" "$log"
+    assert_status 0
+    [[ "$output" == *"✓ Alpha"* && "$output" == *"1 updated"* ]] || fail "missing ok row:" "$output"
+    [[ "$output" == *"⚠ Beta"* && "$output" == *"2 orphans"* ]] || fail "missing warn row:" "$output"
+    [[ "$output" == *"✗ Gamma"* && "$output" == *"Failed (exit 7)"* ]] || fail "missing fail row:" "$output"
+    [[ "$output" == *"pkg  1 → 2"* ]] || fail "missing task_detail output:" "$output"
+    [[ "$output" == *"FAILED=1"* ]] || fail "TASKS_FAILED not incremented:" "$output"
+    grep -q "noisy line" "$log" || fail "full step output missing from TASKS_LOG"
+}
+
+@test "record-screen clamps camera shape proportionally and offsets top corners below the bar" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    mkdir -p "$fakebin" "$BATS_TEST_TMPDIR/home/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$BATS_TEST_TMPDIR/cfg/quickshell"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$BATS_TEST_TMPDIR/home/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+    cp "$REPO/home/.config/quickshell/ui.json" "$BATS_TEST_TMPDIR/cfg/quickshell/ui.json"
+    printf '{"recordCamX":250,"recordCamY":750,"recordCamW":240,"recordCamH":240}\n' >"$BATS_TEST_TMPDIR/cfg/quickshell/prefs.json"
+
+    cat >"$fakebin/hyprctl" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+monitors)
+    echo '[{"x":0,"y":0,"width":1920,"height":1080,"scale":1,"transform":0,"focused":true,"activeWorkspace":{"id":1}}]'
+    ;;
+workspaces)
+    echo "[{\"id\":1,\"hasfullscreen\":${FAKE_FS:-false}}]"
+    ;;
+esac
+EOF
+    chmod +x "$fakebin/hyprctl"
+
+    run env PATH="$fakebin:$PATH" HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/bin/record-screen"
+            echo "full=$(clamp_cam_size 260 260 1920 1046)"
+            echo "small=$(clamp_cam_size 300 300 400 400)"
+            echo "top_bar=$(region_safe_top "0,0 1920x1080")"
+            echo "top_win=$(region_safe_top "0,34 1920x1046")"
+            FAKE_FS=true
+            export FAKE_FS
+            echo "top_fs=$(region_safe_top "0,0 1920x1080")"
+            CAM_X="" CAM_Y="" CAM_W="300" CAM_H="200"
+            read_cam_prefs
+            echo "prefs_override=$CAM_X $CAM_Y $CAM_W $CAM_H"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"full=260 260"* ]] || fail "unexpected full-screen clamp:" "$output"
+    [[ "$output" == *"small=180 180"* ]] || fail "square aspect not preserved on small region:" "$output"
+    [[ "$output" == *"top_bar=34"* ]] || fail "bar offset not applied to full monitor:" "$output"
+    [[ "$output" == *"top_win=34"* ]] || fail "window below bar shifted unexpectedly:" "$output"
+    [[ "$output" == *"top_fs=0"* ]] || fail "fullscreen workspace should not reserve bar:" "$output"
+    [[ "$output" == *"prefs_override=250 750 300 200"* ]] || fail "read_cam_prefs failed or clobbered CLI size:" "$output"
+}

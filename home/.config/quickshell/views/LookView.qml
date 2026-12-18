@@ -145,7 +145,7 @@ StandbyWindow {
 		var next = ((idx % n) + n) % n;
 		currentIndex = next;
 		if (!root.isAccent) {
-			strip.positionViewAtIndex(next, ListView.Contain);
+			stripScroll.reveal(next);
 			originForIndex(next);
 		}
 		if (previewNow) {
@@ -342,6 +342,7 @@ StandbyWindow {
 			currentIndex: root.currentIndex
 
 			WheelScroll {
+				id: stripScroll
 				flickable: strip
 				horizontal: true
 			}

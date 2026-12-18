@@ -3,25 +3,132 @@
 // What the launcher's search does with the text typed: matching names (the
 // apps, the actions and the keys) and plain arithmetic.
 
-// How well ql (lowercase) matches text: 0 when the text starts with it, 1 when
-// one of its words does, 2 when it is anywhere in it (not for one letter), -1 when it is not.
+// Optimal String Alignment (Damerau-Levenshtein) distance between query `a` and any prefix of `b`.
+function _prefixEditDist(a, b, maxDist) {
+	var m = a.length, n = b.length;
+	if (m === 0)
+		return 0;
+	if (n === 0 || m - n > maxDist)
+		return maxDist + 1;
+	var cols = Math.min(n, m + maxDist);
+	var prev2 = new Array(cols + 1);
+	var prev = new Array(cols + 1);
+	var curr = new Array(cols + 1);
+	for (var j = 0; j <= cols; j++)
+		prev[j] = j;
+	for (var i = 1; i <= m; i++) {
+		curr[0] = i;
+		var rowMin = i;
+		var ai = a.charCodeAt(i - 1);
+		for (var k = 1; k <= cols; k++) {
+			var cost = ai === b.charCodeAt(k - 1) ? 0 : 1;
+			var v = Math.min(prev[k] + 1, curr[k - 1] + 1, prev[k - 1] + cost);
+			if (i > 1 && k > 1 && ai === b.charCodeAt(k - 2) && a.charCodeAt(i - 2) === b.charCodeAt(k - 1)) {
+				var tr = prev2[k - 2] + 1;
+				if (tr < v)
+					v = tr;
+			}
+			curr[k] = v;
+			if (v < rowMin)
+				rowMin = v;
+		}
+		if (rowMin > maxDist)
+			return maxDist + 1;
+		var tmp = prev2;
+		prev2 = prev;
+		prev = curr;
+		curr = tmp;
+	}
+	var best = maxDist + 1;
+	var minPrefix = Math.max(1, m - maxDist);
+	for (var p = minPrefix; p <= cols; p++) {
+		if (prev[p] < best)
+			best = prev[p];
+	}
+	return best;
+}
+
+function _commonPrefix(a, b) {
+	var n = Math.min(a.length, b.length), i = 0;
+	while (i < n && a.charCodeAt(i) === b.charCodeAt(i))
+		i++;
+	return i;
+}
+
+// Word-boundary-aware fuzzy subsequence (fzy/VS Code style) for acronyms and compact typos ("gcal", "scrnsht").
+function _fuzzySubseq(text, ql) {
+	var m = ql.length, n = text.length;
+	if (m < 2 || m > n)
+		return -1;
+	var qi = 0, prev = -1, gaps = 0, boundaryHits = 0;
+	for (var i = 0; i < n && qi < m; i++) {
+		if (text.charCodeAt(i) === ql.charCodeAt(qi)) {
+			if (i === 0 || /[^a-z0-9ąćęłńóśźż]/.test(text[i - 1]))
+				boundaryHits++;
+			if (prev !== -1 && i > prev + 1)
+				gaps += i - prev - 1;
+			prev = i;
+			qi++;
+		}
+	}
+	if (qi < m)
+		return -1;
+	if (gaps > m && boundaryHits < Math.min(2, m))
+		return -1;
+	return gaps * 0.05 - boundaryHits * 0.1;
+}
+
+function _tokenWordScore(words, t, allowTwoCharSubstr) {
+	var best = -1;
+	var maxDist = t.length >= 7 ? 2 : t.length >= 4 ? 1 : 0;
+	for (var i = 0; i < words.length; i++) {
+		var w = words[i];
+		var s = -1;
+		if (w === t)
+			s = 0;
+		else if (w.startsWith(t))
+			s = 1;
+		else if ((allowTwoCharSubstr ? t.length >= 2 : t.length >= 3) && w.includes(t))
+			s = 2;
+		else if (maxDist > 0) {
+			var headOk = w[0] === t[0] || (w.length > 1 && w[0] === t[1] && w[1] === t[0]);
+			if (headOk) {
+				var d = _prefixEditDist(t, w, maxDist);
+				if (d <= maxDist)
+					s = 2 + d + (1 - _commonPrefix(t, w) / t.length) * 0.9;
+			}
+		}
+		if (s !== -1 && (best === -1 || s < best)) {
+			best = s;
+			if (best === 0)
+				return 0;
+		}
+	}
+	return best;
+}
+
+// How well ql (lowercase) matches text: 0 prefix, 1 word-start, 2 substring, 3+ fuzzy subsequence
+// or Damerau-Levenshtein prefix distance (typos & inflections); -1 when it does not match.
 function fieldScore(text, ql) {
 	var h = (text || "").toLowerCase();
 	if (h === "" || ql === "")
 		return -1;
-	// Most fields miss: one indexOf before the split, per key over hundreds of them.
 	var at = h.indexOf(ql);
-	if (at <= 0)
-		return at;
-	return h.split(/[^a-z0-9ąćęłńóśźż]+/).some(w => w.startsWith(ql)) ? 1 : ql.length > 1 ? 2 : -1;
+	if (at === 0)
+		return 0;
+	var words = h.split(/[^a-z0-9ąćęłńóśźż]+/).filter(w => w !== "");
+	if (at > 0)
+		return words.some(w => w.startsWith(ql)) ? 1 : ql.length > 1 ? 2 : -1;
+	if (ql.length < 2)
+		return -1;
+	var ws = _tokenWordScore(words, ql, true);
+	if (ws !== -1)
+		return ws;
+	var fz = _fuzzySubseq(h, ql);
+	return fz !== -1 ? 3 + Math.max(0, fz) : -1;
 }
 
-// How well q matches fields [[text, weight], ...]: the first match's weight plus
-// its fieldScore; lower is better, -1 none, 0 when nothing is typed. One letter: names only.
-function matchScore(fields, q) {
-	var ql = (q || "").toLowerCase().trim();
-	if (ql === "")
-		return 0;
+function _matchSingle(fields, ql) {
 	for (var i = 0; i < fields.length; i++) {
 		if (ql.length === 1 && fields[i][1] > 0)
 			continue;
@@ -30,6 +137,47 @@ function matchScore(fields, q) {
 			return fields[i][1] + s;
 	}
 	return -1;
+}
+
+// How well q matches fields [[text, weight], ...]: the first match's weight plus
+// its fieldScore; lower is better, -1 none, 0 when nothing is typed. Multi-word queries
+// fall back to matching every word across any field ("record mic", "move ws").
+function matchScore(fields, q) {
+	var ql = (q || "").toLowerCase().trim();
+	if (ql === "")
+		return 0;
+	var direct = _matchSingle(fields, ql);
+	if (direct !== -1 || ql.indexOf(" ") === -1)
+		return direct;
+	var words = ql.split(/\s+/);
+	var total = 1;
+	for (var i = 0; i < words.length; i++) {
+		var s = _matchSingle(fields, words[i]);
+		if (s === -1)
+			return -1;
+		total += s;
+	}
+	return total;
+}
+
+// Emoji keyword search: exact word (0), prefix (1), substring >=3 chars (2), Damerau-Levenshtein
+// prefix distance (3+ with common-prefix tie-break: "smile"->"smiling", "smiel"->"smile", "write"->"writing").
+function emojiScore(keywords, q) {
+	var ql = (q || "").toLowerCase().trim();
+	if (ql === "")
+		return 0;
+	var words = String(keywords || "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w !== "");
+	if (words.length === 0)
+		return -1;
+	var tokens = ql.split(/\s+/);
+	var total = 0;
+	for (var i = 0; i < tokens.length; i++) {
+		var s = _tokenWordScore(words, tokens[i], false);
+		if (s === -1)
+			return -1;
+		total += s;
+	}
+	return total;
 }
 
 // The items that score (scoreOf(item) !== -1), best first; equals by `tie`,

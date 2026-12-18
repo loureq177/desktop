@@ -81,6 +81,62 @@ Singleton {
 	readonly property bool batteryCare: batteryCareMarker.loaded && batteryCareMarker.state === "on"
 	readonly property bool awake: awakeMarker.loaded
 	readonly property bool recording: recordingMarker.loaded
+	readonly property var recordingState: {
+		if (!recordingStateMarker.loaded)
+			return ({ audio: false, mic: false, cam: false });
+		try {
+			return JSON.parse(recordingStateMarker.state);
+		} catch (e) {
+			return ({ audio: false, mic: false, cam: false });
+		}
+	}
+	readonly property bool recordingAudio: recording ? !!recordingState.audio : Prefs.values.recordAudio
+	readonly property bool recordingMic: recording ? !!recordingState.mic : Prefs.values.recordMic
+	readonly property bool recordingCam: recording ? !!recordingState.cam : Prefs.values.recordCam
+	readonly property bool recordingPortal: recording && recordingMarker.state.split("\n")[1] === "portal"
+	readonly property string recordOverlayReq: overlayReqMarker.loaded ? overlayReqMarker.state : ""
+
+	function saveRecordCam(posX: int, posY: int, w: int, h: int): void {
+		var patch = {};
+		if (posX >= 0 && posX <= 1000 && posY >= 0 && posY <= 1000) {
+			patch.recordCamX = Math.round(posX);
+			patch.recordCamY = Math.round(posY);
+		}
+		if (w >= 120 && h >= 120) {
+			patch.recordCamW = Math.round(w);
+			patch.recordCamH = Math.round(h);
+		}
+		if (Object.keys(patch).length > 0)
+			Prefs.setMany(patch);
+	}
+
+	function answerRecordOverlay(text: string): void {
+		overlayAnsFile.setText(text + "\n");
+	}
+
+	function startRecording(): void {
+		var custom = Prefs.values.recordMode === "custom";
+		var useCam = !custom && Prefs.values.recordCam;
+		Commands.afterClose([
+			Commands.bin + "record-screen",
+			custom ? "--custom" : "--screen",
+			Prefs.values.recordAudio ? "--audio" : "--no-audio",
+			Prefs.values.recordMic ? "--mic" : "--no-mic",
+			useCam ? "--cam" : "--no-cam",
+			"--cam-size=" + Prefs.values.recordCamW + "x" + Prefs.values.recordCamH
+		]);
+	}
+
+	function stopRecording(): void {
+		Commands.script("record-screen stop");
+	}
+
+	function setRecordSource(kind: string, on: bool): void {
+		var key = kind === "audio" ? "recordAudio" : kind === "mic" ? "recordMic" : "recordCam";
+		Prefs.set(key, on);
+		if (recording)
+			recordControl.run([Commands.bin + "record-screen", "set", kind, on ? "on" : "off"]);
+	}
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
 	property int screencasts: 0
@@ -407,10 +463,32 @@ Singleton {
 		onLoaded: state = text().trim()
 	}
 
+	CommandRunner {
+		id: recordControl
+		mode: "queue"
+	}
+
 	Marker { id: awakeMarker; path: root.runDir + "/awake_inhibit.pid" }
 	Marker { id: recordingMarker; path: root.runDir + "/recording_status" }
+	Marker { id: recordingStateMarker; path: root.runDir + "/recording_state" }
+	Marker { id: overlayReqMarker; path: root.runDir + "/record_overlay_req" }
+	Marker {
+		id: camSavedMarker
+		path: root.runDir + "/record_cam_saved"
+		onStateChanged: {
+			var m = /^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)$/.exec(state);
+			if (m && Math.abs(Date.now() - parseInt(m[5]) / 1000) < 10000)
+				root.saveRecordCam(parseInt(m[1]), parseInt(m[2]), parseInt(m[3]), parseInt(m[4]));
+		}
+	}
 	Marker { id: dictationMarker; path: root.runDir + "/dictation" }
 	Marker { id: batteryCareMarker; path: root.runDir + "/battery_care" }
+
+	FileView {
+		id: overlayAnsFile
+		path: root.runDir + "/record_overlay_ans"
+		printErrors: false
+	}
 
 	Marker {
 		id: timerMarker

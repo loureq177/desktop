@@ -12,11 +12,25 @@ PanelWindow {
 	required property var modelData
 	readonly property string screenName: modelData?.name ?? ""
 	readonly property string specialName: Hypr.visibleSpecialOn(modelData)
-	readonly property var special: specialName !== "" ? Prefs.findSpecial(specialName) : null
 	readonly property bool active: specialName !== "" && Panels.active === "" && !Hypr.fullscreenOn(modelData)
+	property real progress: 0
+	property string lastSpecialName: ""
+	readonly property var shownSpecial: lastSpecialName !== "" ? Prefs.findSpecial(lastSpecialName) : null
 	readonly property int barOffset: Theme.barMarginY + Theme.barHeight - Theme.barGapTrim
 	readonly property int margin: 46
 	readonly property bool marginHovered: topArea.containsMouse || bottomArea.containsMouse || leftArea.containsMouse || rightArea.containsMouse
+
+	onSpecialNameChanged: {
+		if (specialName !== "")
+			lastSpecialName = specialName;
+	}
+	onActiveChanged: {
+		fadeAnim.stop();
+		fadeAnim.to = active ? 1 : 0;
+		fadeAnim.duration = active ? Theme.animNormal : Theme.animFast;
+		fadeAnim.easing.type = active ? Easing.BezierSpline : Easing.OutCubic;
+		fadeAnim.start();
+	}
 
 	function dismiss(): void {
 		if (specialName !== "")
@@ -24,7 +38,7 @@ PanelWindow {
 	}
 
 	screen: modelData
-	visible: active
+	visible: active || progress > 0
 	color: "transparent"
 	exclusionMode: ExclusionMode.Ignore
 	exclusiveZone: 0
@@ -32,6 +46,13 @@ PanelWindow {
 	WlrLayershell.layer: WlrLayer.Top
 	WlrLayershell.namespace: "quickshell"
 	WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+	NumberAnimation {
+		id: fadeAnim
+		target: overlay
+		property: "progress"
+		easing.bezierCurve: Theme.easeOutQuint
+	}
 
 	anchors {
 		top: true
@@ -41,11 +62,11 @@ PanelWindow {
 	}
 
 	mask: Region {
-		item: topStrip
+		item: overlay.active ? topStrip : null
 
-		Region { item: bottomStrip }
-		Region { item: leftStrip }
-		Region { item: rightStrip }
+		Region { item: overlay.active ? bottomStrip : null }
+		Region { item: overlay.active ? leftStrip : null }
+		Region { item: overlay.active ? rightStrip : null }
 	}
 
 	Item {
@@ -72,11 +93,12 @@ PanelWindow {
 			color: overlay.marginHovered ? Theme.surfaceHover : Theme.surface
 			border.color: overlay.marginHovered ? Theme.tileBorderHover : Theme.tileBorder
 			border.width: Theme.hairline
-			opacity: overlay.marginHovered ? 1.0 : 0.85
+			scale: 0.94 + 0.06 * overlay.progress
+			opacity: overlay.progress * (overlay.marginHovered ? 1.0 : 0.85)
+			transform: Translate { y: (1 - overlay.progress) * -10 }
 
 			Behavior on color { ColorAnimation { duration: Theme.animFast } }
 			Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-			Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 
 			Row {
 				id: pillRow
@@ -85,7 +107,7 @@ PanelWindow {
 
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
-					name: overlay.special?.icon ?? ""
+					name: overlay.shownSpecial?.icon ?? ""
 					day: Panels.now.getDate()
 					size: 14
 					color: Theme.accentBlue
@@ -93,7 +115,7 @@ PanelWindow {
 
 				StyledText {
 					anchors.verticalCenter: parent.verticalCenter
-					text: overlay.special?.title || overlay.specialName
+					text: overlay.shownSpecial?.title || overlay.lastSpecialName
 					font.pixelSize: Theme.fontSizeSmall
 					font.bold: true
 					color: Theme.textMain
