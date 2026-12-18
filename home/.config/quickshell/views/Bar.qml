@@ -1099,6 +1099,9 @@ PanelWindow {
 			Pill {
 				id: clock
 				readonly property int count: Notifications.history.count
+				readonly property bool notifOpenHere: Panels.active === "notifications" && bar.screenName === (Panels.screen?.name ?? "")
+				readonly property bool showDate: Prefs.values.clockDate !== "off" || notifOpenHere
+				readonly property bool showWeekday: Prefs.values.clockDate === "full" || notifOpenHere
 				property int seen: 0
 
 				custom: true
@@ -1114,21 +1117,62 @@ PanelWindow {
 				}
 				Component.onCompleted: seen = count
 
-				StyledText {
-					visible: Prefs.values.clockDate !== "off"
+				Row {
 					anchors.verticalCenter: parent.verticalCenter
-					text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), Prefs.values.clockDate === "full" ? "ddd d MMM" : "d MMM")
-					font.bold: true
-					font.pixelSize: Theme.fontSizeBar
-				}
+					spacing: 0
 
-				StyledText {
-					id: time
-					anchors.verticalCenter: parent.verticalCenter
-					text: Qt.formatDateTime(Panels.now, Prefs.values.clockSeconds ? "hh:mm:ss" : "hh:mm")
-					tabular: true
-					font.bold: true
-					font.pixelSize: Theme.fontSizeBar
+					Item {
+						id: weekdayWrap
+						property real revealed: clock.showWeekday ? 1 : 0
+						anchors.verticalCenter: parent.verticalCenter
+						width: (weekdayText.implicitWidth + 5) * revealed
+						height: weekdayText.implicitHeight
+						visible: revealed > 0
+						opacity: revealed
+						clip: true
+
+						Behavior on revealed {
+							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+						}
+
+						StyledText {
+							id: weekdayText
+							text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), "ddd")
+							font.bold: true
+							font.pixelSize: Theme.fontSizeBar
+						}
+					}
+
+					Item {
+						id: dayWrap
+						property real revealed: clock.showDate ? 1 : 0
+						anchors.verticalCenter: parent.verticalCenter
+						width: (dayText.implicitWidth + 10) * revealed
+						height: dayText.implicitHeight
+						visible: revealed > 0
+						opacity: revealed
+						clip: true
+
+						Behavior on revealed {
+							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+						}
+
+						StyledText {
+							id: dayText
+							text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), "d MMM")
+							font.bold: true
+							font.pixelSize: Theme.fontSizeBar
+						}
+					}
+
+					StyledText {
+						id: time
+						anchors.verticalCenter: parent.verticalCenter
+						text: Qt.formatDateTime(Panels.now, Prefs.values.clockSeconds ? "hh:mm:ss" : "hh:mm")
+						tabular: true
+						font.bold: true
+						font.pixelSize: Theme.fontSizeBar
+					}
 				}
 
 				// In the pill's margin, out of the row, whose light is cut to what the row holds.
