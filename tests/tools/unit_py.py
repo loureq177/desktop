@@ -547,5 +547,40 @@ class TestCloudDrive(unittest.TestCase):
                 self.assertIsNone(self.cd.bad_name("GoogleDrive", {}, home))
 
 
+class TestNetwork(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.net = load_module("network_unit", BIN_DIR / "network")
+
+    def test_parse_connections_handles_escaped_colons_and_primary(self):
+        sample = (
+            "u1:Home\\:5G:802-11-wireless:yes:wlan0\n"
+            "u2:tailscale0:tun:yes:tailscale0\n"
+            "u3:Uni VPN:vpn:no:\n"
+            "u4:Proton WG:wireguard:yes:wg0\n"
+            "u5:tun0:tun:yes:tun0\n"
+        )
+        conns = self.net.parse_connections(sample)
+        self.assertEqual(conns[0]["name"], "Home:5G")
+        primary = self.net.active_primary_connection(conns)
+        self.assertEqual(primary["uuid"], "u1")
+
+        vpns = self.net.list_vpns(conns)
+        self.assertEqual([(v["name"], v["type"], v["active"], v["source"]) for v in vpns], [
+            ("Proton WG", "WireGuard", True, "nm"),
+            ("tun0", "Tunnel", True, "external"),
+            ("Uni VPN", "VPN", False, "nm"),
+        ])
+
+    def test_detect_dns_preset(self):
+        self.assertEqual(self.net.detect_dns_preset(False, "1.1.1.1"), "auto")
+        self.assertEqual(self.net.detect_dns_preset(True, ""), "auto")
+        self.assertEqual(self.net.detect_dns_preset(True, "1.1.1.1,1.0.0.1"), "cloudflare")
+        self.assertEqual(self.net.detect_dns_preset(True, "9.9.9.9 149.112.112.112"), "quad9")
+        self.assertEqual(self.net.detect_dns_preset(True, "194.242.2.2"), "mullvad")
+        self.assertEqual(self.net.detect_dns_preset(True, "8.8.8.8 8.8.4.4"), "google")
+        self.assertEqual(self.net.detect_dns_preset(True, "10.0.0.53"), "custom")
+
+
 if __name__ == "__main__":
     unittest.main()

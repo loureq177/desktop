@@ -6,15 +6,15 @@ import QtQuick
 import QtQuick.Layouts
 
 // Volume, brightness and the switches of the desktop, with a page of their
-// own for the sound, Wi-Fi, Bluetooth, the night light and Focus.
+// own for the sound, Network, Bluetooth, the night light and Focus.
 Drawer {
 	id: win
 
 	name: "actions"
-	// "main", or the page of the volume or of one tile ("sound", "wifi", "bluetooth", "nightlight", "focus", "record").
+	// "main", or the page of the volume or of one tile ("sound", "network", "bluetooth", "nightlight", "focus", "record").
 	property string subView: "main"
 	property string prevSubView: "main"
-	readonly property var pages: ({ main: mainPage, sound: soundPage, wifi: wifiPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
+	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
@@ -470,11 +470,11 @@ Drawer {
 			Tile {
 				id: wifiTile
 				key: "W"
-				title: "Wi-Fi"
-				icon: !System.wifiUp ? "wifi-off" : System.wifiSignal >= 0 ? System.signalIcon(System.wifiSignal) : "wifi"
-				subtitle: System.wifiStatus
-				active: System.wifiOn
-				page: "wifi"
+				title: "Network"
+				icon: System.wiredUp && !System.wifiUp ? "ethernet-port" : !System.wifiUp ? "wifi-off" : System.wifiSignal >= 0 ? System.signalIcon(System.wifiSignal) : "wifi"
+				subtitle: System.wiredUp && !System.wifiUp ? "Ethernet" : System.wifiStatus
+				active: System.online || System.wifiOn
+				page: "network"
 				toggle: () => System.toggleWifi()
 			}
 
@@ -569,11 +569,11 @@ Drawer {
 		onBackRequested: win.subView = "main"
 	}
 
-	WifiSubView {
-		id: wifiPage
+	NetworkSubView {
+		id: networkPage
 		panelOpen: win.settled
 		anchors.fill: parent
-		visible: win.subView === "wifi"
+		visible: win.subView === "network" || win.subView === "wifi"
 		onBackRequested: win.subView = "main"
 	}
 
