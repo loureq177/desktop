@@ -53,7 +53,6 @@ Singleton {
 			if (r.nid > 0)
 				root.restoredIds[r.nid] = -(i + 1);
 		}
-		root.syncGroups();
 	}
 	Timer {
 		id: historySave
@@ -156,10 +155,7 @@ Singleton {
 			shownAt: now,
 			timeout: root.toastTimeoutFor(n),
 			// For a toast: under the pointer, which keeps it (see holdToast()).
-			held: false,
-			// Precomputed group metadata for history rows (updated by syncGroups()).
-			groupHead: false,
-			groupCount: 0
+			held: false
 		});
 	}
 
@@ -284,7 +280,7 @@ Singleton {
 					nid: h.nid, appName: h.appName, rawApp: h.rawApp, desktopEntry: h.desktopEntry,
 					summary: h.summary, body: h.body, urgency: h.urgency, image: h.image, appIcon: h.appIcon,
 					actions: [], time: h.time, shownAt: now, timeout: root.toastTimeoutMs,
-					held: false, groupHead: false, groupCount: 0
+					held: false
 				});
 				play = true;
 			}
@@ -340,29 +336,8 @@ Singleton {
 				root.history.insert(0, root.row(n));
 			}
 			root.regroup();
-			root.syncGroups();
 			historySave.restart();
 			root.showToast(n);
-		}
-	}
-
-	// Recomputes pre-baked groupHead and groupCount roles on history rows in one O(N) pass.
-	function syncGroups(): void {
-		var counts = {};
-		for (var i = 0; i < root.history.count; i++) {
-			var a = root.history.get(i).appName;
-			counts[a] = (counts[a] ?? 0) + 1;
-		}
-		var prev = "";
-		for (var j = 0; j < root.history.count; j++) {
-			var r = root.history.get(j);
-			var head = j === 0 || r.appName !== prev;
-			var cnt = counts[r.appName] ?? 0;
-			if (r.groupHead !== head)
-				root.history.setProperty(j, "groupHead", head);
-			if (r.groupCount !== cnt)
-				root.history.setProperty(j, "groupCount", cnt);
-			prev = r.appName;
 		}
 	}
 
@@ -408,7 +383,6 @@ Singleton {
 		root.unhold(nid);
 		root.removeFrom(root.toasts, nid);
 		root.removeFrom(root.history, nid);
-		root.syncGroups();
 		root.releaseImage(nid);
 		historySave.restart();
 	}
@@ -587,7 +561,6 @@ Singleton {
 				root.history.remove(root.historyLimit);
 				root.releaseImage(old);
 			}
-			root.syncGroups();
 			// Kept over a reload: already seen, so no toast this time.
 			if (!n.lastGeneration)
 				root.showToast(n);
