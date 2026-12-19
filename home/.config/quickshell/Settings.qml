@@ -112,7 +112,7 @@ Singleton {
 		"opacity.dim_special": { section: "appearance", sub: "Windows", label: "Backdrop dim", icon: "contrast", min: 0, max: 0.7, step: 0.05, unit: "%", keywords: "dim special overlay scrim dark", desc: "How dark the desktop gets behind panels, the power menu and special workspaces" },
 		"animation.duration": { section: "appearance", sub: "Effects", label: "Animation speed", icon: "activity", min: 100, max: 600, step: 10, unit: "ms", keywords: "animation speed duration ms snappy slow fast", desc: "Base duration for window, workspace and panel animations" },
 		"font.family": { section: "appearance", sub: "Text", label: "Shell font", icon: "type", desc: "The bar, the panels and the lock screen" },
-		"font.size": { section: "appearance", sub: "Text", label: "Shell font size", icon: "type", min: 12, max: 20, step: 1, unit: "px", keywords: "font size text scale", desc: "Base text size for the bar, launcher and drawers" },
+		"font.size": { section: "appearance", sub: "Text", label: "Shell font size", icon: "type", min: 10, max: 22, step: 1, unit: "px", keywords: "font size text scale", desc: "Base text size for the bar, launcher and drawers" },
 		"font.mono": { section: "appearance", sub: "Text", label: "Monospace font", icon: "type", desc: "Terminals, clipboard snippets and hex values" },
 		"font.ui": { section: "appearance", sub: "Text", label: "App font", icon: "type", desc: "GTK and Qt apps: the family and its size, as \"Adwaita Sans 12\"" },
 		"theme.name": { section: "appearance", sub: "Colors", label: "Theme", icon: "palette", keywords: "colors palette appearance style", desc: "The desktop's colours, apps, terminal and Neovim too" },
@@ -313,10 +313,10 @@ Singleton {
 				}, ["mode", "scale"]),
 				item({
 					id: "display:" + m.name + ":scale", name: m.name + " scale", label: "Scale",
-					value: m.scale, icon: "sliders-horizontal",
+					value: m.scale, icon: "sliders-horizontal", stepless: false, slider: true,
 					choices: validScales.map(v => Math.abs(v - m.scale) < 0.001 ? m.scale : v).concat([m.scale]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
 					customLabel: v => Math.round(v * 100) + "%",
-					customHint: "or type one: 130%",
+					customHint: "or type one: 80%, 125%",
 					custom: t => {
 						var n = Number(t.replace("%", "").replace(",", ".").trim());
 						if (t.trim() === "" || isNaN(n) || n <= 0)
@@ -452,7 +452,39 @@ Singleton {
 		apply: () => Commands.script("battery-care")
 	}] : [])
 
-	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
+	// Slider companion for font.ui ("Adwaita Sans 12") so GTK/Qt app font size can be scrubbed without typing.
+	readonly property var appFontSizeEntry: {
+		var uiFont = uiValues.find(v => v.section === "font" && v.key === "ui");
+		if (!uiFont)
+			return [];
+		var m = /^(.*?)\s+(\d+(?:\.\d+)?)$/.exec(String(uiFont.value ?? "").trim());
+		var family = m ? m[1] : "Adwaita Sans";
+		var curSize = m ? Math.round(Number(m[2])) : 12;
+		var beforeMatch = uiFont.before ? /^(.*?)\s+(\d+(?:\.\d+)?)$/.exec(String(uiFont.before).trim()) : null;
+		var beforeSize = beforeMatch ? Math.round(Number(beforeMatch[2])) : null;
+		return [{
+			id: "ui:font.ui_size", source: "ui", name: "font.ui_size", section: "appearance", sub: "Text",
+			group: groupOf("appearance", "Text"), label: "App font size", unit: "pt",
+			desc: "Text size for GTK and Qt apps (keeps " + family + ")",
+			keywords: "font size text scale gtk qt app display",
+			kind: "int", stepless: false, value: curSize, min: 8, max: 20, step: 1, icon: "type",
+			isChanged: () => beforeSize !== null && beforeSize !== curSize,
+			reset: () => {
+				if (beforeSize !== null) {
+					var restored = family + " " + beforeSize;
+					root.uiValues = root.uiValues.map(x => x.section === "font" && x.key === "ui" ? Object.assign({}, x, { value: restored }) : x);
+					uiApply.run([Commands.bin + "apply-ui", "--set=font.ui=" + restored], { key: "font.ui" });
+				}
+			},
+			apply: val => {
+				var next = family + " " + Math.round(val);
+				root.uiValues = root.uiValues.map(x => x.section === "font" && x.key === "ui" ? Object.assign({}, x, { value: next, before: x.before ?? uiFont.value }) : x);
+				uiApply.run([Commands.bin + "apply-ui", "--set=font.ui=" + next], { key: "font.ui" });
+			}
+		}];
+	}
+
+	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
 	function inputText(e: var): string { return M.inputText(e); }
 	function range(e: var): string { return M.range(e); }
@@ -465,6 +497,7 @@ Singleton {
 	function rowValue(e: var): var {
 		return {
 			kind: e.kind, value: e.value, min: e.min, max: e.max, step: e.step, stepless: !!e.stepless,
+			slider: !!e.slider, choices: e.slider ? e.choices : null,
 			changed: changed(e), swatch: M.swatch(e), display: M.display(e),
 			stepBy: delta => {
 				var next = M.stepped(e, delta);

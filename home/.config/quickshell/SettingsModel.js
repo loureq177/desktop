@@ -105,10 +105,10 @@ function displayOutput(m) {
 	return m.description ? "desc:" + m.description : m.name;
 }
 
-// Scales Hyprland takes without a warning: whole logical pixels, in 1/120 steps.
+// Scales Hyprland takes without a warning: whole logical pixels, in 1/120 steps (50%..300%).
 function scales(m) {
 	var out = [];
-	for (var lw = Math.ceil(m.width / 3); lw <= m.width; lw++) {
+	for (var lw = Math.ceil(m.width / 3); lw <= Math.floor(m.width * 2); lw++) {
 		if ((m.height * lw) % m.width === 0 && (120 * m.width) % lw === 0)
 			out.push(m.width / lw);
 	}

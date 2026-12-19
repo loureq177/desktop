@@ -350,7 +350,7 @@ def build_values(cfg):
     # The shell's smaller corners and shared bar geometry (consumed by Theme.qml and look.lua).
     element = max(6, round(cfg["rounding"]["window"] * 2 / 3))
     subtle = max(3, round(element * 0.6))
-    font_size = max(12, min(20, int(cfg["font"].get("size", 16))))
+    font_size = max(10, min(22, int(cfg["font"].get("size", 16))))
     bar_height = max(26, font_size + 14)
     derived = {
         "rounding_element": element,

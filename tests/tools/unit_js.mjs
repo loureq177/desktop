@@ -311,6 +311,9 @@ test("SettingsModel parses idle.conf, XKB layouts, and display 1/120 scales", ()
 	]);
 
 	const scales1080 = SettingsModel.scales({ width: 1920, height: 1080 });
+	assert.ok(scales1080.includes(0.5));
+	assert.ok(scales1080.includes(0.75));
+	assert.ok(scales1080.includes(0.8));
 	assert.ok(scales1080.includes(1));
 	assert.ok(scales1080.includes(1.25));
 	assert.ok(scales1080.includes(1.5));

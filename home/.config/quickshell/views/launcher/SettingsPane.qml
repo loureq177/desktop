@@ -255,6 +255,12 @@ LauncherPane {
 				Settings.resetAll();
 				return false;
 			}), { confirm: "undo all" })];
+		if (section === "displays")
+			return [Object.assign(page("Font & text size", "type", () => {
+				pane.openSection("appearance");
+				Qt.callLater(() => pane.queryRequested("font size"));
+				return false;
+			}), { chevron: true, desc: "Shell and app font size sliders" })];
 		if (section === "keyboard")
 			return [Object.assign(page("Shortcuts", "keyboard", () => {
 				Panels.open("launcher", "keys", { back: { panel: "launcher", mode: "settings", params: { section: "keyboard" } } });

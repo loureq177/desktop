@@ -205,13 +205,29 @@ SelectList {
 		readonly property bool changed: !!setting?.changed
 		readonly property bool steppable: kind === "enum" && !setting?.stepless
 		readonly property color tint: changed ? Theme.accentBlue : selected ? Theme.textMain : Theme.textDim
-		readonly property real fraction: setting && (kind === "int" || kind === "float") && setting.min !== null && setting.max !== null && setting.max > setting.min
-			? Math.max(0, Math.min(1, (Number(setting.value) - setting.min) / (setting.max - setting.min))) : -1
+		readonly property bool choiceSlider: !!setting?.slider && Array.isArray(setting?.choices) && setting.choices.length > 1
+		readonly property real fraction: {
+			if (!setting)
+				return -1;
+			if (choiceSlider) {
+				var idx = setting.choices.findIndex(c => c.value === setting.value);
+				return idx >= 0 ? idx / (setting.choices.length - 1) : 0;
+			}
+			if ((kind === "int" || kind === "float") && setting.min !== null && setting.max !== null && setting.max > setting.min)
+				return Math.max(0, Math.min(1, (Number(setting.value) - setting.min) / (setting.max - setting.min)));
+			return -1;
+		}
 
 		function scrub(x: real, w: real): void {
 			if (!setting || w <= 0)
 				return;
-			var raw = setting.min + Math.max(0, Math.min(1, x / w)) * (setting.max - setting.min);
+			var t = Math.max(0, Math.min(1, x / w));
+			if (choiceSlider) {
+				var i = Math.round(t * (setting.choices.length - 1));
+				svRoot.valueSet(setting.choices[i].value);
+				return;
+			}
+			var raw = setting.min + t * (setting.max - setting.min);
 			var step = setting.step || 1;
 			var snapped = Math.round((raw - setting.min) / step) * step + setting.min;
 			var clamped = Math.max(setting.min, Math.min(setting.max, snapped));
@@ -262,7 +278,7 @@ SelectList {
 		Item {
 			visible: svRoot.fraction >= 0
 			anchors.verticalCenter: parent.verticalCenter
-			width: 68
+			width: 96
 			height: 24
 			Level {
 				anchors.verticalCenter: parent.verticalCenter

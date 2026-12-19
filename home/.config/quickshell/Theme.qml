@@ -169,7 +169,7 @@ Singleton {
 	readonly property string fontMono: ui.font.mono
 	// Pixels, like every font size in the shell. Only the big numbers and
 	// glyphs (clock, temperature, emoji) have sizes of their own.
-	readonly property int fontSize: Math.max(12, Math.min(20, ui.font?.size ?? 16))
+	readonly property int fontSize: Math.max(10, Math.min(22, ui.font?.size ?? 16))
 	readonly property int fontSizeTiny: Math.max(10, fontSize - 4)
 	readonly property int fontSizeSmall: Math.max(11, fontSize - 2)
 	readonly property int fontSizeBar: Math.max(12, fontSize - 1)
