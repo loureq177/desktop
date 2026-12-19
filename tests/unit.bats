@@ -99,6 +99,7 @@ load helpers
 }
 
 @test "record-screen clamps camera shape proportionally and offsets top corners below the bar" {
+    need jq
     local fakebin="$BATS_TEST_TMPDIR/bin"
     mkdir -p "$fakebin" "$BATS_TEST_TMPDIR/home/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$BATS_TEST_TMPDIR/cfg/quickshell"
     cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$BATS_TEST_TMPDIR/home/.local/lib/dotfiles/capture.sh"

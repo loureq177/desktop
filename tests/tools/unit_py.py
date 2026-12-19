@@ -385,12 +385,26 @@ class TestBtAgent(unittest.TestCase):
             bt.check_pairable(FakeBus(True), "/org/bluez/hci0/dev_AA")
 
 
+def load_gi_module(test: unittest.TestCase, name: str, path: Path, reason: str):
+    # Packages like at-spi2-core ship gi/overrides/ without python-gobject, leaving
+    # an implicit PEP 420 namespace package whose `import gi` succeeds without require_version.
+    try:
+        import gi
+    except ImportError:
+        test.skipTest(reason)
+    if not hasattr(gi, "require_version"):
+        test.skipTest(reason)
+    try:
+        return load_module(name, path)
+    except (ImportError, ValueError):
+        test.skipTest(reason)
+
+
 class TestWebcamOverlay(unittest.TestCase):
     def test_edge_at_detects_edges_corners_and_center(self):
-        try:
-            cam = load_module("webcam_overlay", LIB_DIR / "webcam-overlay.py")
-        except (ImportError, ValueError):
-            self.skipTest("GTK4/GStreamer bindings not available")
+        cam = load_gi_module(
+            self, "webcam_overlay", LIB_DIR / "webcam-overlay.py", "GTK4/GStreamer bindings not available"
+        )
         Gdk = cam.Gdk
         self.assertEqual(cam.edge_at(4, 4, 300, 200), (Gdk.SurfaceEdge.NORTH_WEST, "nwse-resize"))
         self.assertEqual(cam.edge_at(296, 4, 300, 200), (Gdk.SurfaceEdge.NORTH_EAST, "nesw-resize"))
@@ -403,10 +417,9 @@ class TestWebcamOverlay(unittest.TestCase):
 
 class TestRecordPortal(unittest.TestCase):
     def test_pipeline_builder_includes_pipewire_and_optional_audio(self):
-        try:
-            rp = load_module("record_portal", LIB_DIR / "record-portal.py")
-        except (ImportError, ValueError):
-            self.skipTest("GStreamer/Gio bindings not available")
+        rp = load_gi_module(
+            self, "record_portal", LIB_DIR / "record-portal.py", "GStreamer/Gio bindings not available"
+        )
         rp.Gst.init(None)
         no_audio = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "", "x264")
         self.assertIn("pipewiresrc fd=7 path=42", no_audio)
@@ -419,10 +432,9 @@ class TestRecordPortal(unittest.TestCase):
         self.assertIn("avenc_aac", with_audio)
 
     def test_even_crop_probe_encodes_odd_dimensions_with_x264(self):
-        try:
-            rp = load_module("record_portal", LIB_DIR / "record-portal.py")
-        except (ImportError, ValueError):
-            self.skipTest("GStreamer/Gio bindings not available")
+        rp = load_gi_module(
+            self, "record_portal", LIB_DIR / "record-portal.py", "GStreamer/Gio bindings not available"
+        )
         rp.Gst.init(None)
         if rp.Gst.ElementFactory.find("x264enc") is None or rp.Gst.ElementFactory.find("videocrop") is None:
             self.skipTest("x264enc/videocrop not installed")
