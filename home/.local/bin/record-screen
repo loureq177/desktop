@@ -508,6 +508,10 @@ stop_recording() {
 
 # Live source switching while a recording is active (uses its own lock so it never collides with slurp).
 case "${1:-}" in
+-h | --help)
+    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
+    exit 0
+    ;;
 set | toggle)
     recorder_running || exit 0
     single_instance record_ctrl

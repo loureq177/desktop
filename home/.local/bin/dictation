@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+case "${1:-}" in
+-h | --help)
+    echo "usage: dictation [toggle|stop|cancel]"
+    echo "Toggle local speech-to-text dictation (onnx-asr) and insert transcribed text."
+    exit 0
+    ;;
+esac
+
 RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 PID_FILE="$RUN_DIR/dictation.pid"
 STATE_FILE="$RUN_DIR/dictation"

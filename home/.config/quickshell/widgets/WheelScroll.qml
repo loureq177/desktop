@@ -215,7 +215,7 @@ MouseArea {
 		id: glide
 		target: root.flickable
 		property: root.horizontal ? "contentX" : "contentY"
-		easing.type: Easing.OutCubic
+		easing.type: Easing.BezierSpline
 		easing.bezierCurve: Theme.easeOutQuint
 		onFinished: root.glideIndex = -1
 	}

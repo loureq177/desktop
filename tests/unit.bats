@@ -211,3 +211,12 @@ EOF
     [[ "$output" == *"⚠"* && "$output" == *"1 updated, 1 failed"* ]] || fail "missing uv warning summary:" "$output"
     [[ "$output" == *"zsh-users/zsh-autosuggestions"* && "$output" == *"1234567 → abcdef0"* ]] || fail "missing zsh detail row:" "$output"
 }
+
+@test "core CLI scripts support --help safely without side effects" {
+    local script
+    for script in sysupdate sysclean dictation record-screen screensaver network default-apps apply-ui; do
+        run "$REPO/home/.local/bin/$script" --help
+        assert_status 0
+        [[ "$output" == *"usage:"* ]] || fail "$script --help did not print usage:" "$output"
+    done
+}

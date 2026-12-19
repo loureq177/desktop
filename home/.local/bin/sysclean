@@ -8,8 +8,18 @@ source "${SELF%/*}/../lib/dotfiles/common.sh"
 AUTO=0
 ROOT=0
 case "${1:-}" in
+-h | --help)
+    echo "usage: sysclean [--auto]"
+    echo "Clean package caches, orphaned packages, Flatpak unused runtimes, old logs, and trash."
+    exit 0
+    ;;
 --auto) AUTO=1 ;;
 --root) ROOT=1 ;;
+"") ;;
+*)
+    echo "usage: sysclean [--auto]" >&2
+    exit 2
+    ;;
 esac
 
 avail_bytes() {

@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+case "${1:-}" in
+-h | --help)
+    echo "usage: sysupdate"
+    echo "Update pacman packages, local PKGBUILDs, Flatpak, firmware, zsh/nvim plugins, uv tools, and tldr."
+    exit 0
+    ;;
+"") ;;
+*)
+    echo "usage: sysupdate" >&2
+    exit 2
+    ;;
+esac
+
 source "$HOME/.local/lib/dotfiles/common.sh"
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysupdate"
