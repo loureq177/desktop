@@ -44,7 +44,7 @@ Singleton {
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
-		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock", desc: "Lock, screen off, sleep timeouts, power profile and battery care", subs: ["Timeouts", "Power", "Battery"] },
+		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock screensaver", desc: "Screensaver, lock, screen off, sleep timeouts, power profile and battery care", subs: ["Screensaver", "Timeouts", "Power", "Battery"] },
 		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors, lock screen and every Hyprland option" }
 	]
 
@@ -529,21 +529,55 @@ Singleton {
 	}]
 
 	readonly property var idleEntries: [
-		["lock_after", "Lock the screen after", "lock"],
-		["screen_off_after", "Turn the screen off after", "monitor"],
-		["sleep_battery_after", "Sleep on battery after", "battery-medium"],
-		["sleep_ac_after", "Sleep plugged in after", "plug"]
-	].filter(([key]) => root.idleDefaults[key] !== undefined).map(([key, label, icon]) => {
+		{
+			id: "pref:screensaverEnabled", source: "pref", key: "screensaverEnabled", name: "Screensaver",
+			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
+			label: "Screensaver", desc: "Start the terminal screensaver automatically when idle",
+			keywords: "screensaver idle topo ascii animation", kind: "bool", value: Prefs.values.screensaverEnabled, icon: "terminal",
+			apply: v => Prefs.set("screensaverEnabled", v), isChanged: () => Prefs.changed("screensaverEnabled"), reset: () => Prefs.reset("screensaverEnabled")
+		},
+		{
+			id: "pref:screensaverStyle", source: "pref", key: "screensaverStyle", name: "Screensaver style",
+			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
+			label: "Screensaver style", desc: "Terminal scene rendered across all monitors",
+			keywords: "screensaver style theme topo constellation cascade ascii", kind: "enum", value: Prefs.values.screensaverStyle, icon: "sparkles",
+			choices: [
+				{ label: "Topographic", value: "topo" },
+				{ label: "Orbital braille", value: "constellation" },
+				{ label: "Telemetry cascade", value: "cascade" }
+			],
+			apply: v => Prefs.set("screensaverStyle", v), isChanged: () => Prefs.changed("screensaverStyle"), reset: () => Prefs.reset("screensaverStyle")
+		},
+		{
+			id: "pref:screensaverClock", source: "pref", key: "screensaverClock", name: "Screensaver clock",
+			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
+			label: "Drifting clock HUD", desc: "Show a slow-drifting monospace clock and system telemetry card",
+			keywords: "screensaver clock hud time", kind: "bool", value: Prefs.values.screensaverClock, icon: "clock",
+			apply: v => Prefs.set("screensaverClock", v), isChanged: () => Prefs.changed("screensaverClock"), reset: () => Prefs.reset("screensaverClock")
+		},
+		{
+			id: "screensaver:preview", source: "screensaver", name: "Preview screensaver",
+			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
+			label: "Preview screensaver", desc: "Launch the screensaver now (press any key or move to wake)",
+			keywords: "screensaver preview test launch", kind: "enum", stepless: true, value: "", valueText: "Launch", icon: "eye"
+		}
+	].concat([
+		["screensaver_after", "Start screensaver after", "terminal", "Screensaver"],
+		["lock_after", "Lock the screen after", "lock", "Timeouts"],
+		["screen_off_after", "Turn the screen off after", "monitor", "Timeouts"],
+		["sleep_battery_after", "Sleep on battery after", "battery-medium", "Timeouts"],
+		["sleep_ac_after", "Sleep plugged in after", "plug", "Timeouts"]
+	].filter(([key]) => root.idleDefaults[key] !== undefined).map(([key, label, icon, sub]) => {
 		var value = root.idleSaved[key] ?? root.idleDefaults[key];
 		var times = [60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 14400];
 		return {
-			id: "idle:" + key, source: "idle", key: key, name: label, section: "idle", sub: "Timeouts", group: "Idle & sleep",
+			id: "idle:" + key, source: "idle", key: key, name: label, section: "idle", sub: sub, group: "Idle & sleep › " + sub,
 			label: label, desc: "Without input; Keep awake in Actions holds it off", keywords: "timeout suspend lock screen saver",
 			kind: "enum", value: value, icon: icon,
 			choices: times.concat(times.includes(value) ? [] : [value]).sort((a, b) => a - b).map(t => ({ label: duration(t), value: t })),
 			apply: v => root.setIdle(key, v), isChanged: () => root.idleSaved[key] !== undefined, reset: () => root.setIdle(key, root.idleDefaults[key])
 		};
-	}).concat(powerProfileEntries, Modes.batteryCareSupported ? [{
+	}), powerProfileEntries, Modes.batteryCareSupported ? [{
 		id: "power:batterycare", source: "power", name: "Battery care", section: "idle", sub: "Battery", group: "Idle & sleep › Battery",
 		label: "Battery care", desc: "Stops charging short of full to preserve battery health", keywords: "battery charge limit threshold conservation",
 		kind: "bool", value: Modes.batteryCare, icon: "battery-medium",

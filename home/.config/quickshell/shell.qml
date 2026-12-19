@@ -59,6 +59,11 @@ ShellRoot {
 
 	Osd {}
 
+	Variants {
+		model: Quickshell.screens
+		Screensaver {}
+	}
+
 	// Stops with the main thread, and systemd then restarts the shell (WatchdogSec=30).
 	Timer {
 		interval: 12000

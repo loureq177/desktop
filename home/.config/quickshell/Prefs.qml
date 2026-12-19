@@ -23,6 +23,9 @@ Singleton {
 		barTray: true,
 		barBluetooth: true,
 		quickActions: "network,bluetooth,nightlight,focus",
+		screensaverEnabled: true,
+		screensaverStyle: "topo",
+		screensaverClock: true,
 		batteryIcon: true,
 		batteryPercent: false,
 		weather: true,
@@ -89,6 +92,9 @@ Singleton {
 			property bool barTray: root.defaults.barTray
 			property bool barBluetooth: root.defaults.barBluetooth
 			property string quickActions: root.defaults.quickActions
+			property bool screensaverEnabled: root.defaults.screensaverEnabled
+			property string screensaverStyle: root.defaults.screensaverStyle
+			property bool screensaverClock: root.defaults.screensaverClock
 			property bool batteryIcon: root.defaults.batteryIcon
 			property bool batteryPercent: root.defaults.batteryPercent
 			property bool weather: root.defaults.weather

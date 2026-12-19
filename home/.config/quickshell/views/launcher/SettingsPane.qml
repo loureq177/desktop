@@ -180,6 +180,11 @@ LauncherPane {
 			list.keepIndex(() => Settings.set(e, !e.value));
 			return;
 		}
+		if (e.id === "screensaver:preview") {
+			Panels.close();
+			Panels.screensaver = true;
+			return;
+		}
 		if (e.id === "actions:customize") {
 			Panels.open("actions", "customize", {
 				back: { panel: "launcher", mode: "settings", params: { section: section || "desktop" } }

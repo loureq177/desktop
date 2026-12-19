@@ -26,7 +26,7 @@ Run the full test suite:
 
 Static tests cannot catch visual drift, QML binding loops, layout clipping, animation jank, or runtime integration bugs. Whenever running on a live Hyprland session:
 - **Hyprland (`home/.config/hypr/`)**: Reload or evaluate live (`hyprctl reload`), verify `hyprctl configerrors` is empty, and inspect real compositor state (`hyprctl binds -j`, `hyprctl clients -j`, `hyprctl monitors -j`, `hyprctl activewindow -j`).
-- **Quickshell (`home/.config/quickshell/` & `home/.config/ui/`)**: Exercise the modified panel/view/control live (e.g. `hyprctl dispatch global shell:<name>` or `qs ipc`), check `journalctl --user -u quickshell.service -n 50 --no-pager` for zero QML/JS runtime errors or binding loops, and capture/inspect a screenshot (`grim`) for visual/layout changes.
+- **Quickshell (`home/.config/quickshell/` & `home/.config/ui/`)**: Exercise the modified panel/view/control live (e.g. `hyprctl eval 'hl.dispatch(hl.dsp.global("shell:<name>"))'` or `qs ipc call <target> <fn>`), check `journalctl --user -u quickshell.service -n 50 --no-pager` for zero QML/JS runtime errors or binding loops, and capture/inspect a screenshot (`grim`) for visual/layout changes.
 - **CLI & Services (`home/.local/bin/`, `home/.config/systemd/user/`)**: Execute the changed command end-to-end (using isolated `XDG_*`/`TMPDIR` paths for mutating scripts when appropriate) and check `systemctl --user list-units --failed` is clean.
 - **Leave the session clean**: Close any panels/windows opened during testing and restore temporary settings before finishing.
 

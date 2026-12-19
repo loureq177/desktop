@@ -1,6 +1,7 @@
 pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
+import Quickshell.Io
 import QtQuick
 
 // At most one panel on screen; a click outside, another bar module or a key that
@@ -23,10 +24,12 @@ Singleton {
 	property string osdScreen: ""
 	// The screen whose bar is back over a fullscreen window (hyprland/binds.lua), until left.
 	property string peekScreen: ""
-	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
+	// Fullscreen terminal-style screensaver overlay across all monitors.
+	property bool screensaver: false
+	// Adaptive shared wall clock: 1 Hz only while seconds, Focus countdown, or screensaver are active;
 	// otherwise sleeps cleanly to the next whole minute (or scheduled night-light ramp).
 	property date now: new Date()
-	readonly property bool fastClock: Prefs.values.clockSeconds || Modes.focusUntil > 0
+	readonly property bool fastClock: Prefs.values.clockSeconds || Modes.focusUntil > 0 || root.screensaver
 
 	function scheduleClock(): void {
 		var t = new Date();
@@ -140,6 +143,39 @@ Singleton {
 				else
 					root.toggle(...modelData.split("-"));
 			}
+		}
+	}
+
+	IpcHandler {
+		target: "screensaver"
+
+		function start(): void {
+			root.close();
+			root.screensaver = true;
+		}
+
+		function idleStart(): void {
+			if (!Prefs.values.screensaverEnabled)
+				return;
+			root.close();
+			root.screensaver = true;
+		}
+
+		function stop(): void {
+			root.screensaver = false;
+		}
+
+		function toggle(): void {
+			if (root.screensaver) {
+				root.screensaver = false;
+			} else {
+				root.close();
+				root.screensaver = true;
+			}
+		}
+
+		function status(): string {
+			return root.screensaver ? "active" : "inactive";
 		}
 	}
 }

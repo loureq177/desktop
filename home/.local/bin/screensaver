@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Control the Quickshell terminal screensaver via IPC.
+set -euo pipefail
+
+cmd="${1:-toggle}"
+
+case "$cmd" in
+-h | --help)
+    echo "usage: screensaver [start|idle-start|stop|toggle|status]"
+    exit 0
+    ;;
+start | idle-start)
+    # Never layer over the lock screen.
+    if pidof hyprlock >/dev/null 2>&1; then
+        exit 0
+    fi
+    if [[ "$cmd" == idle-start ]]; then
+        qs ipc call screensaver idleStart >/dev/null 2>&1 || true
+    else
+        qs ipc call screensaver start >/dev/null 2>&1
+    fi
+    ;;
+stop)
+    qs ipc call screensaver stop >/dev/null 2>&1 || true
+    ;;
+toggle)
+    if pidof hyprlock >/dev/null 2>&1; then
+        exit 0
+    fi
+    qs ipc call screensaver toggle >/dev/null 2>&1
+    ;;
+status)
+    qs ipc call screensaver status 2>/dev/null || echo "inactive"
+    ;;
+*)
+    echo "usage: screensaver [start|idle-start|stop|toggle|status]" >&2
+    exit 2
+    ;;
+esac
