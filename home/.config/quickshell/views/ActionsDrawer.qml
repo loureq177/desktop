@@ -11,25 +11,111 @@ Drawer {
 	id: win
 
 	name: "actions"
-	// "main", or the page of the volume or of one tile ("sound", "network", "bluetooth", "nightlight", "focus", "record").
+	// "main", or a subview ("sound", "network", "bluetooth", "nightlight", "focus", "record", "customize").
 	property string subView: "main"
 	property string prevSubView: "main"
-	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
+	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage, customize: customizePage })
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
+
+	// Available Quick Actions tiles; active subset & order come from Prefs.quickActionIds.
+	readonly property var tileCatalog: [
+		{
+			id: "network", key: "W", title: "Network", page: "network",
+			icon: System.wiredUp && !System.wifiUp ? "ethernet-port" : !System.wifiUp ? "wifi-off" : System.wifiSignal >= 0 ? System.signalIcon(System.wifiSignal) : "wifi",
+			subtitle: System.wiredUp && !System.wifiUp ? "Ethernet" : System.wifiStatus,
+			active: System.online || System.wifiOn, tint: Theme.accentBlue,
+			toggle: () => System.toggleWifi()
+		},
+		{
+			id: "bluetooth", key: "B", title: "Bluetooth", page: "bluetooth",
+			icon: System.btIcon, subtitle: System.btStatus,
+			active: System.btEnabled, tint: Theme.accentBlue,
+			toggle: () => System.toggleBt()
+		},
+		{
+			id: "nightlight", key: "N", title: "Night light", page: "nightlight",
+			icon: "moon", subtitle: Modes.nightLight ? Modes.nightLightStrength + "%" : "",
+			active: Modes.nightLight, tint: Theme.warning,
+			toggle: () => Modes.toggleNightLight()
+		},
+		{
+			id: "focus", key: "F", title: "Focus", page: "focus",
+			icon: Modes.focus ? "bell-off" : "bell",
+			subtitle: Modes.focusUntil > 0 ? "Until " + Modes.clockText(Modes.focusUntil) : !Modes.focus && Modes.sharing ? "Screen shared" : "",
+			active: Modes.focus, tint: Theme.warning,
+			toggle: () => { Modes.focus = !Modes.focus; }
+		},
+		{
+			id: "awake", key: "K", title: "Keep awake", page: "",
+			icon: "coffee", subtitle: Modes.awake ? "Active" : "",
+			active: Modes.awake, tint: Theme.accentBlue,
+			toggle: () => Commands.run("awake")
+		},
+		{
+			id: "record", key: "R", title: Modes.recording ? "Recording" : "Record", page: "record",
+			icon: Modes.recording ? "circle-stop" : "video", subtitle: Modes.recording ? "Active" : "",
+			active: Modes.recording, tint: Theme.critical,
+			toggle: () => Modes.recording ? Modes.stopRecording() : Modes.startRecording()
+		},
+		{
+			id: "screenshot", key: "P", title: "Screenshot", page: "",
+			icon: "camera", subtitle: "",
+			active: false, tint: Theme.accentBlue,
+			toggle: () => Commands.run("screenshot")
+		},
+		{
+			id: "ocr", key: "C", title: "OCR", page: "",
+			icon: "scan-text", subtitle: "",
+			active: false, tint: Theme.accentBlue,
+			toggle: () => Commands.run("ocr")
+		},
+		{
+			id: "picker", key: "I", title: "Color picker", page: "",
+			icon: "pipette", subtitle: "",
+			active: false, tint: Theme.accentBlue,
+			toggle: () => Commands.run("picker")
+		},
+		{
+			id: "dictation", key: "V", title: "Dictation", page: "",
+			icon: "audio-lines", subtitle: Modes.dictation !== "" ? "Listening" : "",
+			active: Modes.dictation !== "", tint: Theme.critical,
+			toggle: () => Commands.run("dictation")
+		}
+	].concat(Modes.batteryCareSupported ? [{
+		id: "batterycare", key: "E", title: "Battery care", page: "",
+		icon: "battery-medium", subtitle: Modes.batteryCare ? "Limit active" : "",
+		active: Modes.batteryCare, tint: Theme.accentGreen,
+		toggle: () => Commands.script("battery-care")
+	}] : [])
+
+	readonly property var activeTileSpecs: {
+		var byId = {};
+		for (const item of tileCatalog)
+			byId[item.id] = item;
+		var chosen = Prefs.quickActionIds.map(id => byId[id]).filter(x => x);
+		return chosen.length > 0 ? chosen : tileCatalog.slice(0, 4);
+	}
+	readonly property bool hasRecordTile: activeTileSpecs.some(t => t.id === "record")
+	readonly property bool hasAwakeTile: activeTileSpecs.some(t => t.id === "awake")
 
 	// The keyboard's place: a slider's row, or a row and column of the tiles.
 	property int navRow: 0
 	property int navCol: 0
 	readonly property var sliders: Brightness.percent >= 0 ? [volRow, briRow] : [volRow]
-	readonly property var tiles: [wifiTile, btTile, nightTile, focusTile]
-	readonly property int rowCount: sliders.length + 2
+	readonly property int rowCount: sliders.length + Math.ceil(activeTileSpecs.length / 2)
 
 	function tileAt(r: int, c: int): Item {
-		return r < sliders.length ? null : tiles[(r - sliders.length) * 2 + c] ?? null;
+		if (r < sliders.length)
+			return null;
+		var i = (r - sliders.length) * 2 + c;
+		if (i < 0 || i >= tileRepeater.count)
+			return null;
+		return tileRepeater.itemAt(i);
 	}
 
-	function selectTile(tile: Item): void {
-		var i = tiles.indexOf(tile);
+	function selectTileIndex(i: int): void {
+		if (i < 0)
+			return;
 		navRow = sliders.length + Math.floor(i / 2);
 		navCol = i % 2;
 	}
@@ -40,8 +126,14 @@ Drawer {
 			Audio.setVolume(Audio.volume + 2 * delta);
 		else if (navRow < sliders.length)
 			Brightness.setPercent(Brightness.percent + 5 * delta);
-		else
-			navCol = delta > 0 ? 1 : 0;
+		else {
+			var rowStart = (navRow - sliders.length) * 2;
+			var rowCols = Math.min(2, activeTileSpecs.length - rowStart);
+			if (rowCols > 1)
+				navCol = delta > 0 ? 1 : 0;
+			else
+				navCol = 0;
+		}
 	}
 
 	onOpened: mode => {
@@ -124,21 +216,19 @@ Drawer {
 		}
 	}
 
-	// A switch, a page, or both: the badge flips the switch, the rest opens the page;
-	// `command` fills it in from Commands.
+	// A switch, a page, or both: the badge flips the switch, the rest opens the page.
 	component Tile: Rectangle {
 		id: tile
 
-		property string command: ""
-		readonly property var cmd: Commands.get(command)
+		property int tileIndex: -1
 		property string key: ""
-		property string title: cmd?.name ?? ""
+		property string title: ""
 		property string subtitle: ""
-		property string icon: cmd?.icon ?? ""
-		property bool active: cmd?.active ?? false
-		property color tint: cmd?.tint ?? Theme.accentBlue
+		property string icon: ""
+		property bool active: false
+		property color tint: Theme.accentBlue
 		property string page: ""
-		property var toggle: cmd?.run ?? null
+		property var toggle: null
 		readonly property bool switchable: page !== "" && toggle !== null
 		readonly property bool selected: win.tileAt(win.navRow, win.navCol) === tile
 		readonly property bool badgeHovered: badgeArea.containsMouse
@@ -146,7 +236,7 @@ Drawer {
 		function open(): void {
 			if (page !== "")
 				win.subView = page;
-			else
+			else if (toggle)
 				toggle();
 		}
 
@@ -173,7 +263,7 @@ Drawer {
 		}
 
 		HoverSelect {
-			onSelected: win.selectTile(tile)
+			onSelected: win.selectTileIndex(tile.tileIndex)
 		}
 
 		Press {
@@ -187,7 +277,7 @@ Drawer {
 			cursorShape: Qt.PointingHandCursor
 			onPressed: tilePress.restart()
 			onClicked: {
-				win.selectTile(tile);
+				win.selectTileIndex(tile.tileIndex);
 				tile.open();
 			}
 		}
@@ -227,7 +317,7 @@ Drawer {
 					cursorShape: Qt.PointingHandCursor
 					onPressed: tilePress.restart()
 					onClicked: {
-						win.selectTile(tile);
+						win.selectTileIndex(tile.tileIndex);
 						tile.flip();
 					}
 				}
@@ -335,19 +425,21 @@ Drawer {
 					briRow.pageRequested();
 					break;
 				}
-				if (event.key === awakeChip.key.charCodeAt(0)) {
+				if (awakeChip.visible && event.key === awakeChip.key.charCodeAt(0)) {
 					awakeChip.run();
 					break;
 				}
-				if (event.key === recordChip.key.charCodeAt(0)) {
+				if (recordChip.visible && event.key === recordChip.key.charCodeAt(0)) {
 					(event.modifiers & Qt.ShiftModifier) ? (Modes.recording ? Modes.stopRecording() : Modes.startRecording()) : recordChip.run();
 					break;
 				}
-				tile = win.tiles.find(t => t.key !== "" && event.key === t.key.charCodeAt(0));
-				if (!tile)
+				var matchIdx = win.activeTileSpecs.findIndex(s => s.key !== "" && event.key === s.key.charCodeAt(0));
+				if (matchIdx < 0)
 					return;
-				win.selectTile(tile);
-				(event.modifiers & Qt.ShiftModifier) ? tile.flip() : tile.open();
+				win.selectTileIndex(matchIdx);
+				var matchedTile = tileRepeater.itemAt(matchIdx);
+				if (matchedTile)
+					(event.modifiers & Qt.ShiftModifier) ? matchedTile.flip() : matchedTile.open();
 			}
 			event.accepted = true;
 		}
@@ -381,6 +473,7 @@ Drawer {
 
 			Status {
 				id: recordChip
+				visible: !win.hasRecordTile
 				active: Modes.recording
 				tone: Theme.critical
 				run: () => { win.subView = "record"; }
@@ -403,6 +496,7 @@ Drawer {
 
 			Status {
 				id: awakeChip
+				visible: !win.hasAwakeTile
 				readonly property var cmd: Commands.get("awake")
 				active: cmd?.active ?? false
 				run: () => cmd?.run()
@@ -420,6 +514,12 @@ Drawer {
 					font.pixelSize: Theme.fontSizeSmall
 					font.bold: true
 				}
+			}
+
+			IconButton {
+				icon: "sliders-horizontal"
+				iconSize: 15
+				onClicked: win.subView = "customize"
 			}
 		}
 
@@ -467,44 +567,23 @@ Drawer {
 			columnSpacing: 8
 			rowSpacing: 8
 
-			Tile {
-				id: wifiTile
-				key: "W"
-				title: "Network"
-				icon: System.wiredUp && !System.wifiUp ? "ethernet-port" : !System.wifiUp ? "wifi-off" : System.wifiSignal >= 0 ? System.signalIcon(System.wifiSignal) : "wifi"
-				subtitle: System.wiredUp && !System.wifiUp ? "Ethernet" : System.wifiStatus
-				active: System.online || System.wifiOn
-				page: "network"
-				toggle: () => System.toggleWifi()
-			}
+			Repeater {
+				id: tileRepeater
+				model: win.activeTileSpecs
 
-			Tile {
-				id: btTile
-				key: "B"
-				title: "Bluetooth"
-				icon: System.btIcon
-				subtitle: System.btStatus
-				active: System.btEnabled
-				page: "bluetooth"
-				toggle: () => System.toggleBt()
-			}
-
-			Tile {
-				id: nightTile
-				key: "N"
-				command: "nightlight"
-				subtitle: active ? Modes.nightLightStrength + "%" : ""
-				page: "nightlight"
-			}
-
-			Tile {
-				id: focusTile
-				key: "F"
-				command: "dnd"
-				icon: active ? "bell-off" : "bell"
-				subtitle: Modes.focusUntil > 0 ? "Until " + Modes.clockText(Modes.focusUntil)
-					: !active && Modes.sharing ? "Screen shared" : ""
-				page: "focus"
+				delegate: Tile {
+					required property var modelData
+					required property int index
+					tileIndex: index
+					key: modelData.key
+					title: modelData.title
+					icon: modelData.icon
+					subtitle: modelData.subtitle
+					active: modelData.active
+					tint: modelData.tint
+					page: modelData.page
+					toggle: modelData.toggle
+				}
 			}
 		}
 	}
@@ -589,6 +668,14 @@ Drawer {
 		id: recordPage
 		anchors.fill: parent
 		visible: win.subView === "record"
+		onBackRequested: win.subView = "main"
+	}
+
+	CustomizeActionsSubView {
+		id: customizePage
+		catalog: win.tileCatalog
+		anchors.fill: parent
+		visible: win.subView === "customize"
 		onBackRequested: win.subView = "main"
 	}
 	}

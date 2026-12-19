@@ -39,7 +39,7 @@ Singleton {
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position clock focus record", desc: "Bar layout and position, clock, weather, night light, focus and recording", subs: ["Bar", "Clock", "Weather", "Night light", "Focus", "Recording"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record", desc: "Bar layout and position, quick actions, clock, weather, night light, focus and recording", subs: ["Bar", "Quick actions", "Clock", "Weather", "Night light", "Focus", "Recording"] },
 		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
@@ -439,6 +439,16 @@ Singleton {
 			apply: apply, isChanged: () => value !== defVal, reset: resetFn
 		});
 		return [
+			{
+				id: "actions:customize", source: "pref", name: "Customize quick actions", section: "desktop", sub: "Quick actions",
+				group: "Desktop › Quick actions", label: "Quick action tiles", icon: "sliders-horizontal",
+				desc: "Choose which tiles appear in Actions and reorder them",
+				keywords: "quick actions tiles reorder customize panel",
+				kind: "enum", stepless: true, value: "",
+				valueText: Prefs.quickActionIds.length + " tiles",
+				isChanged: () => Prefs.changed("quickActions"),
+				reset: () => Prefs.reset("quickActions")
+			},
 			night("on", "Turns on at", "sunset", halfHours(16, 23), Modes.nightStart, Modes.defaultNightStart,
 				v => Modes.setSchedule(v, Modes.dayStart), () => Modes.setSchedule(Modes.defaultNightStart, Modes.dayStart)),
 			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, Modes.defaultDayStart,

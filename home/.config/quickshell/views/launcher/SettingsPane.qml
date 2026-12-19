@@ -180,6 +180,12 @@ LauncherPane {
 			list.keepIndex(() => Settings.set(e, !e.value));
 			return;
 		}
+		if (e.id === "actions:customize") {
+			Panels.open("actions", "customize", {
+				back: { panel: "launcher", mode: "settings", params: { section: section || "desktop" } }
+			});
+			return;
+		}
 		if (e.name === "theme.name" || e.id === "wallpaper" || e.name === "colors.accent_blue" || e.name === "colors.accent_purple") {
 			var lookMode = e.id === "wallpaper" ? "wallpaper"
 				: e.name === "colors.accent_blue" ? "accent"

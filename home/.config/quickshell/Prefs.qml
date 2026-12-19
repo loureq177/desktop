@@ -22,6 +22,7 @@ Singleton {
 		barSpecials: true,
 		barTray: true,
 		barBluetooth: true,
+		quickActions: "network,bluetooth,nightlight,focus",
 		batteryIcon: true,
 		batteryPercent: false,
 		weather: true,
@@ -87,6 +88,7 @@ Singleton {
 			property bool barSpecials: root.defaults.barSpecials
 			property bool barTray: root.defaults.barTray
 			property bool barBluetooth: root.defaults.barBluetooth
+			property string quickActions: root.defaults.quickActions
 			property bool batteryIcon: root.defaults.batteryIcon
 			property bool batteryPercent: root.defaults.batteryPercent
 			property bool weather: root.defaults.weather
@@ -111,6 +113,11 @@ Singleton {
 			adapter.batteryIcon = true;
 			prefsFile.writeAdapter();
 		}
+	}
+
+	readonly property var quickActionIds: {
+		var ids = String(adapter.quickActions || "").split(",").map(s => s.trim()).filter(s => s !== "");
+		return ids.length > 0 ? ids : root.defaults.quickActions.split(",");
 	}
 
 	// --- Special workspaces (apps.json from apply-apps) ----------------------
