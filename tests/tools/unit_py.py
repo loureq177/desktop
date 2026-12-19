@@ -472,5 +472,89 @@ class TestRecordPortal(unittest.TestCase):
             self.assertTrue(out.exists() and out.stat().st_size > 0)
 
 
+class TestCloudDrive(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cd = load_module("cloud_drive", BIN_DIR / "cloud-drive")
+
+    def test_google_credentials_json_and_validation(self):
+        with tempfile.TemporaryDirectory(prefix="test-cloud-") as td:
+            p = Path(td) / "client_secret.json"
+            p.write_text(
+                json.dumps(
+                    {
+                        "installed": {
+                            "client_id": "123456-abc9xyz.apps.googleusercontent.com",
+                            "client_secret": "GOCSPX-secretValue123",
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                self.cd.parse_google_credentials_json(p),
+                ("123456-abc9xyz.apps.googleusercontent.com", "GOCSPX-secretValue123"),
+            )
+            bad = Path(td) / "bad.json"
+            bad.write_text('{"installed": {"client_id": "nope", "client_secret": ""}}', encoding="utf-8")
+            self.assertIsNone(self.cd.parse_google_credentials_json(bad))
+            self.assertIsNone(self.cd.parse_google_credentials_json(Path(td) / "missing.json"))
+
+        self.assertIsNone(
+            self.cd.validate_google_credentials(
+                "123456-abc9xyz.apps.googleusercontent.com",
+                "GOCSPX-secretValue123",
+            )
+        )
+        self.assertIsNotNone(self.cd.validate_google_credentials("bad-id", "GOCSPX-123"))
+        self.assertIsNotNone(
+            self.cd.validate_google_credentials("123456-abc9xyz.apps.googleusercontent.com", "has space")
+        )
+
+    def test_nextcloud_webdav_url(self):
+        self.assertEqual(
+            self.cd.nextcloud_webdav_url("cloud.example.com", "alice"),
+            "https://cloud.example.com/remote.php/dav/files/alice/",
+        )
+        self.assertEqual(
+            self.cd.nextcloud_webdav_url("https://cloud.example.com/", "alice"),
+            "https://cloud.example.com/remote.php/dav/files/alice/",
+        )
+        self.assertEqual(
+            self.cd.nextcloud_webdav_url("https://dav.example.com/dav/personal", "alice"),
+            "https://dav.example.com/dav/personal/",
+        )
+
+    def test_alias_resolution_shared_client_and_save_client(self):
+        cfg = {
+            "gdrive": {"type": "drive"},
+            "Cloud": {"type": "alias", "remote": "gdrive:Docs"},
+            "own": {"type": "drive", "client_id": "1-a.apps.googleusercontent.com", "client_secret": "GOCSPX-x"},
+        }
+        self.assertEqual(self.cd.base_of("Cloud", cfg), "gdrive")
+        self.assertTrue(self.cd.shared_client("Cloud", cfg))
+        self.assertFalse(self.cd.shared_client("own", cfg))
+        with tempfile.TemporaryDirectory(prefix="test-cloud-client-") as td:
+            cf = Path(td) / "google-client"
+            self.assertEqual(self.cd.own_client(cfg, cf), ("1-a.apps.googleusercontent.com", "GOCSPX-x"))
+            self.cd.save_client("2-b.apps.googleusercontent.com", "GOCSPX-y", cf)
+            self.assertEqual(self.cd.own_client({}, cf), ("2-b.apps.googleusercontent.com", "GOCSPX-y"))
+            self.assertEqual(cf.stat().st_mode & 0o777, 0o600)
+
+    def test_bad_name_checks_characters_and_nonempty_folder(self):
+        with tempfile.TemporaryDirectory(prefix="test-cloud-home-") as td:
+            home = Path(td)
+            (home / "Occupied").mkdir()
+            (home / "Occupied" / "file.txt").write_text("hi", encoding="utf-8")
+            (home / "Empty").mkdir()
+            (home / "RegularFile").write_text("hi", encoding="utf-8")
+            with mock.patch.object(self.cd, "systemctl", return_value=False):
+                self.assertIsNotNone(self.cd.bad_name("bad name", {}, home))
+                self.assertIsNotNone(self.cd.bad_name("Occupied", {}, home))
+                self.assertIsNotNone(self.cd.bad_name("RegularFile", {}, home))
+                self.assertIsNone(self.cd.bad_name("Empty", {}, home))
+                self.assertIsNone(self.cd.bad_name("GoogleDrive", {}, home))
+
+
 if __name__ == "__main__":
     unittest.main()

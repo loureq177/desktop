@@ -51,6 +51,10 @@ compromise on functionality.
   undone in one place
 - **LocalSend** for files to and from the phone: started from the launcher, in
   the tray while it runs
+- **Cloud drive** (`cloud-drive add`, or `/Cloud drive` in the launcher): mounts
+  Google Drive, OneDrive, Dropbox, Nextcloud/WebDAV, Proton Drive, or any
+  `rclone` remote as `~/Folder` via `cloud-drive@.service`, with a guided
+  personal OAuth walkthrough for Google Drive
 - **Keys** under `SUPER + /`: searchable cheatsheet of every bind and shell key
 - `sysupdate` and `sysclean` scripts for system maintenance
 - A notification when the system runs out of RAM and kills an app

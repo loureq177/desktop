@@ -77,8 +77,10 @@ wl-clip-persist
 wl-clipboard
 wtype
 
-# The desktop's own applications; fuse2 runs AppImages (SKLauncher)
+# The desktop's own applications; fuse2 runs AppImages (SKLauncher), fuse3 + rclone mount cloud drives
 fuse2
+fuse3
+rclone
 ghostty
 gnome-calculator
 gnome-clocks

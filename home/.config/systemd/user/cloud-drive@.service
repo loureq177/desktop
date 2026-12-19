@@ -1,0 +1,26 @@
+# ~/NAME: rclone remote NAME mounted as a folder (managed by cloud-drive).
+[Unit]
+Description=Cloud drive %i in ~/%i
+After=network-online.target
+Wants=network-online.target
+PartOf=hyprland-session.target
+
+[Service]
+Type=notify
+ExecStartPre=/usr/bin/mkdir -p %h/%i
+# Opened files are cached locally (up to 10 GB) so they open fast and work offline;
+# saves upload within 2 s and remote changes appear within 30 s.
+ExecStart=/usr/bin/rclone mount %i: %h/%i \
+    --vfs-cache-mode full \
+    --vfs-cache-max-size 10G \
+    --vfs-cache-max-age 8760h \
+    --vfs-write-back 2s \
+    --dir-cache-time 1000h \
+    --poll-interval 30s
+ExecStartPost=-/usr/bin/sh -c 'find "%h/%i" -mindepth 1 -maxdepth 2 >/dev/null 2>&1 &'
+ExecStop=/usr/bin/fusermount3 -uz %h/%i
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=hyprland-session.target
