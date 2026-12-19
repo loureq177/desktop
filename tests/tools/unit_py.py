@@ -410,11 +410,54 @@ class TestRecordPortal(unittest.TestCase):
         rp.Gst.init(None)
         no_audio = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "", "x264")
         self.assertIn("pipewiresrc fd=7 path=42", no_audio)
+        self.assertIn("videocrop name=evencrop", no_audio)
         self.assertIn("x264enc", no_audio)
         self.assertNotIn("pulsesrc", no_audio)
         with_audio = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "record_mix.monitor", "x264")
         self.assertIn('pulsesrc device="record_mix.monitor"', with_audio)
+        self.assertIn("audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2", with_audio)
         self.assertIn("avenc_aac", with_audio)
+
+    def test_even_crop_probe_encodes_odd_dimensions_with_x264(self):
+        try:
+            rp = load_module("record_portal", LIB_DIR / "record-portal.py")
+        except (ImportError, ValueError):
+            self.skipTest("GStreamer/Gio bindings not available")
+        rp.Gst.init(None)
+        if rp.Gst.ElementFactory.find("x264enc") is None or rp.Gst.ElementFactory.find("videocrop") is None:
+            self.skipTest("x264enc/videocrop not installed")
+        with tempfile.TemporaryDirectory(prefix="test-rec-portal-") as td:
+            out = Path(td) / "odd.mp4"
+            desc = (
+                "videotestsrc num-buffers=10 ! video/x-raw,format=BGRx,width=321,height=243,framerate=30/1 "
+                "! videocrop name=evencrop ! videoconvert ! video/x-raw,format=I420 "
+                "! x264enc speed-preset=ultrafast tune=zerolatency ! h264parse ! queue ! mux. "
+                f'mp4mux name=mux faststart=true ! filesink location="{out}"'
+            )
+            pipeline = rp.Gst.parse_launch(desc)
+            assert isinstance(pipeline, rp.Gst.Pipeline)
+            rp.attach_even_crop_probe(pipeline)
+            loop = rp.GLib.MainLoop()
+            errors: list[str] = []
+
+            def on_msg(_bus, msg):
+                if msg.type == rp.Gst.MessageType.EOS:
+                    loop.quit()
+                elif msg.type == rp.Gst.MessageType.ERROR:
+                    err, _dbg = msg.parse_error()
+                    errors.append(str(err))
+                    loop.quit()
+
+            bus = pipeline.get_bus()
+            assert bus is not None
+            bus.add_signal_watch()
+            bus.connect("message", on_msg)
+            self.assertNotEqual(pipeline.set_state(rp.Gst.State.PLAYING), rp.Gst.StateChangeReturn.FAILURE)
+            loop.run()
+            bus.remove_signal_watch()
+            pipeline.set_state(rp.Gst.State.NULL)
+            self.assertEqual(errors, [])
+            self.assertTrue(out.exists() and out.stat().st_size > 0)
 
 
 if __name__ == "__main__":

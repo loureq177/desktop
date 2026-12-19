@@ -16,6 +16,7 @@ OVERLAY_ANS_FILE="$RUN_DIR/record_overlay_ans"
 CAM_SAVED_FILE="$RUN_DIR/record_cam_saved"
 CAM_SPAWN_FILE="$RUN_DIR/recording_webcam_spawn"
 PORTAL_READY_FILE="$RUN_DIR/record_portal_ready"
+PORTAL_LOG_FILE="$RUN_DIR/record_portal.log"
 
 CAM_PID_FILE="$RUN_DIR/recording_webcam.pid"
 MIX_MODULE_FILE="$RUN_DIR/recording_mix_module"
@@ -608,7 +609,7 @@ trap 'exit 143' INT TERM
 # --- Custom mode: PipeWire portal capture (window, workspace, region, or monitor) ---
 if [[ "$MODE" == custom ]]; then
     FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
-    rm -f "$PORTAL_READY_FILE"
+    rm -f "$PORTAL_READY_FILE" "$PORTAL_LOG_FILE"
     PORTAL_ENC="x264"
     [[ "$(primary_gpu_driver)" == */nvidia ]] && PORTAL_ENC="nvenc"
 
@@ -617,7 +618,7 @@ if [[ "$MODE" == custom ]]; then
         --audio-source "record_mix.monitor" \
         --encoder "$PORTAL_ENC" \
         --ready-file "$PORTAL_READY_FILE" \
-        --wait-go 200>&- >/dev/null 2>&1 &
+        --wait-go 200>&- >"$PORTAL_LOG_FILE" 2>&1 &
     PORTAL_PID=$!
 
     # Wait for user to pick a source in hyprland-share-picker (or cancel).
@@ -626,7 +627,17 @@ if [[ "$MODE" == custom ]]; then
             break
         fi
         if ! kill -0 "$PORTAL_PID" 2>/dev/null; then
-            exit 0
+            portal_rc=0
+            wait "$PORTAL_PID" || portal_rc=$?
+            PORTAL_PID=""
+            # Exit code 3 = user cancelled the portal share picker.
+            if ((portal_rc == 0 || portal_rc == 3)); then
+                exit 0
+            fi
+            err_msg=$(tail -n 1 "$PORTAL_LOG_FILE" 2>/dev/null || true)
+            play_sound dialog-warning
+            notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${err_msg:-Portal share picker failed (exit $portal_rc)}" 2>/dev/null || true
+            exit 1
         fi
         sleep 0.05
     done
@@ -640,30 +651,76 @@ if [[ "$MODE" == custom ]]; then
         echo "$MIX_MOD" >"$MIX_MODULE_FILE"
         $AUDIO && set_desktop_audio on
         $MIC && set_mic_audio on
+        for _ in $(seq 1 20); do
+            grep -q 'record_mix\.monitor' < <(pactl list short sources 2>/dev/null) && break
+            sleep 0.05
+        done
     fi
 
     printf '%s\nportal\n' "$FILE" >"$STATUS_FILE"
     echo "$PORTAL_PID" >"$REC_PID_FILE"
     exec 200>&-
-    disown "$PORTAL_PID" 2>/dev/null || true
 
     kill -USR1 "$PORTAL_PID" 2>/dev/null || true
-    for _ in $(seq 1 40); do
-        if [[ -s "$PORTAL_READY_FILE" ]] && grep -q '^STARTED$' "$PORTAL_READY_FILE" 2>/dev/null; then
-            break
+    portal_err=""
+    for _ in $(seq 1 80); do
+        if [[ -s "$PORTAL_READY_FILE" ]]; then
+            state_line=$(head -n 1 "$PORTAL_READY_FILE" 2>/dev/null || true)
+            if [[ "$state_line" == "STARTED" ]]; then
+                break
+            elif [[ "$state_line" == ERROR:* ]]; then
+                portal_err="${state_line#ERROR:}"
+                break
+            fi
         fi
         kill -0 "$PORTAL_PID" 2>/dev/null || break
         sleep 0.05
     done
     rm -f "$PORTAL_READY_FILE"
 
-    if ! kill -0 "$PORTAL_PID" 2>/dev/null; then
+    if [[ -n "$portal_err" ]] || ! kill -0 "$PORTAL_PID" 2>/dev/null; then
+        [[ -n "$portal_err" ]] || portal_err=$(tail -n 1 "$PORTAL_LOG_FILE" 2>/dev/null || true)
         play_sound dialog-warning
-        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "Portal recorder exited right after starting" 2>/dev/null || true
+        notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording failed" "${portal_err:-Portal recorder exited right after starting}" 2>/dev/null || true
         exit 1
     fi
+
     write_state
     STARTED=true
+    # Clean up state and notify if the portal stream ends on its own (e.g. recorded window closed).
+    (
+        trap - EXIT INT TERM
+        while kill -0 "$PORTAL_PID" 2>/dev/null; do
+            sleep 0.5
+        done
+        if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$PORTAL_PID" ]]; then
+            rm -f "$REC_PID_FILE" "$STATUS_FILE"
+            cleanup_extras
+            if [[ -s "$FILE" ]]; then
+                action=$(notify-send \
+                    --app-name "Screen recording" \
+                    -t 8000 \
+                    -i "camera-video" \
+                    -A "default=Play" \
+                    "Recording saved" \
+                    "$FILE" 2>/dev/null || true)
+                if [[ "$action" == "default" ]]; then
+                    if command -v showtime >/dev/null 2>&1; then
+                        showtime "$FILE" >/dev/null 2>&1 &
+                        disown
+                    else
+                        xdg-open "$FILE" >/dev/null 2>&1 &
+                        disown
+                    fi
+                fi
+            else
+                play_sound dialog-warning
+                notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "Portal stream ended before saving" 2>/dev/null || true
+            fi
+        fi
+    ) 200>&- >/dev/null 2>&1 &
+    disown
+    disown "$PORTAL_PID" 2>/dev/null || true
     exit 0
 fi
 

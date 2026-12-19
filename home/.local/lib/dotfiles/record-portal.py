@@ -41,6 +41,7 @@ def portal_call(
     method: str,
     params: GLib.Variant,
     token: str,
+    timeout_ms: int = 0,
 ) -> tuple[int, dict[str, object]]:
     """Invoke a portal method and wait for its Request::Response signal."""
     loop = GLib.MainLoop()
@@ -65,9 +66,18 @@ def portal_call(
         "Response",
         req_path,
         None,
-        Gio.DBusSignalFlags.NO_MATCH_RULE,
+        Gio.DBusSignalFlags.NONE,
         on_response,
     )
+    timeout_id = 0
+    if timeout_ms > 0:
+        def on_timeout() -> bool:
+            nonlocal timeout_id
+            timeout_id = 0
+            loop.quit()
+            return False
+
+        timeout_id = GLib.timeout_add(timeout_ms, on_timeout)
     try:
         bus.call_sync(
             PORTAL_BUS,
@@ -80,8 +90,11 @@ def portal_call(
             10000,
             None,
         )
-        loop.run()
+        if not result:
+            loop.run()
     finally:
+        if timeout_id:
+            GLib.source_remove(timeout_id)
         bus.signal_unsubscribe(sub_id)
 
     if not result:
@@ -106,6 +119,7 @@ def pick_portal_stream(bus: Gio.DBusConnection) -> tuple[str, int, int] | None:
             ),
         ),
         tok,
+        timeout_ms=5000,
     )
     session_handle = str(data.get("session_handle", ""))
     if code != 0 or not session_handle:
@@ -143,6 +157,7 @@ def pick_portal_stream(bus: Gio.DBusConnection) -> tuple[str, int, int] | None:
                 (session_handle, "", {"handle_token": GLib.Variant("s", tok3)}),
             ),
             tok3,
+            timeout_ms=15000,
         )
         streams = data.get("streams") if code == 0 else None
         if not isinstance(streams, (list, tuple)) or not streams:
@@ -205,9 +220,10 @@ def build_pipeline_desc(
 ) -> str:
     enc = choose_video_encoder(encoder)
     escaped_out = output_path.replace("\\", "\\\\").replace('"', '\\"')
+    # videocrop (adjusted dynamically on CAPS) ensures even dimensions for I420 H.264 encoders.
     video = (
         f"pipewiresrc fd={pw_fd} path={node_id} do-timestamp=true keepalive-time=1000 "
-        "! videoconvert ! video/x-raw,format=I420 "
+        "! videocrop name=evencrop ! videoconvert ! video/x-raw,format=I420 "
         f"! {enc} ! h264parse ! queue ! mux. "
         f'mp4mux name=mux faststart=true ! filesink location="{escaped_out}"'
     )
@@ -216,10 +232,35 @@ def build_pipeline_desc(
     escaped_audio = audio_source.replace("\\", "\\\\").replace('"', '\\"')
     audio = (
         f' pulsesrc device="{escaped_audio}" do-timestamp=true '
-        "! audio/x-raw,rate=48000,channels=2 ! audioconvert ! audioresample "
+        "! audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2 "
         "! avenc_aac bitrate=192000 ! aacparse ! queue ! mux."
     )
     return video + audio
+
+
+def attach_even_crop_probe(pipeline: Gst.Pipeline) -> None:
+    """Trim 1 px from odd width/height on every CAPS event so I420 H.264 encoders never fail."""
+    crop = pipeline.get_by_name("evencrop")
+    if crop is None:
+        return
+    sink_pad = crop.get_static_pad("sink")
+    if sink_pad is None:
+        return
+
+    def on_caps(_pad: Gst.Pad, info: Gst.PadProbeInfo) -> Gst.PadProbeReturn:
+        ev = info.get_event()
+        if ev is not None and ev.type == Gst.EventType.CAPS:
+            caps = ev.parse_caps()
+            if caps is not None and caps.get_size() > 0:
+                s = caps.get_structure(0)
+                ok_w, w = s.get_int("width")
+                ok_h, h = s.get_int("height")
+                if ok_w and ok_h:
+                    crop.set_property("right", (w & 1) if w > 1 else 0)
+                    crop.set_property("bottom", (h & 1) if h > 1 else 0)
+        return Gst.PadProbeReturn.OK
+
+    sink_pad.add_probe(Gst.PadProbeType.EVENT_DOWNSTREAM, on_caps)
 
 
 def write_marker(path: str, text: str) -> None:
@@ -283,9 +324,11 @@ def main(argv: list[str]) -> int:
         )
         pipeline = Gst.parse_launch(desc)
         assert isinstance(pipeline, Gst.Pipeline)
+        attach_even_crop_probe(pipeline)
 
         run_loop = GLib.MainLoop()
         stopping = [False]
+        started_notified = [False]
         exit_code = [0]
 
         def stop_recording() -> bool:
@@ -296,11 +339,18 @@ def main(argv: list[str]) -> int:
             return False
 
         def on_bus_msg(_bus: Gst.Bus, msg: Gst.Message) -> None:
-            if msg.type == Gst.MessageType.EOS:
+            if msg.type == Gst.MessageType.STATE_CHANGED and msg.src == pipeline:
+                _old, new, _pending = msg.parse_state_changed()
+                if new == Gst.State.PLAYING and not started_notified[0]:
+                    started_notified[0] = True
+                    write_marker(args.ready_file, "STARTED")
+            elif msg.type == Gst.MessageType.EOS:
                 run_loop.quit()
             elif msg.type == Gst.MessageType.ERROR:
                 err, dbg = msg.parse_error()
-                print(f"record-portal: {err} ({dbg})", file=sys.stderr)
+                print(f"record-portal: {err} ({dbg})", file=sys.stderr, flush=True)
+                if not started_notified[0]:
+                    write_marker(args.ready_file, f"ERROR:{err}")
                 exit_code[0] = 1
                 run_loop.quit()
 
@@ -312,9 +362,13 @@ def main(argv: list[str]) -> int:
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, sig, stop_recording)
 
-        if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
+        ret = pipeline.set_state(Gst.State.PLAYING)
+        if ret == Gst.StateChangeReturn.FAILURE:
+            write_marker(args.ready_file, "ERROR:Failed to start GStreamer pipeline")
             return 1
-        write_marker(args.ready_file, "STARTED")
+        if ret in (Gst.StateChangeReturn.SUCCESS, Gst.StateChangeReturn.NO_PREROLL) and not started_notified[0]:
+            started_notified[0] = True
+            write_marker(args.ready_file, "STARTED")
         try:
             run_loop.run()
         finally:

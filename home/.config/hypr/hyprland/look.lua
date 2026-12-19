@@ -214,6 +214,16 @@ hl.window_rule({
 	center = true,
 })
 
+hl.window_rule({
+	-- Hyprland's screen-share picker floats pinned above special workspaces so
+	-- opening it over Teams or another special app doesn't dismiss the special.
+	name = "share-picker",
+	match = { class = "^(hyprland-share-picker)$" },
+	float = true,
+	center = true,
+	pin = true,
+})
+
 -- -- Bitwarden's popout (unlock, passkeys): a small dialog over the browser, not a tile that halves it.
 -- local bitwarden = { class = "^(chrome-nngceckbapebfimnlniiiahkandclblb-.*)$", title = "^(Bitwarden)$" }
 -- for key, pattern in pairs(bitwarden) do
