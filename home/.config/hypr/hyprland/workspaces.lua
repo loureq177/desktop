@@ -878,16 +878,7 @@ function M.create(env)
 		end
 	end
 
-	-- Keeps a floating window within its monitor's usable window space (screen minus bar,
-	-- outer gaps, and borders), shrinking and nudging it back in if needed.
-	function S.clamp_floating(w, fallback_monitor)
-		if w == nil or not w.floating or w.pinned or (w.fullscreen or 0) > 0 then
-			return
-		end
-		local m = w.monitor or fallback_monitor
-		if m == nil or type(w.size) ~= "table" or type(w.at) ~= "table" then
-			return
-		end
+	local function usable_rect(m)
 		local mw, mh = util.logical_size(m)
 		local r = type(m.reserved) == "table" and m.reserved or {}
 		local g = api.get_config("general.gaps_out")
@@ -900,6 +891,20 @@ function M.create(env)
 		local min_y = math.floor(m.y + (r.top or 0) + gt + b)
 		local max_w = math.max(100, math.floor(mw - (r.left or 0) - (r.right or 0) - gl - gr - 2 * b))
 		local max_h = math.max(100, math.floor(mh - (r.top or 0) - (r.bottom or 0) - gt - gb - 2 * b))
+		return min_x, min_y, max_w, max_h
+	end
+
+	-- Keeps a floating window within its monitor's usable window space (screen minus bar,
+	-- outer gaps, and borders), shrinking and nudging it back in if needed.
+	function S.clamp_floating(w, fallback_monitor)
+		if w == nil or not w.floating or w.pinned or (w.fullscreen or 0) > 0 then
+			return
+		end
+		local m = w.monitor or fallback_monitor
+		if m == nil or type(w.size) ~= "table" or type(w.at) ~= "table" then
+			return
+		end
+		local min_x, min_y, max_w, max_h = usable_rect(m)
 		local nw = math.min(w.size.x, max_w)
 		local nh = math.min(w.size.y, max_h)
 		if nw < w.size.x or nh < w.size.y then
@@ -912,34 +917,29 @@ function M.create(env)
 		end
 	end
 
-	-- Floats every window on the active workspace if any is tiled, otherwise tiles them all back.
+	-- Toggles floating on the focused window only; newly floated windows resize to ~72%
+	-- of the monitor's usable area and center within it (clear of the bar and outer gaps).
 	function S.toggle_floating()
-		local ws = api.get_active_special_workspace() or api.get_active_workspace()
-		if ws == nil then
+		local win = api.get_active_window()
+		if win == nil or win.hidden or win.pinned then
 			return
 		end
-		local wins, any_tiled = {}, false
-		for _, w in ipairs(api.get_windows({ workspace = ws, mapped = true })) do
-			if not w.hidden and not w.pinned then
-				table.insert(wins, w)
-				if not w.floating then
-					any_tiled = true
-				end
-			end
-		end
-		if wins[1] == nil then
+		if win.floating then
+			api.dispatch(api.dsp.window.float({ action = "unset", window = win }))
 			return
 		end
-		local action = any_tiled and "set" or "unset"
-		for _, w in ipairs(wins) do
-			api.dispatch(api.dsp.window.float({ action = action, window = w }))
+		api.dispatch(api.dsp.window.float({ action = "set", window = win }))
+		local m = win.monitor or (win.workspace and win.workspace.monitor)
+		if m == nil then
+			return
 		end
-		if any_tiled then
-			for _, w in ipairs(wins) do
-				local live_win = w.address and api.get_window("address:" .. w.address) or w
-				S.clamp_floating(live_win, ws.monitor)
-			end
-		end
+		local min_x, min_y, max_w, max_h = usable_rect(m)
+		local tw = math.min(max_w, math.max(640, math.floor(max_w * 0.72)))
+		local th = math.min(max_h, math.max(420, math.floor(max_h * 0.72)))
+		local nx = min_x + math.floor((max_w - tw) / 2)
+		local ny = min_y + math.floor((max_h - th) / 2)
+		api.dispatch(api.dsp.window.resize({ x = tw, y = th, relative = false, window = win }))
+		api.dispatch(api.dsp.window.move({ x = nx, y = ny, relative = false, window = win }))
 	end
 
 	-- Takes `win` to the workspace beside its own on the same monitor, past the monitor's

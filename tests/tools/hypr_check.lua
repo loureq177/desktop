@@ -295,36 +295,52 @@ end
 
 local ws_mod = require("hyprland.workspaces")
 
--- 1. toggle_floating floats non-pinned windows and clamps oversized ones below the bar.
+-- 1. toggle_floating toggles only the focused window (~72% centered); clamp_floating bounds oversized windows.
 do
 	local mon = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, focused = true }
 	local ws1 = { id = 1, name = "1", monitor = mon, windows = 3, special = false }
+	local w1 = { address = "0x1", workspace = ws1, monitor = mon, mapped = true, hidden = false, pinned = false, floating = false, fullscreen = 0, at = { x = 0, y = 0 }, size = { x = 1920, y = 1050 } }
+	local w2 = { address = "0x2", workspace = ws1, monitor = mon, mapped = true, hidden = false, pinned = false, floating = false, fullscreen = 0, at = { x = 50, y = 50 }, size = { x = 800, y = 600 } }
+	local w3 = { address = "0x3", workspace = ws1, monitor = mon, mapped = true, hidden = false, pinned = true, floating = true, fullscreen = 0, at = { x = 10, y = 10 }, size = { x = 300, y = 200 } }
 	local fake = make_fake_hl({
 		monitors = { mon },
 		workspaces = { ws1 },
 		active_ws = ws1,
+		active_win = w1,
 		configs = { ["general.gaps_out"] = { top = 4, right = 0, bottom = 0, left = 0 }, ["general.border_size"] = 2 },
-		windows = {
-			{ address = "0x1", workspace = ws1, monitor = mon, mapped = true, hidden = false, pinned = false, floating = false, fullscreen = 0, at = { x = 0, y = 0 }, size = { x = 2200, y = 1200 } },
-			{ address = "0x2", workspace = ws1, monitor = mon, mapped = true, hidden = false, pinned = false, floating = false, fullscreen = 0, at = { x = 50, y = 50 }, size = { x = 800, y = 600 } },
-			{ address = "0x3", workspace = ws1, monitor = mon, mapped = true, hidden = false, pinned = true, floating = true, fullscreen = 0, at = { x = 10, y = 10 }, size = { x = 300, y = 200 } },
-		},
+		windows = { w1, w2, w3 },
 	})
 	local eng = ws_mod.create({ hl = fake.hl })
 	eng.toggle_floating()
-	if fake.floated["0x1"] ~= "set" or fake.floated["0x2"] ~= "set" or fake.floated["0x3"] ~= nil then
-		die("toggle_floating did not float all non-pinned windows")
+	if fake.floated["0x1"] ~= "set" or fake.floated["0x2"] ~= nil or fake.floated["0x3"] ~= nil then
+		die("toggle_floating did not float only the focused window")
 	end
-	if not fake.resized["0x1"] or fake.resized["0x1"].x ~= 1916 or fake.resized["0x1"].y ~= 1042 then
-		die("toggle_floating did not clamp oversized floating window to usable area below bar")
+	if not fake.resized["0x1"] or fake.resized["0x1"].x ~= 1379 or fake.resized["0x1"].y ~= 750 then
+		die("toggle_floating did not resize newly floated window to ~72% of usable area")
 	end
-	if not fake.moved_win["0x1"] or fake.moved_win["0x1"].x ~= 2 or fake.moved_win["0x1"].y ~= 36 then
-		die("toggle_floating did not keep floating window below bar")
+	if not fake.moved_win["0x1"] or fake.moved_win["0x1"].x ~= 270 or fake.moved_win["0x1"].y ~= 182 then
+		die("toggle_floating did not center newly floated window in usable area")
 	end
 	fake.floated = {}
 	eng.toggle_floating()
-	if fake.floated["0x1"] ~= "unset" or fake.floated["0x2"] ~= "unset" or fake.floated["0x3"] ~= nil then
-		die("second toggle_floating did not tile all non-pinned windows back")
+	if fake.floated["0x1"] ~= "unset" or fake.floated["0x2"] ~= nil or fake.floated["0x3"] ~= nil then
+		die("second toggle_floating did not tile focused window back")
+	end
+	-- Pinned focused window is untouched.
+	fake.active_win = w3
+	fake.floated = {}
+	eng.toggle_floating()
+	if fake.floated["0x3"] ~= nil then
+		die("toggle_floating modified a pinned window")
+	end
+	-- clamp_floating shrinks oversized floating windows below the bar.
+	local big = { address = "0x4", workspace = ws1, monitor = mon, mapped = true, hidden = false, pinned = false, floating = true, fullscreen = 0, at = { x = 0, y = 0 }, size = { x = 2200, y = 1200 } }
+	eng.clamp_floating(big, mon)
+	if not fake.resized["0x4"] or fake.resized["0x4"].x ~= 1916 or fake.resized["0x4"].y ~= 1042 then
+		die("clamp_floating did not shrink oversized window to usable area")
+	end
+	if not fake.moved_win["0x4"] or fake.moved_win["0x4"].x ~= 2 or fake.moved_win["0x4"].y ~= 36 then
+		die("clamp_floating did not keep floating window below bar")
 	end
 end
 
