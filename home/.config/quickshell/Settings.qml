@@ -39,11 +39,12 @@ Singleton {
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar clock", desc: "Top bar, clock, weather, night light and hidden apps", subs: ["Top bar", "Clock", "Weather", "Night light", "Launcher"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar clock focus record", desc: "Top bar, clock, weather, night light, focus and recording", subs: ["Top bar", "Clock", "Weather", "Night light", "Focus", "Recording"] },
+		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
-		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power suspend lock", desc: "Lock, screen off, sleep timeouts and battery care", subs: ["Timeouts", "Battery"] },
+		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock", desc: "Lock, screen off, sleep timeouts, power profile and battery care", subs: ["Timeouts", "Power", "Battery"] },
 		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors, lock screen and every Hyprland option" }
 	]
 
@@ -75,6 +76,8 @@ Singleton {
 		"animations:enabled": { section: "appearance", sub: "Effects", label: "Animations", icon: "activity", desc: "Windows and workspaces move instead of jumping" },
 		"input:kb_layout": { section: "keyboard", label: "Layout", icon: "languages", desc: "What the keys type" },
 		"input:kb_variant": { section: "keyboard", label: "Layout variant", icon: "languages", desc: "A variant of the layout as XKB names it (intl, dvorak); empty for none" },
+		"input:kb_options": { section: "keyboard", label: "Key remapping", icon: "keyboard", desc: "XKB options such as Caps Lock or Compose behavior",
+			choices: [["", "None"], ["caps:escape", "Caps Lock as Escape"], ["caps:ctrl_modifier", "Caps Lock as Control"], ["caps:swapescape", "Swap Caps Lock and Escape"], ["compose:ralt", "Right Alt as Compose"]] },
 		"input:repeat_delay": { section: "keyboard", sub: "Typing", label: "Repeat after", icon: "clock", unit: "ms", min: 100, max: 1000, step: 25, desc: "How long a key is held before it repeats" },
 		"input:repeat_rate": { section: "keyboard", sub: "Typing", label: "Repeat speed", icon: "repeat", unit: "/s", min: 1, max: 100, step: 5, desc: "Repeats a second while a key is held" },
 		"input:numlock_by_default": { section: "keyboard", sub: "Typing", label: "Num Lock on at start", icon: "keyboard" },
@@ -152,6 +155,8 @@ Singleton {
 		Theme.refreshWallpapers();
 		if (!bedtimeGet.running)
 			bedtimeGet.running = true;
+		defaultAppsGet.run([Commands.bin + "default-apps", "dump"]);
+		powerProfilesGet.run(["sh", "-c", 'command -v powerprofilesctl >/dev/null 2>&1 || exit 0; printf "CUR=%s\\n" "$(powerprofilesctl get 2>/dev/null || true)"; powerprofilesctl list 2>/dev/null | sed -nE "s/^[* ]*([a-z-]+):$/\\1/p"']);
 	}
 
 	Component.onCompleted: refresh()
@@ -390,7 +395,17 @@ Singleton {
 				choices: [{ label: "Off", value: "off" }, { label: "4 Nov", value: "short" }, { label: "Wed 4 Nov", value: "full" }]
 			}),
 			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
-				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" })
+				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" }),
+			entry("focusWallpaper", "Focus", "Plain Focus wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off",
+				{ keywords: "focus dnd background wallpaper" }),
+			entry("focusDim", "Focus", "Dim inactive windows in Focus", "Darken unfocused windows further while Focus mode is on", "contrast",
+				{ keywords: "focus dnd dim inactive" }),
+			entry("recordAudio", "Recording", "Record system audio", "Capture desktop sound by default when recording", "volume-2",
+				{ keywords: "record screen audio sound" }),
+			entry("recordMic", "Recording", "Record microphone", "Capture microphone input by default when recording", "mic",
+				{ keywords: "record screen microphone mic voice" }),
+			entry("recordCam", "Recording", "Include webcam overlay", "Show the floating camera overlay by default when recording", "camera",
+				{ keywords: "record screen camera webcam" })
 		];
 	}
 
@@ -415,7 +430,7 @@ Singleton {
 			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, Modes.defaultDayStart,
 				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart))
 		].concat(bedtimeEntries, [{
-			id: "apps:hidden", source: "apps", name: "Hidden apps", section: "desktop", sub: "Launcher", group: "Desktop › Launcher",
+			id: "apps:hidden", source: "apps", name: "Hidden apps", section: "apps", sub: "Launcher", group: "Apps › Launcher",
 			label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",
 			valueText: Prefs.hiddenApps.length === 0 ? "None" : Prefs.hiddenApps.length + " hidden",
 			desc: "Delete twice on an app in the launcher hides it; pick one here to show it again",
@@ -461,6 +476,34 @@ Singleton {
 		return seconds % 3600 === 0 ? seconds / 3600 + " h" : Math.round(seconds / 60) + " min";
 	}
 
+	property var defaultApps: []
+	readonly property var defaultAppEntries: defaultApps.map(a => ({
+		id: "defaultapp:" + a.role, source: "defaultapp", name: a.label, section: "apps", sub: "Default apps",
+		group: "Apps › Default apps", label: a.label, desc: a.desc, icon: a.icon,
+		keywords: "default app handler mime " + a.role + " " + a.label.toLowerCase(),
+		kind: "enum", stepless: true, value: a.value, choices: a.choices, emptyLabel: "Not set",
+		apply: v => {
+			root.defaultApps = root.defaultApps.map(x => x.role === a.role ? Object.assign({}, x, { value: v }) : x);
+			defaultAppsSet.run([Commands.bin + "default-apps", "set", a.role, String(v)], { key: a.role });
+		}
+	}))
+
+	property string powerProfile: ""
+	property var powerProfiles: []
+	readonly property var powerProfileLabels: ({ "power-saver": "Power saver", balanced: "Balanced", performance: "Performance" })
+	readonly property var powerProfileEntries: powerProfiles.length < 2 ? [] : [{
+		id: "power:profile", source: "power", name: "Power profile", section: "idle", sub: "Power",
+		group: "Idle & sleep › Power", label: "Power profile", icon: "gauge",
+		desc: "Balances CPU performance, fan noise and battery life",
+		keywords: "power profile performance balanced saver battery cpu tdp",
+		kind: "enum", value: powerProfile,
+		choices: powerProfiles.map(p => ({ label: powerProfileLabels[p] ?? p, value: p })),
+		apply: v => {
+			root.powerProfile = String(v);
+			powerProfileSet.run(["powerprofilesctl", "set", String(v)], { key: "profile" });
+		}
+	}]
+
 	readonly property var idleEntries: [
 		["lock_after", "Lock the screen after", "lock"],
 		["screen_off_after", "Turn the screen off after", "monitor"],
@@ -476,7 +519,7 @@ Singleton {
 			choices: times.concat(times.includes(value) ? [] : [value]).sort((a, b) => a - b).map(t => ({ label: duration(t), value: t })),
 			apply: v => root.setIdle(key, v), isChanged: () => root.idleSaved[key] !== undefined, reset: () => root.setIdle(key, root.idleDefaults[key])
 		};
-	}).concat(Modes.batteryCareSupported ? [{
+	}).concat(powerProfileEntries, Modes.batteryCareSupported ? [{
 		id: "power:batterycare", source: "power", name: "Battery care", section: "idle", sub: "Battery", group: "Idle & sleep › Battery",
 		label: "Battery care", desc: "Stops charging short of full to preserve battery health", keywords: "battery charge limit threshold conservation",
 		kind: "bool", value: Modes.batteryCare, icon: "battery-medium",
@@ -515,7 +558,7 @@ Singleton {
 		}];
 	}
 
-	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, prefEntries, desktopEntries, idleEntries, hyprEntries)
+	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, defaultAppEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
 	function inputText(e: var): string { return M.inputText(e); }
 	function range(e: var): string { return M.range(e); }
@@ -607,6 +650,58 @@ Singleton {
 		onSettled: {
 			if (!bedtimeGet.running)
 				bedtimeGet.running = true;
+		}
+	}
+
+	CommandRunner {
+		id: defaultAppsGet
+		mode: "replace"
+		onFinished: (code, out) => {
+			if (code !== 0 || out.trim() === "")
+				return;
+			try {
+				root.defaultApps = JSON.parse(out);
+			} catch (e) {
+				root.lastError = "default-apps: " + e;
+			}
+		}
+	}
+
+	CommandRunner {
+		id: defaultAppsSet
+		onFinished: (code, out, err) => {
+			if (code !== 0)
+				root.lastError = (err || out).trim() || "Could not update default app";
+		}
+		onSettled: defaultAppsGet.run([Commands.bin + "default-apps", "dump"])
+	}
+
+	CommandRunner {
+		id: powerProfilesGet
+		mode: "replace"
+		onFinished: (code, out) => {
+			if (code !== 0)
+				return;
+			var cur = "";
+			var list = [];
+			for (const line of out.split("\n")) {
+				var t = line.trim();
+				if (t.startsWith("CUR="))
+					cur = t.slice(4).trim();
+				else if (t !== "")
+					list.push(t);
+			}
+			root.powerProfiles = list;
+			if (cur !== "")
+				root.powerProfile = cur;
+		}
+	}
+
+	CommandRunner {
+		id: powerProfileSet
+		onFinished: (code, out, err) => {
+			if (code !== 0)
+				root.lastError = (err || out).trim() || "Could not switch power profile";
 		}
 	}
 

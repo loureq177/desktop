@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""Inspect and update XDG default applications without dirtying stowed dotfiles."""
+
+import configparser
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+MIMEAPPS = CONFIG_DIR / "mimeapps.list"
+HYPR_MIMEAPPS = CONFIG_DIR / "hyprland-mimeapps.list"
+
+ROLES = {
+    "browser": {
+        "label": "Web browser",
+        "icon": "globe",
+        "desc": "Opens links and HTML pages",
+        "mimes": ["x-scheme-handler/http", "x-scheme-handler/https", "text/html"],
+        "sync_hypr": True,
+    },
+    "files": {
+        "label": "File manager",
+        "icon": "folder",
+        "desc": "Opens folders from apps and the desktop",
+        "mimes": ["inode/directory"],
+        "sync_hypr": False,
+    },
+    "editor": {
+        "label": "Text editor",
+        "icon": "code",
+        "desc": "Opens plain text, Markdown, code and config files",
+        "mimes": [
+            "text/plain",
+            "text/markdown",
+            "text/x-python",
+            "text/x-script.python",
+            "text/x-shellscript",
+            "application/json",
+            "application/xml",
+        ],
+        "sync_hypr": False,
+    },
+    "pdf": {
+        "label": "PDF viewer",
+        "icon": "text",
+        "desc": "Opens PDF documents",
+        "mimes": ["application/pdf"],
+        "sync_hypr": True,
+    },
+    "image": {
+        "label": "Image viewer",
+        "icon": "image",
+        "desc": "Opens PNG, JPEG, WebP, GIF and SVG images",
+        "mimes": ["image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml"],
+        "sync_hypr": False,
+    },
+    "video": {
+        "label": "Video player",
+        "icon": "video",
+        "desc": "Opens MP4, WebM, MKV and Ogg videos",
+        "mimes": ["video/mp4", "video/webm", "video/x-matroska", "video/ogg"],
+        "sync_hypr": False,
+    },
+    "audio": {
+        "label": "Audio player",
+        "icon": "music",
+        "desc": "Opens MP3, FLAC, Ogg and WAV audio files",
+        "mimes": ["audio/mpeg", "audio/flac", "audio/ogg", "audio/wav"],
+        "sync_hypr": False,
+    },
+}
+
+
+def application_dirs():
+    data_home = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    raw = os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share")
+    dirs = [data_home / "applications"]
+    for entry in raw.split(":"):
+        if entry:
+            dirs.append(Path(entry) / "applications")
+    for flatpak in (
+        data_home / "flatpak/exports/share/applications",
+        Path("/var/lib/flatpak/exports/share/applications"),
+    ):
+        if flatpak not in dirs:
+            dirs.append(flatpak)
+    return dirs
+
+
+def parse_desktop_file(path):
+    """Extract Name, MimeType list, and Hidden/NoDisplay flags from a .desktop entry."""
+    in_entry = False
+    name = ""
+    mimes = []
+    hidden = False
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if s.startswith("["):
+            in_entry = s == "[Desktop Entry]"
+            continue
+        if not in_entry or "=" not in s:
+            continue
+        k, _, v = s.partition("=")
+        k, v = k.strip(), v.strip()
+        if k == "Name" and not name:
+            name = v
+        elif k == "MimeType":
+            mimes = [m.strip() for m in v.split(";") if m.strip()]
+        elif k == "Hidden" and v.lower() == "true":
+            hidden = True
+    if hidden or not name:
+        return None
+    return {"id": path.name, "name": name, "mimes": mimes}
+
+
+def scan_desktop_entries(dirs=None):
+    """Scan XDG application dirs (earlier dirs win on duplicate desktop IDs)."""
+    found = {}
+    for d in application_dirs() if dirs is None else dirs:
+        if not d.is_dir():
+            continue
+        try:
+            paths = sorted(d.glob("*.desktop"))
+        except OSError:
+            continue
+        for p in paths:
+            if p.name in found:
+                continue
+            info = parse_desktop_file(p)
+            if info is not None:
+                found[p.name] = info
+    return found
+
+
+def query_default(mime):
+    r = subprocess.run(["xdg-mime", "query", "default", mime], capture_output=True, text=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def _read_mimeapps(path):
+    cp = configparser.RawConfigParser(interpolation=None)
+    cp.optionxform = str
+    if path.is_file():
+        cp.read(path, encoding="utf-8")
+    if not cp.has_section("Default Applications"):
+        cp.add_section("Default Applications")
+    return cp
+
+
+def _write_mimeapps(path, cp):
+    """Write atomically without following symlinks (keeps repo mimeapps.list clean)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = []
+    for section in cp.sections():
+        lines.append(f"[{section}]")
+        for k, v in cp.items(section):
+            lines.append(f"{k}={v}")
+        lines.append("")
+    content = "\n".join(lines).rstrip("\n") + "\n"
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def update_mimeapps_file(path, mimes, desktop_id):
+    cp = _read_mimeapps(path)
+    for mime in mimes:
+        cp.set("Default Applications", mime, desktop_id)
+    _write_mimeapps(path, cp)
+
+
+def dump_roles(entries=None, query_fn=query_default):
+    entries = scan_desktop_entries() if entries is None else entries
+    out = []
+    for key, spec in ROLES.items():
+        primary_mime = spec["mimes"][0]
+        current = query_fn(primary_mime)
+        mime_set = set(spec["mimes"])
+        choices = [
+            {"label": e["name"], "value": e["id"]}
+            for e in entries.values()
+            if mime_set.intersection(e["mimes"])
+        ]
+        if current and not any(c["value"] == current for c in choices):
+            label = entries[current]["name"] if current in entries else current.removesuffix(".desktop")
+            choices.append({"label": label, "value": current})
+        choices.sort(key=lambda c: c["label"].lower())
+        out.append(
+            {
+                "role": key,
+                "label": spec["label"],
+                "icon": spec["icon"],
+                "desc": spec["desc"],
+                "value": current,
+                "choices": choices,
+            }
+        )
+    return out
+
+
+def set_role(role, desktop_id, mimeapps_path=None, hypr_mimeapps_path=None):
+    if role not in ROLES:
+        sys.exit(f"default-apps: unknown role {role!r} (expected: {', '.join(ROLES)})")
+    if not desktop_id.endswith(".desktop"):
+        sys.exit(f"default-apps: expected a .desktop id, got {desktop_id!r}")
+    spec = ROLES[role]
+    target = MIMEAPPS if mimeapps_path is None else Path(mimeapps_path)
+    update_mimeapps_file(target, spec["mimes"], desktop_id)
+    hypr_target = HYPR_MIMEAPPS if hypr_mimeapps_path is None else Path(hypr_mimeapps_path)
+    if spec["sync_hypr"] and hypr_target.is_file():
+        update_mimeapps_file(hypr_target, spec["mimes"], desktop_id)
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in ("-h", "--help"):
+        print("usage: default-apps dump | set <role> <app.desktop>")
+        return
+    if args[0] == "dump":
+        print(json.dumps(dump_roles()))
+    elif args[0] == "set" and len(args) >= 3:
+        set_role(args[1], args[2])
+    else:
+        sys.exit("usage: default-apps dump | set <role> <app.desktop>")
+
+
+if __name__ == "__main__":
+    main()

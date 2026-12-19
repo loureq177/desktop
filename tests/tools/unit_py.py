@@ -582,5 +582,43 @@ class TestNetwork(unittest.TestCase):
         self.assertEqual(self.net.detect_dns_preset(True, "10.0.0.53"), "custom")
 
 
+class TestDefaultApps(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.da = load_module("default_apps_unit", BIN_DIR / "default-apps")
+
+    def test_scan_dump_and_set_preserves_symlink_target(self):
+        with tempfile.TemporaryDirectory(prefix="test-default-apps-") as td:
+            root = Path(td)
+            apps_dir = root / "apps"
+            apps_dir.mkdir()
+            (apps_dir / "browser.desktop").write_text(
+                "[Desktop Entry]\nName=Helium\nMimeType=text/html;x-scheme-handler/http;application/pdf;\n",
+                encoding="utf-8",
+            )
+            (apps_dir / "reader.desktop").write_text(
+                "[Desktop Entry]\nName=Papers\nMimeType=application/pdf;\n",
+                encoding="utf-8",
+            )
+            entries = self.da.scan_desktop_entries([apps_dir])
+            roles = self.da.dump_roles(entries, query_fn=lambda m: "browser.desktop" if m == "application/pdf" else "")
+            pdf = next(r for r in roles if r["role"] == "pdf")
+            self.assertEqual(pdf["value"], "browser.desktop")
+            self.assertEqual([c["value"] for c in pdf["choices"]], ["browser.desktop", "reader.desktop"])
+
+            repo_mime = root / "repo-mimeapps.list"
+            repo_mime.write_text("[Default Applications]\napplication/pdf=browser.desktop\n", encoding="utf-8")
+            user_mime = root / "mimeapps.list"
+            user_mime.symlink_to(repo_mime)
+            hypr_mime = root / "hyprland-mimeapps.list"
+            hypr_mime.write_text("[Default Applications]\napplication/pdf=browser.desktop\n", encoding="utf-8")
+
+            self.da.set_role("pdf", "reader.desktop", mimeapps_path=user_mime, hypr_mimeapps_path=hypr_mime)
+            self.assertFalse(user_mime.is_symlink())
+            self.assertIn("application/pdf=browser.desktop", repo_mime.read_text(encoding="utf-8"))
+            self.assertIn("application/pdf=reader.desktop", user_mime.read_text(encoding="utf-8"))
+            self.assertIn("application/pdf=reader.desktop", hypr_mime.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
