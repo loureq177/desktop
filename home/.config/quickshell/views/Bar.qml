@@ -1025,26 +1025,6 @@ PanelWindow {
 					visible: system.showBattery
 
 					Item {
-						id: batteryIconWrap
-						property real revealed: system.showBatteryIcon ? 1 : 0
-						anchors.verticalCenter: parent.verticalCenter
-						width: batteryIcon.width * revealed
-						height: batteryIcon.height
-						visible: revealed > 0
-						opacity: revealed
-						clip: true
-
-						Behavior on revealed {
-							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
-						}
-
-						BatteryIcon {
-							id: batteryIcon
-							color: batteryRow.tint
-						}
-					}
-
-					Item {
 						id: chargeBolt
 						property real revealed: !system.showBatteryIcon && system.showBatteryPercent && Battery.plugged ? 1 : 0
 						anchors.verticalCenter: parent.verticalCenter
@@ -1067,11 +1047,12 @@ PanelWindow {
 						}
 					}
 
+					// Expands to the left of the battery icon, matching how the date expands left of the clock.
 					Item {
 						id: batteryNumber
 						property real revealed: system.showBatteryPercent ? 1 : 0
 						anchors.verticalCenter: parent.verticalCenter
-						width: (batteryText.x + batteryText.implicitWidth) * revealed
+						width: (batteryText.implicitWidth + 6 * batteryIconWrap.revealed) * revealed
 						height: batteryText.implicitHeight
 						visible: revealed > 0
 						opacity: revealed
@@ -1083,11 +1064,30 @@ PanelWindow {
 
 						StyledText {
 							id: batteryText
-							x: 6 * batteryIconWrap.revealed
 							text: Battery.percent + "%"
 							tabular: true
 							font.pixelSize: Theme.fontSizeBar
 							font.bold: true
+							color: batteryRow.tint
+						}
+					}
+
+					Item {
+						id: batteryIconWrap
+						property real revealed: system.showBatteryIcon ? 1 : 0
+						anchors.verticalCenter: parent.verticalCenter
+						width: batteryIcon.width * revealed
+						height: batteryIcon.height
+						visible: revealed > 0
+						opacity: revealed
+						clip: true
+
+						Behavior on revealed {
+							NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic }
+						}
+
+						BatteryIcon {
+							id: batteryIcon
 							color: batteryRow.tint
 						}
 					}
