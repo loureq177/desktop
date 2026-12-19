@@ -111,11 +111,25 @@ step_build_pending() {
 
 step_flatpak() {
     task_status "Checking apps"
-    local out count
+    local out rows="" count=0
     out=$(flatpak update -y --noninteractive 2>&1)
     printf '%s\n' "$out"
-    count=$(grep -cE '^[[:space:]]*[0-9]+\.' <<<"$out" || true)
+    rows=$(awk '
+        /^[[:space:]]*[0-9]+\.[[:space:]]+/ {
+            line = $0
+            sub(/^[[:space:]]*[0-9]+\.[[:space:]]+/, "", line)
+            sub(/^\[[^]]*\][[:space:]]+/, "", line)
+            n = split(line, f, /[[:space:]]+/)
+            if (n >= 1 && f[1] != "") {
+                rest = ""
+                for (i = 2; i <= n; i++) rest = rest (i > 2 ? " " : "") f[i]
+                print f[1] "\t" (rest != "" ? rest : "updated")
+            }
+        }
+    ' <<<"$out" || true)
+    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
     if ((count > 0)); then
+        detail_rows <<<"$rows"
         echo "$count updated"
     else
         echo "Up to date"
@@ -127,7 +141,18 @@ step_firmware() {
     fwupdmgr refresh >/dev/null 2>&1 || true
     if fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
         task_status "Installing firmware"
-        fwupdmgr update -y
+        local out rows="" count=0
+        out=$(fwupdmgr update -y 2>&1)
+        printf '%s\n' "$out"
+        rows=$(awk '
+            /Successfully installed firmware|Updating / {
+                line = $0
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", line)
+                print "firmware\t" line
+            }
+        ' <<<"$out" || true)
+        [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
+        ((count > 0)) && detail_rows <<<"$rows"
         echo "Updated"
     else
         echo "Up to date"
@@ -138,12 +163,36 @@ step_zsh() {
     local zinit="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
     [[ -f "$zinit/zinit.zsh" ]] || { echo "Skipped"; return 0; }
     task_status "Updating plugins"
-    local out
+    local out clean rows="" count=0
     # Non-interactive (-fc): an interactive shell (-ic) leaves zinit's parallel jobs in its job
     # table and exits 1 with "warning: N jobs SIGHUPed".
     out=$(zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit" 2>&1)
     printf '%s\n' "$out"
-    if grep -qiE 'Updating |Fast-forward|Compiling ' <<<"$out"; then
+    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    rows=$(awk '
+        /^[[:space:]]*Updating[[:space:]]+/ {
+            sub(/^[[:space:]]*Updating[[:space:]]+/, "")
+            sub(/[[:space:]]*\.\.\.[[:space:]]*$/, "")
+            if ($0 != "") cur = $0
+        }
+        /Fast-forward/ && cur != "" {
+            if (!seen[cur]++) print cur "\tupdated"
+            cur = ""
+        }
+        /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/ {
+            match($0, /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/)
+            rev = substr($0, RSTART, RLENGTH)
+            gsub(/\.\./, " → ", rev)
+            name = (cur != "" ? cur : "zinit")
+            if (!seen[name]++) print name "\t" rev
+            cur = ""
+        }
+    ' <<<"$clean" || true)
+    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
+    if ((count > 0)); then
+        detail_rows <<<"$rows"
+        echo "$count updated"
+    elif grep -qiE 'Updating |Fast-forward|Compiling ' <<<"$clean"; then
         echo "Updated"
     else
         echo "Up to date"
@@ -152,18 +201,96 @@ step_zsh() {
 
 step_nvim() {
     task_status "Syncing Lazy plugins"
-    nvim --headless "+Lazy! sync" +qa
-    echo "Synced"
+    local out clean rows="" count=0
+    out=$(nvim --headless "+Lazy! sync" +qa 2>&1)
+    printf '%s\n' "$out"
+    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    rows=$(awk '
+        /^\[[^]]+\][[:space:]]+checkout[[:space:]]+\|/ {
+            name = $0
+            sub(/^\[/, "", name)
+            sub(/\].*/, "", name)
+            if ($0 ~ /Previous HEAD position was /) {
+                old = $0
+                sub(/.*Previous HEAD position was /, "", old)
+                sub(/[[:space:]].*/, "", old)
+                prev[name] = old
+            } else if ($0 ~ /HEAD is now at / && (name in prev)) {
+                cur = $0
+                sub(/.*HEAD is now at /, "", cur)
+                sub(/[[:space:]].*/, "", cur)
+                if (prev[name] != cur && !seen[name]++) {
+                    print name "\t" prev[name] " → " cur
+                }
+            }
+        }
+        /^\[[^]]+\][[:space:]]+clone[[:space:]]+\|[[:space:]]+Finished/ {
+            name = $0
+            sub(/^\[/, "", name)
+            sub(/\].*/, "", name)
+            if (!seen[name]++) print name "\tinstalled"
+        }
+    ' <<<"$clean" || true)
+    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
+    if ((count > 0)); then
+        detail_rows <<<"$rows"
+        echo "$count updated"
+    else
+        echo "Up to date"
+    fi
 }
 
 step_uv() {
     task_status "Upgrading tools"
-    local out upgraded
-    out=$(uv tool upgrade --all 2>&1)
+    local out clean rows="" up_count=0 err_count=0 rc=0
+    out=$(uv tool upgrade --all 2>&1) || rc=$?
     printf '%s\n' "$out"
-    upgraded=$(grep -E '^Updated ' <<<"$out" | sed 's/^Updated //' || true)
-    if [[ -n "$upgraded" ]]; then
-        echo "$(grep -c . <<<"$upgraded") updated"
+    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    rows=$(awk '
+        /^Updated / {
+            line = $0
+            sub(/^Updated /, "", line)
+            pkg = line
+            sub(/[[:space:]].*/, "", pkg)
+            rest = line
+            sub(/^[^[:space:]]+[[:space:]]*/, "", rest)
+            gsub(/ -> /, " → ", rest)
+            print pkg "\t" (rest != "" ? rest : "updated")
+        }
+        /^error: Failed to upgrade / {
+            pkg = $0
+            sub(/^error: Failed to upgrade /, "", pkg)
+            failed = pkg
+            next
+        }
+        failed != "" && /^[[:space:]]*cause:[[:space:]]*/ {
+            cause = $0
+            sub(/^[[:space:]]*cause:[[:space:]]*/, "", cause)
+            print failed "\tfailed: " cause
+            failed = ""
+            next
+        }
+        failed != "" {
+            print failed "\tfailed"
+            failed = ""
+        }
+        END {
+            if (failed != "") print failed "\tfailed"
+        }
+    ' <<<"$clean" || true)
+    up_count=$(grep -cE '^Updated ' <<<"$clean" || true)
+    err_count=$(grep -cE '^error: Failed to upgrade ' <<<"$clean" || true)
+    [[ -z "$rows" ]] || detail_rows <<<"$rows"
+    if ((err_count > 0)); then
+        if ((up_count > 0)); then
+            echo "⚠ $up_count updated, $err_count failed"
+        else
+            echo "⚠ $err_count failed"
+        fi
+    elif ((rc != 0)); then
+        return "$rc"
+    elif ((up_count > 0)); then
+        echo "$up_count updated"
     else
         echo "Up to date"
     fi
@@ -171,8 +298,14 @@ step_uv() {
 
 step_tldr() {
     task_status "Refreshing cache"
-    tldr --update
-    echo "Updated"
+    local out
+    out=$(tldr --update 2>&1)
+    printf '%s\n' "$out"
+    if grep -qiE 'already up to date|no update' <<<"$out"; then
+        echo "Up to date"
+    else
+        echo "Updated"
+    fi
 }
 
 check_pacnew() {
@@ -189,7 +322,7 @@ check_pacnew() {
 
 check_session() {
     local units errors
-    units=$(systemctl --user list-units --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | tr '\n' ' ')
+    units=$(systemctl --user list-units --failed --no-legend --plain 2>/dev/null | awk '{ print $1 }' | tr '\n' ' ' || true)
     [[ -z "$units" ]] || ATTENTION+=("Failed user services: ${units% }")
     if command -v hyprctl >/dev/null 2>&1 && [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]]; then
         errors=$(hyprctl configerrors 2>/dev/null | sed '/^[[:space:]]*$/d')

@@ -157,3 +157,57 @@ EOF
     [[ "$output" == *"plain=~/my log.log"* ]] || fail "unexpected plain label:" "$output"
     [[ "$output" == *"file:///tmp/my%20log.log"* ]] || fail "missing encoded OSC 8 URI:" "$output"
 }
+
+@test "sysupdate prints per-item detail rows for flatpak, nvim, uv, and zsh and warns on uv errors" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/share/zinit/zinit.git"
+    cp "$REPO/home/.local/lib/dotfiles/"*.sh "$fakehome/.local/lib/dotfiles/"
+    printf '# stub\n' >"$fakehome/.local/share/zinit/zinit.git/zinit.zsh"
+
+    cat >"$fakebin/sudo" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    cat >"$fakebin/flatpak" <<'EOF'
+#!/usr/bin/env bash
+printf ' 1.\t[✓]\torg.mozilla.firefox\tstable\tu\tflathub\n'
+EOF
+    cat >"$fakebin/nvim" <<'EOF'
+#!/usr/bin/env bash
+printf '[catppuccin]   checkout | Previous HEAD position was edefef7 old\n'
+printf '[catppuccin]   checkout | HEAD is now at df22a70 new\n'
+EOF
+    cat >"$fakebin/uv" <<'EOF'
+#!/usr/bin/env bash
+printf 'Updated yt-dlp v2026.12.01 -> v2026.12.12\n'
+printf 'error: Failed to upgrade arxiv-atlas\n'
+printf '  cause: Distribution not found\n'
+EOF
+    cat >"$fakebin/zsh" <<'EOF'
+#!/usr/bin/env bash
+printf 'Updating zsh-users/zsh-autosuggestions\n'
+printf '   1234567..abcdef0  master -> origin/master\n'
+EOF
+    cat >"$fakebin/tldr" <<'EOF'
+#!/usr/bin/env bash
+printf 'Cache is already up to date.\n'
+EOF
+    for noop in notify-send fwupdmgr pacdiff hyprctl; do
+        printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/$noop"
+    done
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/systemctl"
+    chmod +x "$fakebin"/{sudo,flatpak,nvim,uv,zsh,tldr,notify-send,fwupdmgr,pacdiff,systemctl,hyprctl}
+
+    run env -u HYPRLAND_INSTANCE_SIGNATURE PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
+        XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+        PKGBUILDS_DIR="$BATS_TEST_TMPDIR/empty-pkgbuilds" PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
+        "$REPO/home/.local/bin/sysupdate"
+    assert_status 0
+    [[ "$output" == *"org.mozilla.firefox"* ]] || fail "missing flatpak detail row:" "$output"
+    [[ "$output" == *"catppuccin"* && "$output" == *"edefef7 → df22a70"* ]] || fail "missing nvim detail row:" "$output"
+    [[ "$output" == *"yt-dlp"* && "$output" == *"v2026.12.01 → v2026.12.12"* ]] || fail "missing uv upgrade detail row:" "$output"
+    [[ "$output" == *"arxiv-atlas"* && "$output" == *"failed: Distribution not found"* ]] || fail "missing uv error detail row:" "$output"
+    [[ "$output" == *"⚠"* && "$output" == *"1 updated, 1 failed"* ]] || fail "missing uv warning summary:" "$output"
+    [[ "$output" == *"zsh-users/zsh-autosuggestions"* && "$output" == *"1234567 → abcdef0"* ]] || fail "missing zsh detail row:" "$output"
+}
