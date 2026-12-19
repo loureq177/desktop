@@ -4,7 +4,11 @@ This repository defines a minimalistic Arch Linux desktop (~23k LOC: Hyprland Lu
 
 ## Verification
 
-Before considering any change complete, run:
+Every change must be verified with **both** automated code checks and **live verification** before it is considered complete.
+
+### 1. Code & Static Tests
+
+Run the full test suite:
 
 ```sh
 ./tests/run
@@ -17,6 +21,14 @@ Before considering any change complete, run:
 - Strict `ruff` (`F,B,E4,E7,E9,W,UP,SIM`) across all Python files and scripts
 - `shellcheck`, locale-safe `EPOCHREALTIME`, systemd unit & drop-in verification, `stow`, and `apply-ui` / `apply-apps` sync
 - JS, Python, and shell unit tests (`tests/unit.bats`)
+
+### 2. Live Verification (Required for Behavioral & UI Changes)
+
+Static tests cannot catch visual drift, QML binding loops, layout clipping, animation jank, or runtime integration bugs. Whenever running on a live Hyprland session:
+- **Hyprland (`home/.config/hypr/`)**: Reload or evaluate live (`hyprctl reload`), verify `hyprctl configerrors` is empty, and inspect real compositor state (`hyprctl binds -j`, `hyprctl clients -j`, `hyprctl monitors -j`, `hyprctl activewindow -j`).
+- **Quickshell (`home/.config/quickshell/` & `home/.config/ui/`)**: Exercise the modified panel/view/control live (e.g. `hyprctl dispatch global shell:<name>` or `qs ipc`), check `journalctl --user -u quickshell.service -n 50 --no-pager` for zero QML/JS runtime errors or binding loops, and capture/inspect a screenshot (`grim`) for visual/layout changes.
+- **CLI & Services (`home/.local/bin/`, `home/.config/systemd/user/`)**: Execute the changed command end-to-end (using isolated `XDG_*`/`TMPDIR` paths for mutating scripts when appropriate) and check `systemctl --user list-units --failed` is clean.
+- **Leave the session clean**: Close any panels/windows opened during testing and restore temporary settings before finishing.
 
 ## Architecture Boundaries
 
