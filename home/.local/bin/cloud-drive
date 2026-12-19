@@ -244,7 +244,12 @@ def ask_google_client(known: tuple[str, str] | None = None) -> tuple[str, str]:
             "        - Audience: External -> Next\n"
             "        - Contact Information: your email -> Next\n"
             "        - Finish: tick 'I agree' -> Continue -> Create\n"
-            "     2) In the left menu, click Audience -> Publish App -> Confirm\n"
+            "     2) Left menu -> Branding (required to unlock Publish):\n"
+            "        - Home page: https://example.com\n"
+            "        - Privacy policy: https://example.com/privacy\n"
+            "        - Authorized domains -> + Add domain: example.com -> Save\n"
+            "        (Google doesn't check these for a personal unverified app)\n"
+            "     3) Left menu -> Audience -> Publish app -> Confirm\n"
             "        (stops 7-day token expiry; ignore any 'verification' banner).",
         ),
         (
