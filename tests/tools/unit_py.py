@@ -477,29 +477,7 @@ class TestCloudDrive(unittest.TestCase):
     def setUpClass(cls):
         cls.cd = load_module("cloud_drive", BIN_DIR / "cloud-drive")
 
-    def test_google_credentials_json_and_validation(self):
-        with tempfile.TemporaryDirectory(prefix="test-cloud-") as td:
-            p = Path(td) / "client_secret.json"
-            p.write_text(
-                json.dumps(
-                    {
-                        "installed": {
-                            "client_id": "123456-abc9xyz.apps.googleusercontent.com",
-                            "client_secret": "GOCSPX-secretValue123",
-                        }
-                    }
-                ),
-                encoding="utf-8",
-            )
-            self.assertEqual(
-                self.cd.parse_google_credentials_json(p),
-                ("123456-abc9xyz.apps.googleusercontent.com", "GOCSPX-secretValue123"),
-            )
-            bad = Path(td) / "bad.json"
-            bad.write_text('{"installed": {"client_id": "nope", "client_secret": ""}}', encoding="utf-8")
-            self.assertIsNone(self.cd.parse_google_credentials_json(bad))
-            self.assertIsNone(self.cd.parse_google_credentials_json(Path(td) / "missing.json"))
-
+    def test_google_credentials_validation(self):
         self.assertIsNone(
             self.cd.validate_google_credentials(
                 "123456-abc9xyz.apps.googleusercontent.com",

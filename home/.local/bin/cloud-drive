@@ -130,24 +130,6 @@ def save_client(client_id: str, client_secret: str, client_file: Path = CLIENT_F
     client_file.write_text(f"{client_id}\n{client_secret}\n", encoding="utf-8")
 
 
-def parse_google_credentials_json(path: Path) -> tuple[str, str] | None:
-    """Extract (client_id, client_secret) from a Google Cloud Console OAuth JSON file."""
-    try:
-        raw = json.loads(path.expanduser().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(raw, dict):
-        return None
-    block = raw.get("installed") or raw.get("web") or raw
-    if not isinstance(block, dict):
-        return None
-    cid = str(block.get("client_id", "")).strip()
-    secret = str(block.get("client_secret", "")).strip()
-    if GOOGLE_CLIENT_ID_RE.match(cid) and secret and " " not in secret:
-        return cid, secret
-    return None
-
-
 def validate_google_credentials(client_id: str, client_secret: str) -> str | None:
     cid = client_id.strip().strip("\"'")
     sec = client_secret.strip().strip("\"'")
@@ -250,12 +232,14 @@ def ask_google_client(known: tuple[str, str] | None = None) -> tuple[str, str]:
             "        - Authorized domains -> + Add domain: example.com -> Save\n"
             "        (Google doesn't check these for a personal unverified app)\n"
             "     3) Left menu -> Audience -> Publish app -> Confirm\n"
-            "        (stops 7-day token expiry; ignore any 'verification' banner).",
+            "        (safe: nobody gets access to your Drive; this just stops 7-day token expiry;\n"
+            "        ignore any 'verification' banner).",
         ),
         (
             "Create Desktop OAuth client",
             f"{CONSOLE}/auth/clients/create",
-            "Application type: Desktop app -> Create -> click Download JSON (or copy Client ID + secret).",
+            "Application type: Desktop app -> Create -> copy Client ID & Client secret\n"
+            "     (if you close the popup, open Clients in the left menu and click your client).",
         ),
     ]
 
@@ -274,25 +258,12 @@ def ask_google_client(known: tuple[str, str] | None = None) -> tuple[str, str]:
         print()
 
     while True:
-        print("Paste the path to your downloaded client_secret_*.json file, OR paste your Client ID:")
-        first = input("JSON path or Client ID: ").strip().strip("\"'")
-        if not first:
-            continue
-        maybe_path = Path(first).expanduser()
-        if maybe_path.is_file():
-            parsed = parse_google_credentials_json(maybe_path)
-            if parsed:
-                cid, sec = parsed
-                print(f"{green('✓')} Loaded credentials from {maybe_path.name}")
-                break
-            print(yellow("Could not find a valid Desktop client_id/client_secret in that JSON file."))
-            continue
+        cid = input("Client ID (ends in .apps.googleusercontent.com): ").strip().strip("\"'")
         sec = getpass.getpass("Client secret (hidden, starts with GOCSPX-): ").strip().strip("\"'")
-        err = validate_google_credentials(first, sec)
+        err = validate_google_credentials(cid, sec)
         if err:
             print(yellow(err))
             continue
-        cid = first
         break
 
     save_client(cid, sec)
