@@ -153,15 +153,27 @@ def save_before(before):
 # --set section.key=value: changes that one line of ui.toml, keeping its comments and
 # the value's kind; refused when it would not parse or the key is not there. The value
 # it had first is kept in BEFORE_FILE, until it is set back to it.
+# Keys added after initial releases: surfaced with a computed default and inserted on first --set
+# so existing user ui.toml copies keep working without manual edits.
+FALLBACK_KEYS = {
+    ("spacing", "edge_gaps"): lambda cfg: int(cfg.get("spacing", {}).get("gaps_out", 0)) > 0,
+}
+
+
 def _replace_toml_key(lines, section, key, value):
     current = None
+    section_line = None
     for i, line in enumerate(lines):
         hdr = re.match(r"\s*\[([^\]]+)\]", line)
         if hdr:
             current = hdr.group(1).strip()
+            if current == section:
+                section_line = i
         elif current == section and re.match(rf"\s*{re.escape(key)}\s*=", line):
             lines[i] = re.sub(r"=.*", lambda _: f"= {value}", line.rstrip("\n"), count=1) + "\n"
-            break
+            return
+    if section_line is not None:
+        lines.insert(section_line + 1, f"{key} = {value}\n")
 
 
 def set_value(assignment, remember=True):
@@ -170,9 +182,13 @@ def set_value(assignment, remember=True):
     name = name.strip()
     section, _, key = name.partition(".")
     text = path.read_text()
-    old = tomllib.loads(text).get(section, {}).get(key)
+    parsed = tomllib.loads(text)
+    old = parsed.get(section, {}).get(key)
     if old is None:
-        sys.exit(f"apply-ui: no {section}.{key} in ui.toml")
+        if (section, key) in FALLBACK_KEYS and section in parsed:
+            old = FALLBACK_KEYS[(section, key)](parsed)
+        else:
+            sys.exit(f"apply-ui: no {section}.{key} in ui.toml")
     if isinstance(old, bool):
         value = "true" if raw.strip().lower() in ("true", "1", "on", "yes") else "false"
     elif isinstance(old, (int, float)):
@@ -259,6 +275,11 @@ def _dump_values_and_accents(cfg):
             kind = "bool" if isinstance(value, bool) else "int" if isinstance(value, int) else "float" if isinstance(value, float) else "str"
             if section == "colors":
                 kind = "color"
+            values.append({"section": section, "key": key, "value": value, "kind": kind, "before": before.get(f"{section}.{key}")})
+    for (section, key), default_fn in FALLBACK_KEYS.items():
+        if section in cfg and key not in cfg[section]:
+            value = default_fn(cfg)
+            kind = "bool" if isinstance(value, bool) else "int" if isinstance(value, int) else "float" if isinstance(value, float) else "str"
             values.append({"section": section, "key": key, "value": value, "kind": kind, "before": before.get(f"{section}.{key}")})
 
     palette = {}
@@ -352,6 +373,10 @@ def build_values(cfg):
     subtle = max(3, round(element * 0.6))
     font_size = max(10, min(22, int(cfg["font"].get("size", 16))))
     bar_height = max(26, font_size + 14)
+    raw_gaps_out = int(cfg["spacing"].get("gaps_out", 0))
+    edge_gaps_on = bool(cfg["spacing"].get("edge_gaps", raw_gaps_out > 0))
+    effective_gaps_out = raw_gaps_out if edge_gaps_on else 0
+    values["spacing_gaps_out"] = effective_gaps_out
     derived = {
         "rounding_element": element,
         "rounding_subtle": subtle,
@@ -360,6 +385,7 @@ def build_values(cfg):
         "bar_gap_trim": BAR_GAP_TRIM,
         "bar_top_gap": BAR_TOP_GAP,
         "bar_offset": bar_height + BAR_TOP_GAP,
+        "gaps_out": effective_gaps_out,
     }
     values |= derived
     return values, derived

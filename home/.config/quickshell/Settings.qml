@@ -106,8 +106,9 @@ Singleton {
 		"rounding.window": { section: "appearance", sub: "Windows", label: "Corner rounding", icon: "rounded-corner", min: 0, max: 24, unit: "px", desc: "How round the corners of windows and panels are" },
 		"border.size": { section: "appearance", sub: "Windows", label: "Border width", icon: "square", min: 0, max: 8, unit: "px", desc: "The colored edge of the focused window" },
 		"spacing.gaps_in": { section: "appearance", sub: "Windows", label: "Gaps between windows", icon: "move", min: 0, max: 40, unit: "px" },
-		"spacing.gaps_out": { section: "appearance", sub: "Windows", label: "Gaps at the screen's edges", icon: "move", min: 0, max: 60, unit: "px" },
-		"spacing.fill_single": { section: "appearance", sub: "Windows", label: "A lone window fills the screen", icon: "panel-top", desc: "Up to the bar, with no gaps, while it is the only one on its workspace" },
+		"spacing.edge_gaps": { section: "appearance", sub: "Windows", label: "Screen edge gaps", icon: "move", keywords: "outer gaps margin edge border", desc: "Keep space between windows, panels and the screen's edges" },
+		"spacing.gaps_out": { section: "appearance", sub: "Windows", label: "Screen edge gap size", icon: "move", min: 4, max: 60, unit: "px", keywords: "outer gaps margin edge distance", desc: "Distance from screen edges for windows, bar, drawers and overlays" },
+		"spacing.fill_single": { section: "appearance", sub: "Windows", label: "A lone window fills the screen", icon: "panel-top", desc: "Lone window fills the screen to the edges (ignores edge gaps while alone)" },
 		"opacity.inactive": { section: "appearance", sub: "Windows", label: "Inactive window opacity", icon: "contrast", min: 0.5, max: 1, step: 0.05, unit: "%" },
 		"opacity.dim_special": { section: "appearance", sub: "Windows", label: "Backdrop dim", icon: "contrast", min: 0, max: 0.7, step: 0.05, unit: "%", keywords: "dim special overlay scrim dark", desc: "How dark the desktop gets behind panels, the power menu and special workspaces" },
 		"animation.duration": { section: "appearance", sub: "Effects", label: "Animation speed", icon: "activity", min: 100, max: 600, step: 10, unit: "ms", keywords: "animation speed duration ms snappy slow fast", desc: "Base duration for window, workspace and panel animations" },
@@ -204,6 +205,36 @@ Singleton {
 			isChanged: () => v.before !== undefined && v.before !== null,
 			reset: () => uiApply.run([Commands.bin + "apply-ui", "--reset=" + name], { key: name }),
 			apply: val => {
+				if (name === "spacing.edge_gaps" && val) {
+					var curGap = root.uiValues.find(x => x.section === "spacing" && x.key === "gaps_out");
+					if (curGap && Number(curGap.value) <= 0) {
+						root.uiValues = root.uiValues.map(x => {
+							if (x.section + "." + x.key === name)
+								return Object.assign({}, x, { value: true, before: x.before ?? v.value });
+							if (x.section === "spacing" && x.key === "gaps_out")
+								return Object.assign({}, x, { value: 12, before: x.before ?? curGap.value });
+							return x;
+						});
+						uiApply.run([Commands.bin + "apply-ui", "--set=spacing.edge_gaps=true", "--set=spacing.gaps_out=12"], { key: name });
+						return;
+					}
+				}
+				if (name === "spacing.gaps_out") {
+					var edgeOff = root.uiValues.some(x => x.section === "spacing" && x.key === "edge_gaps" && !x.value);
+					root.uiValues = root.uiValues.map(x => {
+						if (x.section + "." + x.key === name)
+							return Object.assign({}, x, { value: val, before: x.before ?? v.value });
+						if (edgeOff && Number(val) > 0 && x.section === "spacing" && x.key === "edge_gaps")
+							return Object.assign({}, x, { value: true, before: x.before ?? false });
+						return x;
+					});
+					var argv = [Commands.bin + "apply-ui"];
+					if (edgeOff && Number(val) > 0)
+						argv.push("--set=spacing.edge_gaps=true");
+					argv.push("--set=" + name + "=" + String(val));
+					uiApply.run(argv, { key: name });
+					return;
+				}
 				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name ? Object.assign({}, x, { value: val, before: x.before ?? v.value }) : x);
 				uiApply.run([Commands.bin + "apply-ui", "--set=" + name + "=" + String(val)], { key: name });
 			}

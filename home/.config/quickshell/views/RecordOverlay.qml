@@ -572,10 +572,10 @@ StandbyWindow {
 			readonly property bool avoidBottom: root.posY > 650 && root.posX > 220 && root.posX < 780
 
 			visible: root.isPlace
-			x: Math.max(16, Math.min(parent.width - width - 16, root.rx + (root.rw - width) / 2))
+			x: Math.max(Theme.panelMargin, Math.min(parent.width - width - Theme.panelMargin, root.rx + (root.rw - width) / 2))
 			y: avoidBottom
-				? Math.max(Theme.panelTop, root.uy + 20)
-				: Math.min(parent.height - height - 16, root.uy + root.uh - height - 20)
+				? Math.max(Theme.panelTop, root.uy + Theme.panelMargin)
+				: Math.min(parent.height - height - Theme.panelMargin, root.uy + root.uh - height - Theme.panelMargin)
 			width: barRow.implicitWidth + 24
 			height: Theme.controlHeight + 12
 			radius: height / 2
@@ -649,8 +649,8 @@ StandbyWindow {
 			id: countdownCard
 
 			visible: root.isCountdown
-			x: Math.max(16, Math.min(parent.width - width - 16, root.rx + (root.rw - width) / 2))
-			y: Math.max(Theme.panelTop, Math.min(parent.height - height - 16, root.ry + (root.rh - height) / 2))
+			x: Math.max(Theme.panelMargin, Math.min(parent.width - width - Theme.panelMargin, root.rx + (root.rw - width) / 2))
+			y: Math.max(Theme.panelTop, Math.min(parent.height - height - Theme.panelMargin, root.ry + (root.rh - height) / 2))
 			width: Math.max(220, countdownCol.implicitWidth + 44)
 			height: countdownCol.implicitHeight + 32
 			radius: Theme.roundingWindow

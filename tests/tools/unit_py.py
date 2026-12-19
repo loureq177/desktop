@@ -266,6 +266,19 @@ class TestApplyUi(unittest.TestCase):
         self.assertIn('local theme = "github"', (self.cfg / "nvim/after/plugin/ui.lua").read_text(encoding="utf-8"))
         self.assertIn("background = #0d1117", (self.cfg / "ghostty/ui.conf").read_text(encoding="utf-8"))
 
+    def test_edge_gaps_toggle_controls_effective_gaps_out(self):
+        r1 = self.run_apply_ui("--no-reload", "--set=spacing.edge_gaps=false", "--set=spacing.gaps_out=20")
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        ui_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
+        self.assertEqual(ui_json["derived"]["gaps_out"], 0)
+        self.assertIn("gaps_out = 0,", (self.cfg / "hypr/ui.lua").read_text(encoding="utf-8"))
+
+        r2 = self.run_apply_ui("--no-reload", "--set=spacing.edge_gaps=true")
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        ui_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
+        self.assertEqual(ui_json["derived"]["gaps_out"], 20)
+        self.assertIn("gaps_out = 20,", (self.cfg / "hypr/ui.lua").read_text(encoding="utf-8"))
+
 
 class TestApplyApps(unittest.TestCase):
     def setUp(self):

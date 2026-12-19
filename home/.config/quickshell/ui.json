@@ -8,7 +8,8 @@
     },
     "spacing": {
         "gaps_in": 6,
-        "gaps_out": 0,
+        "edge_gaps": false,
+        "gaps_out": 12,
         "fill_single": true
     },
     "opacity": {
@@ -62,6 +63,7 @@
         "bar_margin_y": 2,
         "bar_gap_trim": 2,
         "bar_top_gap": 4,
-        "bar_offset": 34
+        "bar_offset": 34,
+        "gaps_out": 0
     }
 }

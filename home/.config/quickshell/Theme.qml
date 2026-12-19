@@ -176,10 +176,12 @@ Singleton {
 	// Titles and the search field.
 	readonly property int fontSizeLarge: fontSize + 2
 
+	// Effective outer window gap (0 when spacing.edge_gaps is disabled).
+	readonly property int gapsOut: ui.derived?.gaps_out ?? ui.spacing.gaps_out
 	// Bar geometry: shared with Hyprland (look.lua) via apply-ui.
 	readonly property int barHeight: ui.derived?.bar_height ?? 30
 	// Tracks outer window gaps, keeping a tight 6 px margin when windows sit flush to the edges.
-	readonly property int barMarginX: Math.max(6, ui.spacing.gaps_out)
+	readonly property int barMarginX: Math.max(6, gapsOut)
 	readonly property int barMarginY: ui.derived?.bar_margin_y ?? 2
 	// How much of the windows' outer gap the bar gives back on its side.
 	readonly property int barGapTrim: ui.derived?.bar_gap_trim ?? 2
@@ -190,7 +192,7 @@ Singleton {
 	// Matches a NotificationCenter card's width inside the drawer so text wraps identically.
 	readonly property int toastWidth: drawerWidth - paddingCard * 2
 	// Tracks outer window gaps, keeping 10 px breathing room when windows sit flush.
-	readonly property int panelMargin: Math.max(10, ui.spacing.gaps_out)
+	readonly property int panelMargin: Math.max(10, gapsOut)
 	readonly property int panelTop: barMarginY * 2 + barHeight + panelMargin
 	// One tiled window alone fills the screen below the bar (look.lua).
 	readonly property bool fillSingle: ui.spacing.fill_single ?? false
