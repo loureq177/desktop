@@ -68,8 +68,11 @@ PanelWindow {
 			peekBand = false;
 	}
 
+	readonly property bool bottom: Prefs.values.barPosition === "bottom"
+
 	anchors {
-		top: true
+		top: !bar.bottom
+		bottom: bar.bottom
 		left: true
 		right: true
 	}
@@ -233,11 +236,11 @@ PanelWindow {
 		Binding on targetWidth { value: tipWin.target.width; when: tipWin.shown; restoreMode: Binding.RestoreNone }
 		anchor.item: target
 		anchor.rect.x: 0
-		anchor.rect.y: target.height + 6
+		anchor.rect.y: bar.bottom ? -6 : target.height + 6
 		anchor.rect.width: targetWidth
 		anchor.rect.height: 1
-		anchor.edges: Edges.Top
-		anchor.gravity: Edges.Bottom
+		anchor.edges: bar.bottom ? Edges.Bottom : Edges.Top
+		anchor.gravity: bar.bottom ? Edges.Top : Edges.Bottom
 		color: "transparent"
 		implicitWidth: tipCard.width
 		implicitHeight: tipCard.height
@@ -415,6 +418,7 @@ PanelWindow {
 	// empty area of the bar (including the top edge) closes panels first, or hides a special.
 	Item {
 		id: wheelZone
+		y: bar.bottom ? parent.height - height : 0
 		width: parent.width
 		height: bar.overFullscreen && !bar.peeking ? 0 : Theme.barMarginY + Theme.barHeight
 
@@ -500,11 +504,12 @@ PanelWindow {
 	Item {
 		width: parent.width
 		height: bar.bandHeight + bar.cornerExtent
-		y: bar.overFullscreen ? -(1 - bar.shown) * bar.bandHeight : 0
+		y: bar.overFullscreen ? (bar.bottom ? 1 : -1) * (1 - bar.shown) * bar.bandHeight : 0
 		opacity: bar.peekBand ? 1 : bar.bandFade
 		visible: opacity > 0
 
 		Rectangle {
+			y: bar.bottom ? bar.cornerExtent : 0
 			width: parent.width
 			height: bar.bandHeight
 			color: bar.bandColor
@@ -523,11 +528,15 @@ PanelWindow {
 				readonly property bool leftSide: index === 0
 
 				x: leftSide ? 0 : parent.width - width
-				y: bar.bandHeight
+				y: bar.bottom ? 0 : bar.bandHeight
 				width: bar.cornerExtent
 				height: bar.cornerExtent
 				opacity: bar.shown
 				preferredRendererType: Shape.CurveRenderer
+				transform: Scale {
+					yScale: bar.bottom ? -1 : 1
+					origin.y: bar.cornerExtent / 2
+				}
 
 				ShapePath {
 					fillColor: bar.bandColor
@@ -560,7 +569,9 @@ PanelWindow {
 	Item {
 		id: strip
 		x: Theme.barMarginX
-		y: Theme.barMarginY - (1 - bar.shown) * bar.bandHeight
+		y: bar.bottom
+			? parent.height - Theme.barHeight - Theme.barMarginY + (1 - bar.shown) * bar.bandHeight
+			: Theme.barMarginY - (1 - bar.shown) * bar.bandHeight
 		width: parent.width - Theme.barMarginX * 2
 		height: Theme.barHeight
 
@@ -570,6 +581,7 @@ PanelWindow {
 			spacing: 6
 
 			Pill {
+				shown: Prefs.values.barLauncher
 				icon: "search"
 				textColor: isActive ? Theme.accentBlue : Theme.textMain
 				isActive: Panels.active === "launcher"
@@ -578,6 +590,7 @@ PanelWindow {
 			}
 
 			Row {
+				visible: Prefs.values.barWorkspaces
 				Layout.alignment: Qt.AlignVCenter
 				Layout.preferredHeight: Theme.barHeight
 				layer.enabled: true
@@ -644,6 +657,7 @@ PanelWindow {
 			// The activity special, with the memory's number once it is high; the other open
 			// specials follow it, side by side. Actions always has the number.
 			Row {
+				visible: Prefs.values.barSpecials
 				Layout.alignment: Qt.AlignVCenter
 
 				Pill {
@@ -766,7 +780,7 @@ PanelWindow {
 			// click as the app does, right-click for its menu.
 			Repeater {
 				model: ScriptModel {
-					values: SystemTray.items.values.filter(i => i.status !== Status.Passive)
+					values: Prefs.values.barTray ? SystemTray.items.values.filter(i => i.status !== Status.Passive) : []
 				}
 
 				delegate: Pill {
@@ -992,7 +1006,7 @@ PanelWindow {
 
 			Pill {
 				id: btPill
-				shown: System.btConnected.length > 0
+				shown: Prefs.values.barBluetooth && System.btConnected.length > 0
 				icon: System.btIcon
 				isActive: Panels.active === "actions" && Panels.mode === "bluetooth"
 				panel: "actions"

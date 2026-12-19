@@ -10,6 +10,7 @@ PanelWindow {
 	id: win
 
 	readonly property bool shown: Notifications.toasts.count > 0 && Panels.active === ""
+	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
 	readonly property int offscreen: Theme.toastWidth + Theme.panelMargin + 32
 	property int slide: offscreen
 	// Above the screen's bottom as far as the cards are below the windows' top.
@@ -99,16 +100,17 @@ PanelWindow {
 		easing.type: Easing.InCubic
 	}
 
-	// Nothing shows past the bottom, not for the frame before fit() takes it.
+	// Nothing shows past the far edge, not for the frame before fit() takes it.
 	Item {
+		y: win.barBottom ? Theme.panelMargin : 0
 		width: win.width
-		height: Theme.panelTop + win.room
+		height: win.barBottom ? win.room : Theme.panelTop + win.room
 		clip: true
 
 		ListView {
 			id: stack
 			x: win.width - width - Theme.panelMargin + win.slide
-			y: Theme.panelTop
+			y: win.barBottom ? parent.height - height : Theme.panelTop
 			width: Theme.toastWidth
 			height: contentHeight
 			onCountChanged: Qt.callLater(win.fit)

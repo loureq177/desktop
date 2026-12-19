@@ -80,15 +80,17 @@ PanelWindow {
 
 	screen: Panels.screen
 
+	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
+
 	anchors {
-		top: true
+		top: !barBottom
+		bottom: barBottom
 		left: true
 		right: true
 	}
-	margins.top: Theme.barMarginY
 
 	readonly property bool overFullscreen: Hypr.fullscreenOn(win.screen)
-	implicitHeight: Theme.barHeight + (overFullscreen ? 24 : 0)
+	implicitHeight: Theme.barHeight + Theme.barMarginY + (overFullscreen ? 24 : 0)
 
 	readonly property bool animating: reveal.running || nudge.running
 	onAnimatingChanged: System.boostGpu("osd", animating)
@@ -148,7 +150,7 @@ PanelWindow {
 	Item {
 		id: face
 		anchors.horizontalCenter: parent.horizontalCenter
-		y: 0
+		y: win.barBottom ? parent.height - height - Theme.barMarginY : Theme.barMarginY
 		transform: Translate { id: shift }
 		width: (line.width + 2 * Theme.paddingCard) * win.revealed
 		height: Theme.barHeight

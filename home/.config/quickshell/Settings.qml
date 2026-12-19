@@ -39,7 +39,7 @@ Singleton {
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar clock focus record", desc: "Top bar, clock, weather, night light, focus and recording", subs: ["Top bar", "Clock", "Weather", "Night light", "Focus", "Recording"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position clock focus record", desc: "Bar layout and position, clock, weather, night light, focus and recording", subs: ["Bar", "Clock", "Weather", "Night light", "Focus", "Recording"] },
 		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
@@ -386,9 +386,23 @@ Singleton {
 			apply: v => Prefs.set(key, v), isChanged: () => Prefs.changed(key), reset: () => Prefs.reset(key)
 		}, extra ?? {});
 		return [
-			entry("batteryIcon", "Top bar", "Battery icon", "On the bar; turning off switches to percentage (with a bolt while charging)", "battery-medium"),
-			entry("batteryPercent", "Top bar", "Battery percentage", "Show the percentage on the bar, not only on hover", "battery-medium"),
-			entry("weather", "Top bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
+			entry("barPosition", "Bar", "Bar position", "Place the bar at the top or bottom edge of each screen", "panel-top", {
+				kind: "enum", keywords: "top bottom edge dock bar position",
+				choices: [{ label: "Top", value: "top" }, { label: "Bottom", value: "bottom" }]
+			}),
+			entry("barLauncher", "Bar", "Launcher button", "Show the search button at the start of the bar", "search",
+				{ keywords: "bar search finder launcher icon" }),
+			entry("barWorkspaces", "Bar", "Workspaces", "Show workspace dots on the bar", "layout-grid",
+				{ keywords: "bar workspaces dots pager" }),
+			entry("barSpecials", "Bar", "Special workspace icons", "Show open special workspace app indicators on the bar", "sparkles",
+				{ keywords: "bar specials apps indicators" }),
+			entry("barTray", "Bar", "System tray", "Show active tray icons on the bar", "package",
+				{ keywords: "bar system tray icons" }),
+			entry("barBluetooth", "Bar", "Bluetooth indicator", "Show a Bluetooth icon on the bar while devices are connected", "bluetooth",
+				{ keywords: "bar bluetooth connected icon" }),
+			entry("batteryIcon", "Bar", "Battery icon", "On the bar; turning off switches to percentage (with a bolt while charging)", "battery-medium"),
+			entry("batteryPercent", "Bar", "Battery percentage", "Show the percentage on the bar, not only when Actions opens", "battery-medium"),
+			entry("weather", "Bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
 			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
 			entry("clockDate", "Clock", "Date", "Before the time on the bar", "calendar", {
 				kind: "enum", keywords: "weekday day calendar",

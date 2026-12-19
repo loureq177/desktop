@@ -16,6 +16,12 @@ Singleton {
 	// --- User preferences (prefs.json) ---------------------------------------
 	readonly property var values: adapter
 	readonly property var defaults: ({
+		barPosition: "top",
+		barLauncher: true,
+		barWorkspaces: true,
+		barSpecials: true,
+		barTray: true,
+		barBluetooth: true,
 		batteryIcon: true,
 		batteryPercent: false,
 		weather: true,
@@ -75,6 +81,12 @@ Singleton {
 
 		JsonAdapter {
 			id: adapter
+			property string barPosition: root.defaults.barPosition
+			property bool barLauncher: root.defaults.barLauncher
+			property bool barWorkspaces: root.defaults.barWorkspaces
+			property bool barSpecials: root.defaults.barSpecials
+			property bool barTray: root.defaults.barTray
+			property bool barBluetooth: root.defaults.barBluetooth
 			property bool batteryIcon: root.defaults.batteryIcon
 			property bool batteryPercent: root.defaults.batteryPercent
 			property bool weather: root.defaults.weather

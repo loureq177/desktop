@@ -43,14 +43,15 @@ PopupWindow {
 	}
 
 	readonly property int shadowPad: 16
+	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
 	property real progress: 0
 
 	visible: shown || progress > 0
 	anchor.rect.x: -shadowPad
-	anchor.rect.y: anchor.item ? anchor.item.height + 6 : 0
+	anchor.rect.y: anchor.item ? (barBottom ? -6 : anchor.item.height + 6) : 0
 	anchor.rect.height: 1
-	anchor.edges: Edges.Top
-	anchor.gravity: Edges.Bottom
+	anchor.edges: barBottom ? Edges.Bottom : Edges.Top
+	anchor.gravity: barBottom ? Edges.Top : Edges.Bottom
 	grabFocus: shown
 	color: "transparent"
 	implicitWidth: card.width + shadowPad * 2
