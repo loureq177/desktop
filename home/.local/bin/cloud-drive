@@ -229,24 +229,28 @@ def ask_google_client(known: tuple[str, str] | None = None) -> tuple[str, str]:
         (
             "Create a project",
             f"{CONSOLE}/projectcreate",
-            "Pick any name (e.g. linux-drive) and click Create. Wait ~10s and select it in the top bar.",
+            "Name it anything (e.g. linux-drive) -> Create -> select it in the top bar.",
         ),
         (
-            "Enable the Google Drive API",
+            "Enable Google Drive API",
             f"{CONSOLE}/apis/library/drive.googleapis.com",
-            "Make sure your new project is selected at the top, then click Enable.",
+            "Click Enable.",
         ),
         (
-            "Configure OAuth & Publish App (prevents 7-day token expiry)",
+            "Google Auth Platform (the annoying part)",
             f"{CONSOLE}/auth/overview",
-            "Click Get started -> App name: anything, Support email: yours, Audience: External -> Finish.\n"
-            "     Then open Audience in the left menu and click Publish App (no Google review needed for personal use).",
+            "1) Click Get started:\n"
+            "        - App Information: any name + your email -> Next\n"
+            "        - Audience: External -> Next\n"
+            "        - Contact Information: your email -> Next\n"
+            "        - Finish: tick 'I agree' -> Continue -> Create\n"
+            "     2) In the left menu, click Audience -> Publish App -> Confirm\n"
+            "        (stops 7-day token expiry; ignore any 'verification' banner).",
         ),
         (
-            "Create Desktop OAuth credentials",
+            "Create Desktop OAuth client",
             f"{CONSOLE}/auth/clients/create",
-            "Application type: Desktop app, Name: anything -> Create.\n"
-            "     Either click 'Download JSON' or copy the Client ID and Client secret.",
+            "Application type: Desktop app -> Create -> click Download JSON (or copy Client ID + secret).",
         ),
     ]
 
