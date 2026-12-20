@@ -105,7 +105,7 @@ if [ -L "$ui_toml" ] || [ ! -e "$ui_toml" ]; then
     fi
 fi
 for rendered in \
-    ui/ui.sh hypr/ui.lua hypr/hyprlock.conf hypr/hyprtoolkit.conf \
+    ui/ui.sh hypr/ui.lua hypr/hyprtoolkit.conf \
     nvim/after/plugin/ui.lua gtk-3.0/gtk.css gtk-4.0/gtk.css \
     qt6ct/qt6ct.conf qt6ct/colors/ui.conf ghostty/ui.conf quickshell/ui.json \
     git/delta-ui.conf; do

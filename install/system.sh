@@ -82,7 +82,7 @@ if compgen -G "/sys/class/power_supply/BAT*" >/dev/null 2>&1; then
 fi
 
 _log_info "Configuring autologin on tty1..."
-# No display manager: getty autologins the user, /etc/profile.d execs Hyprland, hyprlock locks.
+# No display manager: getty autologins the user, /etc/profile.d execs Hyprland, Quickshell locks.
 # Nothing may write to tty1 (fbcon would take it, a ~0.7 s modeset), so login runs directly.
 autologin_conf=$(mktemp)
 trap 'rm -f "${autologin_conf:-}"' EXIT

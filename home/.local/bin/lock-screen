@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Trigger or query the instant Quickshell session lock screen.
+set -euo pipefail
+
+cmd="${1:-lock}"
+run_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+case "$cmd" in
+-h | --help)
+    echo "usage: lock-screen [lock|on-start|status]"
+    exit 0
+    ;;
+lock)
+    qs ipc call lock lock >/dev/null 2>&1
+    ;;
+on-start)
+    mkdir -p "$run_dir"
+    : >"$run_dir/quickshell-lock-on-start"
+    qs ipc call lock lock >/dev/null 2>&1 || true
+    ;;
+status)
+    qs ipc call lock status 2>/dev/null || echo "unlocked"
+    ;;
+*)
+    echo "usage: lock-screen [lock|on-start|status]" >&2
+    exit 2
+    ;;
+esac

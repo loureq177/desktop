@@ -107,7 +107,7 @@ UNITS="home/.config/systemd/user"
     # config under etc/ -> the package that reads it
     local -A owner=(
         [etc/systemd/zram-generator.conf]=zram-generator
-        [etc/pam.d/hyprlock]=hyprlock
+        [etc/pam.d/quickshell]=quickshell
         [etc/xdg/reflector/reflector.conf]=reflector
     )
     local file
@@ -211,7 +211,7 @@ stow_ignored() {
     need stow
     # Docs, machine-local files, and apply-ui's runtime theme files stay unlinked so
     # switching themes or machine settings never dirties the repo.
-    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/ui/ui\.(toml|sh)|\.config/hypr/(ui\.lua|hyprlock\.conf|hyprtoolkit\.conf)|\.config/nvim/after/plugin/ui\.lua|\.config/gtk-[34]\.0/gtk\.css|\.config/qt6ct/(qt6ct\.conf|colors/ui\.conf)|\.config/ghostty/ui\.conf|\.config/quickshell/ui\.json|\.config/git/delta-ui\.conf)$'
+    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/ui/ui\.(toml|sh)|\.config/hypr/(ui\.lua|hyprtoolkit\.conf)|\.config/nvim/after/plugin/ui\.lua|\.config/gtk-[34]\.0/gtk\.css|\.config/qt6ct/(qt6ct\.conf|colors/ui\.conf)|\.config/ghostty/ui\.conf|\.config/quickshell/ui\.json|\.config/git/delta-ui\.conf)$'
     local path bad=0
     while IFS= read -r path; do
         [[ -n "$path" ]] || continue
@@ -310,7 +310,7 @@ listed_packages() {
     # tools guarded by `command -v` (showtime, fwupdmgr, ...) are left out.
     local needed=(
         qs notify-send nmcli brightnessctl checkupdates pacdiff paccache cliphist wl-copy wl-paste wtype
-        hyprctl Hyprland hypridle hyprlock hyprsunset hyprpicker pw-record sox uv flock jq grim slurp socat
+        hyprctl Hyprland hypridle hyprsunset hyprpicker pw-record sox uv flock jq grim slurp socat
         tesseract canberra-gtk-play satty wf-recorder pactl wpctl v4l2-ctl powerprofilesctl
         curl playerctl stow python3 dconf systemd-inhibit xdg-open ghostty flatpak git
     )

@@ -214,7 +214,7 @@ EOF
 
 @test "core CLI scripts support --help safely without side effects" {
     local script
-    for script in sysupdate sysclean dictation record-screen screensaver network default-apps apply-ui ocr; do
+    for script in sysupdate sysclean dictation record-screen screensaver lock-screen network default-apps apply-ui ocr; do
         run "$REPO/home/.local/bin/$script" --help
         assert_status 0
         [[ "$output" == *"usage:"* ]] || fail "$script --help did not print usage:" "$output"

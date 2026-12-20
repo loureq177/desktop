@@ -15,7 +15,6 @@
 --ignore=^\.config/ui/ui\.toml$
 --ignore=^\.config/ui/ui\.sh$
 --ignore=^\.config/hypr/ui\.lua$
---ignore=^\.config/hypr/hyprlock\.conf$
 --ignore=^\.config/hypr/hyprtoolkit\.conf$
 --ignore=^\.config/nvim/after/plugin/ui\.lua$
 --ignore=^\.config/gtk-3\.0/gtk\.css$

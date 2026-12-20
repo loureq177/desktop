@@ -25,7 +25,7 @@ dim_special = 0.55
 [animation]
 duration = 360
 
-# The blurred wallpaper behind the lock screen (hyprlock).
+# The blurred wallpaper behind the lock screen (LockView).
 [lock]
 brightness = 0.55
 vibrancy = 0.2

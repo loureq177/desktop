@@ -26,6 +26,14 @@ Singleton {
 	property string peekScreen: ""
 	// Fullscreen terminal-style screensaver overlay across all monitors.
 	property bool screensaver: false
+	// Instant Wayland ext-session-lock-v1 screen (LockView.qml).
+	property bool locked: false
+
+	function lockScreen(): void {
+		root.screensaver = false;
+		root.close();
+		root.locked = true;
+	}
 	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
 	// otherwise sleeps cleanly to the next whole minute (or scheduled night-light ramp).
 	property date now: new Date()
@@ -147,10 +155,22 @@ Singleton {
 	}
 
 	IpcHandler {
+		target: "lock"
+
+		function lock(): void {
+			root.lockScreen();
+		}
+
+		function status(): string {
+			return root.locked ? "locked" : "unlocked";
+		}
+	}
+
+	IpcHandler {
 		target: "screensaver"
 
 		function canIdle(): string {
-			if (!Prefs.values.screensaverEnabled)
+			if (root.locked || !Prefs.values.screensaverEnabled)
 				return "no";
 			if (Battery.present && Battery.onBattery && !Prefs.values.screensaverOnBattery)
 				return "no";
@@ -158,6 +178,8 @@ Singleton {
 		}
 
 		function start(): void {
+			if (root.locked)
+				return;
 			root.close();
 			root.screensaver = true;
 		}
@@ -174,6 +196,8 @@ Singleton {
 		}
 
 		function toggle(): void {
+			if (root.locked)
+				return;
 			if (root.screensaver) {
 				root.screensaver = false;
 			} else {

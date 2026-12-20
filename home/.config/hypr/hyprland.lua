@@ -123,7 +123,7 @@ end)
 hl.on("hyprland.start", function()
 	env("DISPLAY", ":0")
 	local cmds = {
-		"hyprlock",
+		"~/.local/bin/lock-screen on-start",
 		"sh -c 'dbus-update-activation-environment --systemd "
 			.. table.concat(exported, " ")
 			.. "; systemctl --user reset-failed; systemctl --user restart hyprland-session.target'",

@@ -24,7 +24,6 @@ THEMES_DIR = CONFIG_DIR / "ui" / "themes"
 TEMPLATES = {
     "ui.lua": "hypr/ui.lua",
     "ui.sh": "ui/ui.sh",
-    "hyprlock.conf": "hypr/hyprlock.conf",
     "hyprtoolkit.conf": "hypr/hyprtoolkit.conf",
     "nvim.lua": "nvim/after/plugin/ui.lua",
     "gtk.css": "gtk-3.0/gtk.css",

@@ -33,7 +33,7 @@ compromise on functionality.
     - Weather module, for where the network is or a town set in Settings
     - Memory on the bar above 70%
     - Tray: the apps running in the background (Discord, Steam)
-- **Hyprlock**: password
+- **Lock screen**: instant Quickshell `WlSessionLock` + PAM lock screen with GPU-blurred wallpaper
 - **Theme switcher** in Settings (`SUPER + S` › Appearance › Theme, or search "Theme" in the
   launcher): instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
   Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)

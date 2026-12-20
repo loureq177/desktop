@@ -5,7 +5,6 @@
 hyprland
 hyprcursor
 hypridle
-hyprlock
 hyprpicker
 hyprshutdown
 hyprsunset
