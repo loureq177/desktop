@@ -55,6 +55,11 @@ function _commonPrefix(a, b) {
 	return i;
 }
 
+// Fold accents/diacritics (incl. Polish ł/Ł) so queries match across Latin locales.
+function _fold(text) {
+	return String(text || "").toLowerCase().replace(/ł/g, "l").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 // Word-boundary-aware fuzzy subsequence (fzy/VS Code style) for acronyms and compact typos ("gcal", "scrnsht").
 function _fuzzySubseq(text, ql) {
 	var m = ql.length, n = text.length;
@@ -63,7 +68,7 @@ function _fuzzySubseq(text, ql) {
 	var qi = 0, prev = -1, gaps = 0, boundaryHits = 0;
 	for (var i = 0; i < n && qi < m; i++) {
 		if (text.charCodeAt(i) === ql.charCodeAt(qi)) {
-			if (i === 0 || /[^a-z0-9ąćęłńóśźż]/.test(text[i - 1]))
+			if (i === 0 || /[^a-z0-9]/.test(text[i - 1]))
 				boundaryHits++;
 			if (prev !== -1 && i > prev + 1)
 				gaps += i - prev - 1;
@@ -110,21 +115,22 @@ function _tokenWordScore(words, t, allowTwoCharSubstr) {
 // How well ql (lowercase) matches text: 0 prefix, 1 word-start, 2 substring, 3+ fuzzy subsequence
 // or Damerau-Levenshtein prefix distance (typos & inflections); -1 when it does not match.
 function fieldScore(text, ql) {
-	var h = (text || "").toLowerCase();
-	if (h === "" || ql === "")
+	var h = _fold(text);
+	var q = _fold(ql);
+	if (h === "" || q === "")
 		return -1;
-	var at = h.indexOf(ql);
+	var at = h.indexOf(q);
 	if (at === 0)
 		return 0;
-	var words = h.split(/[^a-z0-9ąćęłńóśźż]+/).filter(w => w !== "");
+	var words = h.split(/[^a-z0-9]+/).filter(w => w !== "");
 	if (at > 0)
-		return words.some(w => w.startsWith(ql)) ? 1 : ql.length > 1 ? 2 : -1;
-	if (ql.length < 2)
+		return words.some(w => w.startsWith(q)) ? 1 : q.length > 1 ? 2 : -1;
+	if (q.length < 2)
 		return -1;
-	var ws = _tokenWordScore(words, ql, true);
+	var ws = _tokenWordScore(words, q, true);
 	if (ws !== -1)
 		return ws;
-	var fz = _fuzzySubseq(h, ql);
+	var fz = _fuzzySubseq(h, q);
 	return fz !== -1 ? 3 + Math.max(0, fz) : -1;
 }
 

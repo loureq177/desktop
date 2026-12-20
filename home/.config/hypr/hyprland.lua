@@ -24,10 +24,13 @@ local function read_file(path)
 	return (out:gsub("%s+$", ""))
 end
 
--- Intel iGPU sits at 00:02.0; AMD discrete GPUs report mem_info_vram_vendor.
+-- Integrated GPU detection: Intel via boot_vga (falling back to 00:02.0), AMD via empty mem_info_vram_vendor.
 local function integrated(card)
 	local vendor = read_file(card .. "/device/vendor")
 	if vendor == "0x8086" then
+		if read_file(card .. "/device/boot_vga") == "1" then
+			return true
+		end
 		local p = io.popen("readlink -f " .. card .. "/device")
 		if p == nil then
 			return false
@@ -37,6 +40,22 @@ local function integrated(card)
 		return resolved:find("0000:00:02.0", 1, true) ~= nil
 	end
 	return vendor == "0x1002" and read_file(card .. "/device/mem_info_vram_vendor") == ""
+end
+
+local function has_nvidia()
+	local p = io.popen("ls -d /sys/class/drm/card[0-9]* 2>/dev/null")
+	if p == nil then
+		return false
+	end
+	local found = false
+	for card in p:lines() do
+		if card:match("/card%d+$") and read_file(card .. "/device/vendor") == "0x10de" then
+			found = true
+			break
+		end
+	end
+	p:close()
+	return found
 end
 
 -- With an iGPU + dGPU, render the session on the iGPU; the dGPU is for what asks for it.
@@ -89,8 +108,10 @@ for _, prefix in ipairs({ "XCURSOR", "HYPRCURSOR" }) do
 end
 env("SAL_USE_VCLPLUGIN", "gtk3")
 env("QT_QPA_PLATFORMTHEME", "qt6ct")
--- NVDEC drops parts of keyframes in wf-recorder's casts: libav decodes H.264.
-env("GST_PLUGIN_FEATURE_RANK", "nvh264dec:NONE")
+if has_nvidia() then
+	-- NVDEC drops parts of keyframes in wf-recorder's casts: libav decodes H.264.
+	env("GST_PLUGIN_FEATURE_RANK", "nvh264dec:NONE")
+end
 
 -- --- Autostart ---------------------------------------------------------------
 

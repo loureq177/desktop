@@ -151,9 +151,7 @@ do
 	local bind = section("Capture")
 	bind("print", "Screenshot", exec("~/.local/bin/screenshot region"))
 	bind("SHIFT + print", "Screenshot of the screen", exec("~/.local/bin/screenshot fullscreen"))
-	-- The Legion's PrtSc without Fn in hotkey mode: KEY_SELECTIVE_SCREENSHOT, no keysym.
-	bind("code:642", "Screenshot", exec("~/.local/bin/screenshot region"))
-	bind("SHIFT + code:642", "Screenshot of the screen", exec("~/.local/bin/screenshot fullscreen"))
+	util.machine.binds(bind, exec)
 	bind("SUPER + D", "Dictation", exec("~/.local/bin/dictation"))
 	-- Only while dictation runs: the script turns it on and off (M.dictation_cancel).
 	local cancel = bind("escape", "Cancel dictation", exec("~/.local/bin/dictation cancel"))

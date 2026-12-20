@@ -6,6 +6,18 @@ command -v nvidia-smi >/dev/null 2>&1 || exit 0
 state=/run/nvidia-clock-floor
 floor_gr=600
 
+# Only needed on hybrid systems where an integrated GPU drives the compositor and
+# an external monitor hangs off the NVIDIA dGPU; single-GPU desktops manage clocks normally.
+has_other_gpu=0
+for v in /sys/class/drm/card[0-9]*/device/vendor; do
+    [ -r "$v" ] || continue
+    if [ "$(cat "$v")" != "0x10de" ]; then
+        has_other_gpu=1
+        break
+    fi
+done
+[ "$has_other_gpu" -eq 1 ] || exit 0
+
 # The connectors settle after the event.
 sleep 1
 

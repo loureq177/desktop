@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "usage: ocr"
+    echo "Env: OCR_LANG (default: eng, e.g. OCR_LANG=pol+eng)"
+    exit 0
+fi
+
 source "$HOME/.local/lib/dotfiles/capture.sh"
 single_instance ocr_slurp
 
@@ -9,7 +15,8 @@ trap stop_picker EXIT
 pick_region --freeze || exit 0
 is_click "$GEOM" && exit 0
 
-TEXT=$(timeout 5 grim -g "$GEOM" - | tesseract stdin stdout -l pol+eng -c preserve_interword_spaces=1 2>/dev/null || true)
+OCR_LANG="${OCR_LANG:-eng}"
+TEXT=$(timeout 5 grim -g "$GEOM" - | tesseract stdin stdout -l "$OCR_LANG" -c preserve_interword_spaces=1 2>/dev/null || true)
 TRIMMED_TEXT="$(printf '%s' "$TEXT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
 exec 200>&-

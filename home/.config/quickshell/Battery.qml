@@ -55,11 +55,11 @@ Singleton {
 			onRead: line => {
 				if (!line.includes("/power_supply/"))
 					return;
-				// The mains adapter (ADP1, AC), as ghostty-effects reads it; USB-C ones waver.
-				var charger = line.match(/\/power_supply\/(A[^ \/]*) /);
-				if (charger) {
-					chargerFile.path = "/sys/class/power_supply/" + charger[1] + "/online";
-					chargerFile.reload();
+				var m = line.match(/\/power_supply\/([^ \/]+) /);
+				if (m && m[1] !== root.device?.nativePath) {
+					chargerTypeFile.supply = m[1];
+					chargerTypeFile.path = "/sys/class/power_supply/" + m[1] + "/type";
+					chargerTypeFile.reload();
 				}
 				statusFile.reload();
 			}
@@ -78,6 +78,18 @@ Singleton {
 		id: plugSettle
 		interval: 10000
 		onTriggered: root.plugChanged = false
+	}
+
+	FileView {
+		id: chargerTypeFile
+		property string supply: ""
+		printErrors: false
+		onLoaded: {
+			if (this.text().trim() === "Mains" && supply !== "") {
+				chargerFile.path = "/sys/class/power_supply/" + supply + "/online";
+				chargerFile.reload();
+			}
+		}
 	}
 
 	FileView {

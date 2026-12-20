@@ -30,4 +30,9 @@ return {
 	-- autostart = {
 	-- 	"wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.25", -- a hot microphone
 	-- },
+
+	-- Hardware-specific binds (e.g. laptop vendor scancodes).
+	-- binds = function(bind, exec)
+	-- 	bind("code:642", "Screenshot", exec("~/.local/bin/screenshot region"))
+	-- end,
 }

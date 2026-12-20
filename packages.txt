@@ -18,7 +18,9 @@ xdg-desktop-portal-gtk
 xdg-desktop-portal-hyprland
 xwayland-satellite
 gnome-keyring
+bluez
 networkmanager
+upower
 zram-generator
 
 # Audio and media
@@ -69,7 +71,6 @@ socat
 sox
 tesseract
 tesseract-data-eng
-tesseract-data-pol
 uv
 v4l-utils
 wf-recorder
@@ -77,7 +78,7 @@ wl-clip-persist
 wl-clipboard
 wtype
 
-# The desktop's own applications; fuse2 runs AppImages (SKLauncher), fuse3 + rclone mount cloud drives
+# The desktop's own applications; fuse2 runs AppImages, fuse3 + rclone mount cloud drives
 fuse2
 fuse3
 rclone

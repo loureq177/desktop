@@ -13,8 +13,6 @@ ExecStart=/usr/bin/quickshell --no-duplicate
 Environment=MALLOC_CONF=narenas:1,muzzy_decay_ms:0
 # The shell draws its own look: qt6ct's palette and fonts are for the other Qt programs.
 Environment=QT_QPA_PLATFORMTHEME=
-# Experiment: the shell hangs in NVIDIA's EGL after a resume; does it without explicit sync?
-Environment=__NV_DISABLE_EXPLICIT_SYNC=1
 SyslogIdentifier=quickshell
 Restart=on-failure
 RestartSec=1

@@ -356,7 +356,7 @@ queue "Local builds" makepkg step_check_builds
 queue "Flatpak apps" flatpak step_flatpak
 queue "Firmware" fwupdmgr step_firmware
 queue "Zsh plugins" zsh step_zsh
-queue "Neovim plugins" nvim step_nvim
+[[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim" ]] && queue "Neovim plugins" nvim step_nvim
 queue "uv tools" uv step_uv
 queue "tldr pages" tldr step_tldr
 run_tasks "Updating"

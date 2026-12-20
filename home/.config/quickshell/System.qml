@@ -146,7 +146,8 @@ Singleton {
 			"done\n" +
 			"for p in /sys/class/drm/card[0-9]*/device/power_dpm_force_performance_level; do\n" +
 			"  [ -w \"$p\" ] && { printf '%s\\n' \"$p\"; exit 0; }\n" +
-			"done\n"
+			"done\n" +
+			"exit 0\n"
 		]
 		stdout: StdioCollector {
 			onStreamFinished: {

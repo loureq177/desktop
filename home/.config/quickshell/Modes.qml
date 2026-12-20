@@ -539,6 +539,6 @@ Singleton {
 	Timer {
 		id: effectsSync
 		running: true
-		onTriggered: Quickshell.execDetached([Commands.bin + "ghostty-effects"])
+		onTriggered: Quickshell.execDetached(["sh", "-c", '[ -x "$1" ] && exec "$1"', "sh", Commands.bin + "ghostty-effects"])
 	}
 }

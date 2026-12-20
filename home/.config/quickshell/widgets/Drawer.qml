@@ -92,7 +92,7 @@ FocusScope {
 
 		x: parent.width - width - Theme.panelMargin + root.offset
 		y: Prefs.values.barPosition === "bottom" ? parent.height - Theme.panelTop - height : Theme.panelTop
-		width: root.cardWidth
+		width: Math.min(root.cardWidth, parent.width - Theme.panelMargin * 2)
 		height: Math.min(root.maxHeight, root.contentHeight + Theme.paddingCard * 2)
 		opacity: root.handoff ? root.progress : 1
 		color: "transparent"

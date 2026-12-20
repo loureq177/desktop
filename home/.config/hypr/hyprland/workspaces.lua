@@ -92,8 +92,21 @@ function M.create(env)
 		api.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
 	end
 
+	local function built_in()
+		if laptop ~= nil then
+			return laptop
+		end
+		for _, m in ipairs(api.get_monitors()) do
+			if m.name and (m.name:match("^eDP%-") or m.name:match("^LVDS%-") or m.name:match("^DSI%-")) then
+				return { output = m.name }
+			end
+		end
+		return nil
+	end
+
 	local function panel()
-		return laptop and api.get_monitor(laptop.output) or nil
+		local b = built_in()
+		return b and api.get_monitor(b.output) or nil
 	end
 
 	local function panel_name()
@@ -450,7 +463,8 @@ function M.create(env)
 
 	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
 	function S.place(closed_override)
-		if laptop == nil then
+		local b = built_in()
+		if b == nil then
 			return
 		end
 		local p, others = panel(), externals()
@@ -459,7 +473,7 @@ function M.create(env)
 		local position = is_parked and PARKED or panel_position()
 		if position ~= applied then
 			applied = position
-			rule(laptop, position)
+			rule(b, position)
 		end
 		local was_parked = parked
 		parked = is_parked and p and p.name or nil

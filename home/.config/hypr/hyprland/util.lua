@@ -22,6 +22,7 @@ local raw_machine = M.load_table("hypr/local.lua")
 M.machine = {
 	keyboard = list(raw_machine.keyboard),
 	env = type(raw_machine.env) == "function" and raw_machine.env or function(_) end,
+	binds = type(raw_machine.binds) == "function" and raw_machine.binds or function(_, _) end,
 	laptop = type(raw_machine.laptop) == "table" and raw_machine.laptop or nil,
 	monitors = list(raw_machine.monitors),
 	autostart = list(raw_machine.autostart),

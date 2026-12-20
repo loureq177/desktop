@@ -1,4 +1,10 @@
 #!/bin/sh
 # Asks for the NVIDIA GPU, which hyprland.lua hides from Vulkan for everything else.
 unset VK_DRIVER_FILES VK_ICD_FILENAMES
-exec /usr/bin/prime-run "$@"
+if [ -x /usr/bin/prime-run ]; then
+    exec /usr/bin/prime-run "$@"
+fi
+export __NV_PRIME_RENDER_OFFLOAD=1
+export __VK_LAYER_NV_optimus=NVIDIA_only
+export __GLX_VENDOR_LIBRARY_NAME=nvidia
+exec "$@"

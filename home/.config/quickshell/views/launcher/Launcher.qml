@@ -131,7 +131,7 @@ StandbyWindow {
 			y: Math.round((parent.height - Theme.listHeight - search.height - column.spacing - Theme.paddingCard * 2) / 2)
 			transformOrigin: Item.Top
 			scale: 0.82 + 0.18 * root.progress
-			width: Theme.windowWidth
+			width: Math.min(Theme.windowWidth, parent.width - Theme.panelMargin * 2)
 			height: column.implicitHeight + Theme.paddingCard * 2
 			color: "transparent"
 			clip: true

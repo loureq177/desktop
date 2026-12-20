@@ -161,7 +161,7 @@ EOF
 @test "sysupdate prints per-item detail rows for flatpak, nvim, uv, and zsh and warns on uv errors" {
     local fakebin="$BATS_TEST_TMPDIR/bin"
     local fakehome="$BATS_TEST_TMPDIR/home"
-    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/share/zinit/zinit.git"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/share/zinit/zinit.git" "$fakehome/.local/share/nvim/lazy/lazy.nvim"
     cp "$REPO/home/.local/lib/dotfiles/"*.sh "$fakehome/.local/lib/dotfiles/"
     printf '# stub\n' >"$fakehome/.local/share/zinit/zinit.git/zinit.zsh"
 
@@ -214,9 +214,82 @@ EOF
 
 @test "core CLI scripts support --help safely without side effects" {
     local script
-    for script in sysupdate sysclean dictation record-screen screensaver network default-apps apply-ui; do
+    for script in sysupdate sysclean dictation record-screen screensaver network default-apps apply-ui ocr; do
         run "$REPO/home/.local/bin/$script" --help
         assert_status 0
         [[ "$output" == *"usage:"* ]] || fail "$script --help did not print usage:" "$output"
     done
+}
+
+@test "System.boostGpu resolves AMD iGPU safely, ref-counts holders, and no-ops off AMD" {
+    need node
+    grep -q 'DRIVER=="amdgpu".*power_dpm_force_performance_level' "$REPO/etc/udev/rules.d/70-gpu-boost.rules" ||
+        fail "70-gpu-boost.rules missing amdgpu power_dpm_force_performance_level rule"
+
+    local script="$BATS_TEST_TMPDIR/find-gpu.sh"
+    node -e '
+        const fs = require("fs");
+        const qml = fs.readFileSync(process.argv[1], "utf8");
+        const m = qml.match(/id:\s*findGpuLevel[\s\S]*?command:\s*\[\s*"sh",\s*"-c",\s*([\s\S]*?)\n\t\t\]/);
+        if (!m) process.exit(2);
+        const body = eval(m[1]).replace(/\/sys\/class\/drm/g, process.argv[2]);
+        fs.writeFileSync(process.argv[3], "#!/bin/sh\n" + body);
+    ' "$REPO/home/.config/quickshell/System.qml" "$BATS_TEST_TMPDIR/drm" "$script"
+    chmod +x "$script"
+
+    # 1. No AMD cards (Intel/NVIDIA-only machine): clean no-op with empty output.
+    mkdir -p "$BATS_TEST_TMPDIR/drm/card0/device"
+    run env -u AQ_DRM_DEVICES sh "$script"
+    assert_status 0
+    [[ -z "$output" ]] || fail "expected empty output off AMD, got:" "$output"
+
+    # 2. Hybrid AMD dGPU (card0, has VRAM vendor) + AMD iGPU (card1, empty VRAM vendor): picks iGPU.
+    mkdir -p "$BATS_TEST_TMPDIR/drm/card0/device" "$BATS_TEST_TMPDIR/drm/card1/device"
+    printf 'auto\n' >"$BATS_TEST_TMPDIR/drm/card0/device/power_dpm_force_performance_level"
+    printf 'SAMSUNG\n' >"$BATS_TEST_TMPDIR/drm/card0/device/mem_info_vram_vendor"
+    printf 'auto\n' >"$BATS_TEST_TMPDIR/drm/card1/device/power_dpm_force_performance_level"
+    : >"$BATS_TEST_TMPDIR/drm/card1/device/mem_info_vram_vendor"
+    run env -u AQ_DRM_DEVICES sh "$script"
+    assert_status 0
+    [[ "$output" == "$BATS_TEST_TMPDIR/drm/card1/device/power_dpm_force_performance_level" ]] ||
+        fail "expected iGPU card1 over dGPU card0, got:" "$output"
+
+    # 3. AQ_DRM_DEVICES udev symlink resolves first device via readlink -f.
+    mkdir -p "$BATS_TEST_TMPDIR/devdri"
+    : >"$BATS_TEST_TMPDIR/devdri/card0"
+    ln -sf "$BATS_TEST_TMPDIR/devdri/card0" "$BATS_TEST_TMPDIR/devdri/amd-primary"
+    run env AQ_DRM_DEVICES="$BATS_TEST_TMPDIR/devdri/amd-primary:/dev/dri/card1" sh "$script"
+    assert_status 0
+    [[ "$output" == "$BATS_TEST_TMPDIR/drm/card0/device/power_dpm_force_performance_level" ]] ||
+        fail "expected AQ_DRM_DEVICES symlink target card0, got:" "$output"
+
+    # 4. boostGpu holder reference-counting + battery gate extracted from System.qml.
+    run node -e '
+        const fs = require("fs");
+        const qml = fs.readFileSync(process.argv[1], "utf8");
+        const m = qml.match(/function boostGpu\(name: string, on: bool\): void \{([\s\S]*?)\n\t\}/);
+        if (!m) process.exit(2);
+        let gpuHolders = {};
+        let onBattery = true;
+        const wanted = () => onBattery && Object.keys(gpuHolders).length > 0;
+        const boostGpu = new Function("name", "on", "get", "set",
+            "let gpuHolders = get();" + m[1] + "; set(gpuHolders);");
+        const call = (n, on) => boostGpu(n, on, () => gpuHolders, v => { gpuHolders = v; });
+        const assert = (c, msg) => { if (!c) { console.error(msg); process.exit(1); } };
+
+        assert(!wanted(), "idle should not boost");
+        call("unknown", false);
+        assert(!wanted(), "releasing unknown holder is a no-op");
+        call("drawer actions", true);
+        assert(wanted(), "first holder on battery enables boost");
+        call("modal", true);
+        call("drawer actions", false);
+        assert(wanted(), "boost stays on while second holder remains");
+        onBattery = false;
+        assert(!wanted(), "AC power disables boost even with active holders");
+        onBattery = true;
+        call("modal", false);
+        assert(!wanted(), "boost drops once last holder releases");
+    ' "$REPO/home/.config/quickshell/System.qml"
+    assert_status 0
 }
