@@ -39,7 +39,7 @@ Singleton {
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record", desc: "Bar layout and position, quick actions, clock, weather, night light, focus and recording", subs: ["Bar", "Quick actions", "Clock", "Weather", "Night light", "Focus", "Recording"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus and recording", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording"] },
 		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
@@ -399,9 +399,11 @@ Singleton {
 			entry("barTray", "Bar", "System tray", "Show active tray icons on the bar", "package",
 				{ keywords: "bar system tray icons" }),
 			entry("barBluetooth", "Bar", "Bluetooth indicator", "Show a Bluetooth icon on the bar while devices are connected", "bluetooth",
-				{ keywords: "bar bluetooth connected icon" }),
+				{ keywords: "bar bluetooth connected icon" })
+		].concat(Battery.present ? [
 			entry("batteryIcon", "Bar", "Battery icon", "On the bar; turning off switches to percentage (with a bolt while charging)", "battery-medium"),
-			entry("batteryPercent", "Bar", "Battery percentage", "Show the percentage on the bar, not only when Actions opens", "battery-medium"),
+			entry("batteryPercent", "Bar", "Battery percentage", "Show the percentage on the bar, not only when Actions opens", "battery-medium")
+		] : [], [
 			entry("weather", "Bar", "Weather", "The temperature and the sky, a click for the forecast", "cloud-sun"),
 			entry("clockSeconds", "Clock", "Seconds", "In the time on the bar", "clock"),
 			entry("clockDate", "Clock", "Date", "Before the time on the bar", "calendar", {
@@ -420,7 +422,7 @@ Singleton {
 				{ keywords: "record screen microphone mic voice" }),
 			entry("recordCam", "Recording", "Include webcam overlay", "Show the floating camera overlay by default when recording", "camera",
 				{ keywords: "record screen camera webcam" })
-		];
+		]);
 	}
 
 	function halfHours(from: int, to: int): var {
@@ -432,8 +434,8 @@ Singleton {
 
 	readonly property var desktopEntries: {
 		var night = (key, label, icon, times, value, defVal, apply, resetFn) => ({
-			id: "nightlight:" + key, source: "nightlight", key: key, name: label, section: "desktop", sub: "Night light",
-			group: "Desktop › Night light", label: label, icon: icon, kind: "enum", value: value, keywords: "night light schedule blue light",
+			id: "nightlight:" + key, source: "nightlight", key: key, name: label, section: "desktop", sub: "Warm light",
+			group: "Desktop › Warm light", label: label, icon: icon, kind: "enum", value: value, keywords: "warm light night light schedule blue light",
 			desc: "On its own each day; the switch in Actions overrides it until the next change",
 			choices: times.concat(times.includes(value) ? [] : [value]).map(t => ({ label: t, value: t })),
 			apply: apply, isChanged: () => value !== defVal, reset: resetFn
@@ -532,10 +534,17 @@ Singleton {
 		{
 			id: "pref:screensaverEnabled", source: "pref", key: "screensaverEnabled", name: "Screensaver",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Screensaver", desc: "Start the terminal screensaver automatically when idle",
-			keywords: "screensaver idle topo ascii animation", kind: "bool", value: Prefs.values.screensaverEnabled, icon: "terminal",
+			label: "Screensaver", desc: "Start the screensaver automatically when idle (plugged in by default)",
+			keywords: "screensaver idle topo animation", kind: "bool", value: Prefs.values.screensaverEnabled, icon: "terminal",
 			apply: v => Prefs.set("screensaverEnabled", v), isChanged: () => Prefs.changed("screensaverEnabled"), reset: () => Prefs.reset("screensaverEnabled")
-		},
+		}
+	].concat(Battery.present ? [{
+		id: "pref:screensaverOnBattery", source: "pref", key: "screensaverOnBattery", name: "Screensaver on battery",
+		section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
+		label: "Run on battery", desc: "Also start the screensaver automatically while on battery",
+		keywords: "screensaver battery unplugged idle power", kind: "bool", value: Prefs.values.screensaverOnBattery, icon: "battery-medium",
+		apply: v => Prefs.set("screensaverOnBattery", v), isChanged: () => Prefs.changed("screensaverOnBattery"), reset: () => Prefs.reset("screensaverOnBattery")
+	}] : [], [
 		{
 			id: "pref:screensaverStyle", source: "pref", key: "screensaverStyle", name: "Screensaver style",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
@@ -551,8 +560,8 @@ Singleton {
 		{
 			id: "pref:screensaverClock", source: "pref", key: "screensaverClock", name: "Screensaver clock",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Drifting clock HUD", desc: "Show a slow-drifting monospace clock and system telemetry card",
-			keywords: "screensaver clock hud time", kind: "bool", value: Prefs.values.screensaverClock, icon: "clock",
+			label: "Clock", desc: "Show a minimal drifting clock over the animation",
+			keywords: "screensaver clock time", kind: "bool", value: Prefs.values.screensaverClock, icon: "clock",
 			apply: v => Prefs.set("screensaverClock", v), isChanged: () => Prefs.changed("screensaverClock"), reset: () => Prefs.reset("screensaverClock")
 		},
 		{
@@ -561,13 +570,13 @@ Singleton {
 			label: "Preview screensaver", desc: "Launch the screensaver now (press any key or move to wake)",
 			keywords: "screensaver preview test launch", kind: "enum", stepless: true, value: "", valueText: "Launch", icon: "eye"
 		}
-	].concat([
+	]).concat([
 		["screensaver_after", "Start screensaver after", "terminal", "Screensaver"],
 		["lock_after", "Lock the screen after", "lock", "Timeouts"],
 		["screen_off_after", "Turn the screen off after", "monitor", "Timeouts"],
 		["sleep_battery_after", "Sleep on battery after", "battery-medium", "Timeouts"],
 		["sleep_ac_after", "Sleep plugged in after", "plug", "Timeouts"]
-	].filter(([key]) => root.idleDefaults[key] !== undefined).map(([key, label, icon, sub]) => {
+	].filter(([key]) => root.idleDefaults[key] !== undefined && (key !== "sleep_battery_after" || Battery.present)).map(([key, label, icon, sub]) => {
 		var value = root.idleSaved[key] ?? root.idleDefaults[key];
 		var times = [60, 120, 180, 240, 300, 600, 900, 1200, 1800, 2700, 3600, 7200, 14400];
 		return {

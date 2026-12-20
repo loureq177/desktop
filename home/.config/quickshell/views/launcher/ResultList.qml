@@ -209,7 +209,7 @@ SelectList {
 		readonly property real fraction: {
 			if (!setting)
 				return -1;
-			if (choiceSlider) {
+			if (choiceSlider && Array.isArray(setting.choices) && setting.choices.length > 1) {
 				var idx = setting.choices.findIndex(c => c.value === setting.value);
 				return idx >= 0 ? idx / (setting.choices.length - 1) : 0;
 			}
@@ -222,7 +222,7 @@ SelectList {
 			if (!setting || w <= 0)
 				return;
 			var t = Math.max(0, Math.min(1, x / w));
-			if (choiceSlider) {
+			if (choiceSlider && Array.isArray(setting.choices) && setting.choices.length > 1) {
 				var i = Math.round(t * (setting.choices.length - 1));
 				svRoot.valueSet(setting.choices[i].value);
 				return;

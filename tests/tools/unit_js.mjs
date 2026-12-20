@@ -68,6 +68,12 @@ test("Search.emojiScore matches exact, prefix, Damerau-Levenshtein typos/inflect
 	// Fuzzy subsequence & typo tolerance in fieldScore too.
 	assert.ok(Search.fieldScore("Google Calendar", "gcal") >= 3);
 	assert.ok(Search.fieldScore("Bluetooth", "bluetoth") >= 3);
+	// "care" matches "Battery care" as a strong word-start (score 1), beating weak fuzzy command matches.
+	assert.equal(Search.fieldScore("Battery care", "care"), 1);
+	assert.ok(Search.fieldScore("Battery care", "care") < Search.fieldScore("Color picker", "care") || Search.fieldScore("Color picker", "care") === -1);
+	// Unicode diacritic folding works across Latin locales (German, French, Polish).
+	assert.equal(Search.fieldScore("Überblick", "uber"), 0);
+	assert.equal(Search.fieldScore("Łódź", "lodz"), 0);
 });
 
 test("Search.rank preserves stable ordering and tie-breakers", () => {

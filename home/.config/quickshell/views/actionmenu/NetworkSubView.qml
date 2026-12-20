@@ -1,5 +1,6 @@
 import "../.."
 import "../../widgets"
+import "../../widgets/Input.js" as ListNav
 import "."
 import Quickshell
 import Quickshell.Io
@@ -37,6 +38,10 @@ SubViewPage {
 	// Network extras (DNS presets, Tailscale, NetworkManager/external VPNs) via `network`.
 	property var netStatus: ({ dns: { preset: "auto", servers: [], connection: "" }, tailscale: { installed: false, connected: false, ip: "" }, vpns: [] })
 	property string netError: ""
+	readonly property bool hasWifi: root.wifiDevice !== null
+	// Keyboard cursor inside the network extras card (-1 means focus is in DeviceList).
+	property int extraRow: -1
+	property int dnsIndex: 0
 	readonly property var dnsPresets: [
 		{ key: "auto", label: "Auto" },
 		{ key: "cloudflare", label: "Cloudflare" },
@@ -44,12 +49,44 @@ SubViewPage {
 		{ key: "mullvad", label: "Mullvad" },
 		{ key: "google", label: "Google" }
 	]
+	readonly property var extraRows: {
+		var rows = [{ kind: "dns" }];
+		if (netStatus?.tailscale?.installed)
+			rows.push({ kind: "tailscale" });
+		for (const vpn of netStatus?.vpns ?? []) {
+			if (vpn.source === "nm")
+				rows.push({ kind: "vpn", vpn: vpn });
+		}
+		return rows;
+	}
 	readonly property string activeDnsLabel: {
 		var p = netStatus?.dns?.preset ?? "auto";
 		if (p === "auto")
 			return "";
 		var found = dnsPresets.find(x => x.key === p);
 		return (found ? found.label : "Custom") + " DNS";
+	}
+
+	function syncDnsIndex(): void {
+		var idx = dnsPresets.findIndex(x => x.key === (netStatus?.dns?.preset ?? "auto"));
+		if (idx >= 0)
+			dnsIndex = idx;
+	}
+
+	function enterExtras(row: int): void {
+		if (extraRows.length === 0)
+			return;
+		extraRow = Math.max(0, Math.min(extraRows.length - 1, row));
+		if (extraRow === 0)
+			syncDnsIndex();
+		netCard.forceActiveFocus();
+	}
+
+	function enterDevices(): void {
+		if (!hasWifi)
+			return;
+		extraRow = -1;
+		devices.focusList();
 	}
 
 	function refreshNetStatus(): void {
@@ -62,13 +99,14 @@ SubViewPage {
 	}
 
 	title: "Network"
-	subtitle: radioOn && scanning ? "Scanning…"
+	subtitle: hasWifi && radioOn && scanning ? "Scanning…"
 		: [activeDnsLabel, netStatus?.tailscale?.connected ? "Tailscale" : ""].filter(s => s !== "").join(" · ")
 	enabledState: radioOn
-	isScanning: scanning
+	isScanning: hasWifi && scanning
+	showToggle: hasWifi
 	toggleKey: "W"
-	fillHeight: true
-	minHeight: 320
+	fillHeight: hasWifi
+	minHeight: hasWifi ? 320 : 0
 	maxHeight: 660
 	onToggleRequested: Networking.wifiEnabled = !Networking.wifiEnabled
 
@@ -258,7 +296,15 @@ SubViewPage {
 		if (visible) {
 			devices.resetSelection();
 			netError = "";
+			syncDnsIndex();
 			refreshNetStatus();
+			if (hasWifi) {
+				extraRow = -1;
+				Qt.callLater(() => devices.focusList());
+			} else {
+				extraRow = 0;
+				Qt.callLater(() => netCard.forceActiveFocus());
+			}
 			return;
 		}
 		if (promptItem !== null) {
@@ -338,6 +384,9 @@ SubViewPage {
 				return;
 			try {
 				root.netStatus = JSON.parse(out);
+				if (root.extraRow >= root.extraRows.length)
+					root.extraRow = root.extraRows.length - 1;
+				root.syncDnsIndex();
 			} catch (e) {
 				root.netError = "Could not read network status";
 			}
@@ -356,6 +405,7 @@ SubViewPage {
 
 	// DNS presets, Tailscale, and provider-agnostic VPNs (hidden while password/QR card is open).
 	Rectangle {
+		id: netCard
 		visible: !root.prompting
 		Layout.fillWidth: true
 		implicitHeight: netCol.implicitHeight + 20
@@ -363,6 +413,52 @@ SubViewPage {
 		color: Theme.raised
 		border.color: Theme.tileBorder
 		border.width: Theme.hairline
+
+		Keys.onPressed: event => {
+			var cur = root.extraRows[root.extraRow] ?? null;
+			var key = event.key;
+			if (key === Qt.Key_Up || key === Qt.Key_K) {
+				if (root.extraRow > 0)
+					root.extraRow--;
+			} else if (key === Qt.Key_Down || key === Qt.Key_J) {
+				if (root.extraRow < root.extraRows.length - 1)
+					root.extraRow++;
+				else if (root.hasWifi)
+					root.enterDevices();
+			} else if (key === Qt.Key_Tab || key === Qt.Key_Backtab) {
+				if (root.hasWifi)
+					root.enterDevices();
+			} else if (key === Qt.Key_Left || key === Qt.Key_H) {
+				if (cur?.kind === "dns")
+					root.dnsIndex = (root.dnsIndex + root.dnsPresets.length - 1) % root.dnsPresets.length;
+			} else if (key === Qt.Key_Right || key === Qt.Key_L) {
+				if (cur?.kind === "dns")
+					root.dnsIndex = (root.dnsIndex + 1) % root.dnsPresets.length;
+				else if (cur?.kind === "tailscale" && !event.isAutoRepeat)
+					Quickshell.execDetached([Commands.bin + "network", "tailscale", "admin"]);
+			} else if (key === Qt.Key_O) {
+				if (cur?.kind === "tailscale" && !event.isAutoRepeat)
+					Quickshell.execDetached([Commands.bin + "network", "tailscale", "admin"]);
+			} else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
+				if (event.isAutoRepeat || !cur) {
+					event.accepted = true;
+					return;
+				}
+				if (cur.kind === "dns" && System.online && !netActionRun.busy)
+					root.runNetAction(["dns", root.dnsPresets[root.dnsIndex].key]);
+				else if (cur.kind === "tailscale" && !netActionRun.busy)
+					root.runNetAction(["tailscale", "toggle"]);
+				else if (cur.kind === "vpn" && !netActionRun.busy)
+					root.runNetAction(["vpn", "toggle", cur.vpn.id]);
+			} else if (key === Qt.Key_W && root.hasWifi) {
+				event.isAutoRepeat || (Networking.wifiEnabled = !Networking.wifiEnabled);
+			} else if (ListNav.back(event)) {
+				root.backRequested();
+			} else {
+				return;
+			}
+			event.accepted = true;
+		}
 
 		ColumnLayout {
 			id: netCol
@@ -382,13 +478,14 @@ SubViewPage {
 					LineIcon {
 						name: "globe"
 						size: 14
-						color: (root.netStatus?.dns?.preset ?? "auto") !== "auto" ? Theme.accentBlue : Theme.textDim
+						color: (root.netStatus?.dns?.preset ?? "auto") !== "auto" || root.extraRow === 0 ? Theme.accentBlue : Theme.textDim
 					}
 
 					StyledText {
 						text: "DNS"
 						font.pixelSize: Theme.fontSizeSmall
 						font.bold: true
+						color: root.extraRow === 0 ? Theme.textStrong : Theme.textMain
 					}
 
 					Item {
@@ -415,15 +512,17 @@ SubViewPage {
 						delegate: Rectangle {
 							id: dnsBtn
 							required property var modelData
+							required property int index
 							readonly property bool active: (root.netStatus?.dns?.preset ?? "auto") === modelData.key
+							readonly property bool focused: root.extraRow === 0 && root.dnsIndex === index
 							readonly property bool canUse: System.online && !netActionRun.busy
 
 							Layout.fillWidth: true
 							Layout.preferredHeight: Theme.controlHeightSmall + 4
 							radius: Theme.roundingSubtle
-							color: dnsBtn.active ? Theme.tint(Theme.accentBlue) : dnsArea.containsMouse && dnsBtn.canUse ? Theme.hoverBg : "transparent"
-							border.color: dnsBtn.active ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
-							border.width: Theme.hairline
+							color: dnsBtn.active ? Theme.tint(Theme.accentBlue) : (dnsArea.containsMouse && dnsBtn.canUse) || dnsBtn.focused ? Theme.hoverBg : "transparent"
+							border.color: dnsBtn.focused ? Theme.accentBlue : dnsBtn.active ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
+							border.width: dnsBtn.focused ? Theme.borderSize : Theme.hairline
 							opacity: System.online ? 1 : 0.45
 
 							Behavior on color { ColorAnimation { duration: Theme.animFast } }
@@ -434,8 +533,8 @@ SubViewPage {
 								horizontalAlignment: Text.AlignHCenter
 								text: dnsBtn.modelData.label
 								font.pixelSize: Theme.fontSizeTiny
-								font.bold: dnsBtn.active
-								color: dnsBtn.active ? Theme.accentBlue : dnsArea.containsMouse && dnsBtn.canUse ? Theme.textMain : Theme.textDim
+								font.bold: dnsBtn.active || dnsBtn.focused
+								color: dnsBtn.active ? Theme.accentBlue : (dnsArea.containsMouse && dnsBtn.canUse) || dnsBtn.focused ? Theme.textMain : Theme.textDim
 								elide: Text.ElideRight
 							}
 
@@ -445,7 +544,14 @@ SubViewPage {
 								enabled: dnsBtn.canUse
 								hoverEnabled: true
 								cursorShape: Qt.PointingHandCursor
-								onClicked: root.runNetAction(["dns", dnsBtn.modelData.key])
+								onEntered: {
+									root.dnsIndex = dnsBtn.index;
+									root.extraRow = 0;
+								}
+								onClicked: {
+									root.dnsIndex = dnsBtn.index;
+									root.runNetAction(["dns", dnsBtn.modelData.key]);
+								}
 							}
 						}
 					}
@@ -460,54 +566,75 @@ SubViewPage {
 				color: Theme.tileBorder
 			}
 
-			RowLayout {
+			Rectangle {
 				id: tsRow
 				visible: !!root.netStatus?.tailscale?.installed
 				Layout.fillWidth: true
-				spacing: 8
-
+				implicitHeight: tsLayout.implicitHeight + 8
+				radius: Theme.roundingSubtle
+				color: "transparent"
 				readonly property bool tsOn: !!root.netStatus?.tailscale?.connected
+				readonly property int myRow: root.extraRows.findIndex(r => r.kind === "tailscale")
+				readonly property bool selected: root.extraRow >= 0 && root.extraRow === myRow
 
-				LineIcon {
-					name: "shield"
-					size: 16
-					color: tsRow.tsOn ? Theme.accentBlue : Theme.textDim
+				ListHighlight {
+					selected: tsRow.selected
 				}
 
-				ColumnLayout {
-					Layout.fillWidth: true
-					spacing: 0
+				RowLayout {
+					id: tsLayout
+					anchors.fill: parent
+					anchors.leftMargin: 6
+					anchors.rightMargin: 6
+					spacing: 8
 
-					StyledText {
-						Layout.fillWidth: true
-						text: "Tailscale"
-						font.pixelSize: Theme.fontSizeSmall
-						font.bold: true
-						elide: Text.ElideRight
-					}
-
-					StyledText {
-						Layout.fillWidth: true
-						readonly property string ip: root.netStatus?.tailscale?.ip ?? ""
-						text: tsRow.tsOn ? (ip !== "" ? ip : "Connected") : "Disconnected"
-						tabular: true
-						font.pixelSize: Theme.fontSizeTiny
+					LineIcon {
+						name: "shield"
+						size: 16
 						color: tsRow.tsOn ? Theme.accentBlue : Theme.textDim
-						elide: Text.ElideRight
 					}
-				}
 
-				TextButton {
-					text: "Admin"
-					subtle: true
-					implicitHeight: Theme.controlHeightSmall + 2
-					onClicked: Quickshell.execDetached([Commands.bin + "network", "tailscale", "admin"])
-				}
+					ColumnLayout {
+						Layout.fillWidth: true
+						spacing: 0
 
-				Toggle {
-					on: tsRow.tsOn
-					interactive: !netActionRun.busy
-					onToggled: root.runNetAction(["tailscale", "toggle"])
+						StyledText {
+							Layout.fillWidth: true
+							text: "Tailscale"
+							font.pixelSize: Theme.fontSizeSmall
+							font.bold: true
+							elide: Text.ElideRight
+						}
+
+						StyledText {
+							Layout.fillWidth: true
+							readonly property string ip: root.netStatus?.tailscale?.ip ?? ""
+							text: tsRow.tsOn ? (ip !== "" ? ip : "Connected") : "Disconnected"
+							tabular: true
+							font.pixelSize: Theme.fontSizeTiny
+							color: tsRow.tsOn ? Theme.accentBlue : Theme.textDim
+							elide: Text.ElideRight
+						}
+					}
+
+					HotkeyHint {
+						visible: tsRow.selected
+						key: "O"
+						lit: true
+					}
+
+					TextButton {
+						text: "Admin"
+						subtle: true
+						implicitHeight: Theme.controlHeightSmall + 2
+						onClicked: Quickshell.execDetached([Commands.bin + "network", "tailscale", "admin"])
+					}
+
+					Toggle {
+						on: tsRow.tsOn
+						interactive: !netActionRun.busy
+						onToggled: root.runNetAction(["tailscale", "toggle"])
+					}
 				}
 			}
 
@@ -522,51 +649,67 @@ SubViewPage {
 			Repeater {
 				model: root.netStatus?.vpns ?? []
 
-				delegate: RowLayout {
+				delegate: Rectangle {
 					id: vpnRow
 					required property var modelData
 					Layout.fillWidth: true
-					spacing: 8
+					implicitHeight: vpnLayout.implicitHeight + 8
+					radius: Theme.roundingSubtle
+					color: "transparent"
+					readonly property int myRow: modelData.source === "nm" ? root.extraRows.findIndex(r => r.kind === "vpn" && r.vpn.id === modelData.id) : -1
+					readonly property bool selected: root.extraRow >= 0 && root.extraRow === myRow
 
-					LineIcon {
-						name: "lock"
-						size: 15
-						color: vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim
+					ListHighlight {
+						selected: vpnRow.selected
 					}
 
-					ColumnLayout {
-						Layout.fillWidth: true
-						spacing: 0
+					RowLayout {
+						id: vpnLayout
+						anchors.fill: parent
+						anchors.leftMargin: 6
+						anchors.rightMargin: 6
+						spacing: 8
 
-						StyledText {
-							Layout.fillWidth: true
-							text: vpnRow.modelData.name
-							font.pixelSize: Theme.fontSizeSmall
-							font.bold: true
-							elide: Text.ElideRight
-						}
-
-						StyledText {
-							text: vpnRow.modelData.type + (vpnRow.modelData.source === "external" ? " · active" : vpnRow.modelData.active ? " · connected" : "")
-							font.pixelSize: Theme.fontSizeTiny
+						LineIcon {
+							name: "lock"
+							size: 15
 							color: vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim
 						}
-					}
 
-					Toggle {
-						visible: vpnRow.modelData.source === "nm"
-						on: !!vpnRow.modelData.active
-						tone: Theme.accentGreen
-						interactive: !netActionRun.busy
-						onToggled: root.runNetAction(["vpn", "toggle", vpnRow.modelData.id])
-					}
+						ColumnLayout {
+							Layout.fillWidth: true
+							spacing: 0
 
-					StyledText {
-						visible: vpnRow.modelData.source !== "nm"
-						text: "On"
-						font.pixelSize: Theme.fontSizeTiny
-						font.bold: true
-						color: Theme.accentGreen
+							StyledText {
+								Layout.fillWidth: true
+								text: vpnRow.modelData.name
+								font.pixelSize: Theme.fontSizeSmall
+								font.bold: true
+								elide: Text.ElideRight
+							}
+
+							StyledText {
+								text: vpnRow.modelData.type + (vpnRow.modelData.source === "external" ? " · active" : vpnRow.modelData.active ? " · connected" : "")
+								font.pixelSize: Theme.fontSizeTiny
+								color: vpnRow.modelData.active ? Theme.accentGreen : Theme.textDim
+							}
+						}
+
+						Toggle {
+							visible: vpnRow.modelData.source === "nm"
+							on: !!vpnRow.modelData.active
+							tone: Theme.accentGreen
+							interactive: !netActionRun.busy
+							onToggled: root.runNetAction(["vpn", "toggle", vpnRow.modelData.id])
+						}
+
+						StyledText {
+							visible: vpnRow.modelData.source !== "nm"
+							text: "On"
+							font.pixelSize: Theme.fontSizeTiny
+							font.bold: true
+							color: Theme.accentGreen
+						}
 					}
 				}
 			}
@@ -584,7 +727,8 @@ SubViewPage {
 
 	DeviceList {
 		id: devices
-		title: root.title
+		visible: root.hasWifi
+		title: "Wi-Fi"
 		offIcon: "wifi-off"
 		emptyText: "No networks in range"
 		radioKey: Qt.Key_W
@@ -592,6 +736,8 @@ SubViewPage {
 		scanning: root.scanning
 		items: root.items
 		showError: !root.prompting
+		hasAbove: !root.prompting && root.extraRows.length > 0
+		listActive: root.extraRow < 0
 		pendingTimeout: root.enterprise ? 120000 : 15000
 		extraAction: ({
 			icon: "qr-code",
@@ -599,9 +745,11 @@ SubViewPage {
 			canShow: item => item.share === true,
 			run: item => root.openShare(item),
 		})
+		onEscapeTop: root.enterExtras(root.extraRows.length - 1)
 		onRadioToggled: Networking.wifiEnabled = !Networking.wifiEnabled
 		onBackRequested: root.backRequested()
 		onActivated: item => {
+			root.extraRow = -1;
 			if (item.saved || !item.secured)
 				root.connect(item);
 			else

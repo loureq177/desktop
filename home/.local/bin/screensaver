@@ -1,13 +1,26 @@
 #!/usr/bin/env bash
-# Control the Quickshell terminal screensaver via IPC.
+# Control the Quickshell screensaver via IPC.
 set -euo pipefail
 
 cmd="${1:-toggle}"
 
+undim() {
+    brightnessctl -q -c backlight -r 2>/dev/null || true
+    rm -f "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"/brightnessctl/backlight/* 2>/dev/null || true
+}
+
 case "$cmd" in
 -h | --help)
-    echo "usage: screensaver [start|idle-start|stop|toggle|status]"
+    echo "usage: screensaver [start|idle-start|pre-dim|stop|toggle|status]"
     exit 0
+    ;;
+pre-dim)
+    if pidof hyprlock >/dev/null 2>&1; then
+        exit 0
+    fi
+    if [[ "$(qs ipc call screensaver canIdle 2>/dev/null || echo no)" == "yes" ]]; then
+        brightnessctl -q -c backlight -s set 1% 2>/dev/null || true
+    fi
     ;;
 start | idle-start)
     # Never layer over the lock screen.
@@ -15,7 +28,10 @@ start | idle-start)
         exit 0
     fi
     if [[ "$cmd" == idle-start ]]; then
-        qs ipc call screensaver idleStart >/dev/null 2>&1 || true
+        if [[ "$(qs ipc call screensaver canIdle 2>/dev/null || echo no)" == "yes" ]]; then
+            undim
+            qs ipc call screensaver idleStart >/dev/null 2>&1 || true
+        fi
     else
         qs ipc call screensaver start >/dev/null 2>&1
     fi
@@ -33,7 +49,7 @@ status)
     qs ipc call screensaver status 2>/dev/null || echo "inactive"
     ;;
 *)
-    echo "usage: screensaver [start|idle-start|stop|toggle|status]" >&2
+    echo "usage: screensaver [start|idle-start|pre-dim|stop|toggle|status]" >&2
     exit 2
     ;;
 esac

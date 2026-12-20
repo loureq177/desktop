@@ -26,10 +26,10 @@ Singleton {
 	property string peekScreen: ""
 	// Fullscreen terminal-style screensaver overlay across all monitors.
 	property bool screensaver: false
-	// Adaptive shared wall clock: 1 Hz only while seconds, Focus countdown, or screensaver are active;
+	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
 	// otherwise sleeps cleanly to the next whole minute (or scheduled night-light ramp).
 	property date now: new Date()
-	readonly property bool fastClock: Prefs.values.clockSeconds || Modes.focusUntil > 0 || root.screensaver
+	readonly property bool fastClock: Prefs.values.clockSeconds || Modes.focusUntil > 0
 
 	function scheduleClock(): void {
 		var t = new Date();
@@ -149,13 +149,21 @@ Singleton {
 	IpcHandler {
 		target: "screensaver"
 
+		function canIdle(): string {
+			if (!Prefs.values.screensaverEnabled)
+				return "no";
+			if (Battery.present && Battery.onBattery && !Prefs.values.screensaverOnBattery)
+				return "no";
+			return "yes";
+		}
+
 		function start(): void {
 			root.close();
 			root.screensaver = true;
 		}
 
 		function idleStart(): void {
-			if (!Prefs.values.screensaverEnabled)
+			if (canIdle() !== "yes")
 				return;
 			root.close();
 			root.screensaver = true;

@@ -8,6 +8,8 @@ ListView {
 	id: list
 
 	property bool wrap: false
+	// When true, Up/K on row 0 emits boundaryTop instead of staying on row 0.
+	property bool escapeTop: false
 	// A thin bar while the rows overflow; rows leave room for it.
 	property bool scrollBar: true
 	// The highlight over the rows: for rows that paint a background of their own.
@@ -20,6 +22,7 @@ ListView {
 	readonly property alias pointerScrolling: scrolling.byPointer
 
 	signal activated(int index)
+	signal boundaryTop()
 	// The last activation was a click (ListRow), not Enter.
 	property bool byPointer: false
 
@@ -82,6 +85,11 @@ ListView {
 	}
 
 	Keys.onPressed: event => {
+		if (escapeTop && !wrap && currentIndex === 0 && (event.key === Qt.Key_Up || event.key === Qt.Key_K)) {
+			boundaryTop();
+			event.accepted = true;
+			return;
+		}
 		var next = ListNav.step(event, count, currentIndex);
 		if (next >= 0) {
 			currentIndex = next;

@@ -363,7 +363,7 @@ LauncherPane {
 		var groups = [
 			{ heading: "apps", rows: apps, score: appsScore },
 			{ heading: "commands", rows: commands, score: commandsScore },
-			{ heading: "settings", rows: settingsRows, score: commands.length ? Math.max(settingsScore, commandsScore) : settingsScore }
+			{ heading: "settings", rows: settingsRows, score: settingsScore }
 		].map((g, order) => Object.assign(g, { order: order })).filter(g => g.rows.length > 0);
 		groups.sort((a, b) => a.score - b.score || a.order - b.order);
 		var titled = groups.length > 1 || files.items.length > 0;

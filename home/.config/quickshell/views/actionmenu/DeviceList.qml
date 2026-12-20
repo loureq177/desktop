@@ -19,6 +19,8 @@ FocusScope {
 	property var items: []
 	property string errorMessage: ""
 	property bool showError: true
+	property bool hasAbove: false
+	property bool listActive: true
 	// Optional trailing row action: { icon, key, canShow(item), run(item) }
 	property var extraAction: null
 
@@ -33,6 +35,7 @@ FocusScope {
 
 	signal radioToggled()
 	signal backRequested()
+	signal escapeTop()
 	signal activated(var item)
 	signal disconnectRequested(var item)
 	signal forgetConfirmed(var item)
@@ -123,7 +126,9 @@ FocusScope {
 
 	Keys.onPressed: event => {
 		var key = event.key;
-		if (key === Qt.Key_Space || key === root.radioKey || (!root.radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter))) {
+		if (root.hasAbove && (key === Qt.Key_Backtab || key === Qt.Key_Tab || ((!root.radioOn || root.items.length === 0) && (key === Qt.Key_Up || key === Qt.Key_K)))) {
+			root.escapeTop();
+		} else if (key === Qt.Key_Space || key === root.radioKey || (!root.radioOn && (key === Qt.Key_Return || key === Qt.Key_Enter))) {
 			event.isAutoRepeat || root.radioToggled();
 		} else if (key === Qt.Key_X || key === Qt.Key_Delete) {
 			if (!event.isAutoRepeat && root.currentItem && (root.currentItem.saved || root.currentItem.connected))
@@ -177,10 +182,12 @@ FocusScope {
 			id: list
 			visible: root.radioOn
 			focus: true
+			escapeTop: root.hasAbove
 			Layout.fillWidth: true
 			Layout.fillHeight: true
 			slidingHighlight: false
 			spacing: 6
+			onBoundaryTop: root.escapeTop()
 			onCurrentIndexChanged: root.currentKey = root.items[currentIndex]?.key ?? ""
 			onActivated: index => {
 				var item = root.items[index];
@@ -209,7 +216,7 @@ FocusScope {
 				Behavior on color { ColorAnimation { duration: Theme.animFast } }
 
 				ListHighlight {
-					selected: row.selected
+					selected: row.selected && root.listActive
 				}
 
 				RowLayout {
