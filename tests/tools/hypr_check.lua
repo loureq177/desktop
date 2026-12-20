@@ -295,7 +295,7 @@ end
 
 local ws_mod = require("hyprland.workspaces")
 
--- 1. toggle_floating toggles only the focused window (~72% centered); clamp_floating bounds oversized windows.
+-- 1. toggle_floating toggles only the focused window (~84% centered); clamp_floating bounds oversized windows.
 do
 	local mon = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, focused = true }
 	local ws1 = { id = 1, name = "1", monitor = mon, windows = 3, special = false }
@@ -315,10 +315,10 @@ do
 	if fake.floated["0x1"] ~= "set" or fake.floated["0x2"] ~= nil or fake.floated["0x3"] ~= nil then
 		die("toggle_floating did not float only the focused window")
 	end
-	if not fake.resized["0x1"] or fake.resized["0x1"].x ~= 1379 or fake.resized["0x1"].y ~= 750 then
-		die("toggle_floating did not resize newly floated window to ~72% of usable area")
+	if not fake.resized["0x1"] or fake.resized["0x1"].x ~= 1609 or fake.resized["0x1"].y ~= 875 then
+		die("toggle_floating did not resize newly floated window to ~84% of usable area")
 	end
-	if not fake.moved_win["0x1"] or fake.moved_win["0x1"].x ~= 270 or fake.moved_win["0x1"].y ~= 182 then
+	if not fake.moved_win["0x1"] or fake.moved_win["0x1"].x ~= 155 or fake.moved_win["0x1"].y ~= 119 then
 		die("toggle_floating did not center newly floated window in usable area")
 	end
 	fake.floated = {}
@@ -341,6 +341,27 @@ do
 	end
 	if not fake.moved_win["0x4"] or fake.moved_win["0x4"].x ~= 2 or fake.moved_win["0x4"].y ~= 36 then
 		die("clamp_floating did not keep floating window below bar")
+	end
+end
+
+-- 1b. Orphaned workspace (monitor == nil after unplug) is adopted onto a live monitor before focus_nth.
+do
+	local mon = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = true }
+	local ws2 = { id = 2, name = "2", monitor = mon, windows = 1, special = false }
+	local ws3 = { id = 3, name = "3", monitor = nil, windows = 1, special = false }
+	local fake = make_fake_hl({
+		monitors = { mon },
+		workspaces = { ws2, ws3 },
+		active_ws = ws2,
+		windows = {},
+	})
+	local eng = ws_mod.create({ hl = fake.hl })
+	eng.focus_nth(2)
+	if fake.moved_ws[3] ~= "eDP-1" then
+		die("focus_nth did not adopt orphaned workspace 3 onto live monitor eDP-1")
+	end
+	if fake.active_ws ~= ws3 then
+		die("focus_nth(2) did not focus adopted workspace 3, got " .. tostring(fake.active_ws and fake.active_ws.id))
 	end
 end
 

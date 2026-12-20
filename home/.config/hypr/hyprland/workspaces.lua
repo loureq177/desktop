@@ -461,10 +461,45 @@ function M.create(env)
 		S.sync_swipe()
 	end
 
+	-- Live non-parked monitors indexed by name, plus the best target to adopt orphaned workspaces.
+	local function live_monitors()
+		local by_name, target = {}, nil
+		for _, m in ipairs(api.get_monitors()) do
+			if m.name ~= "FALLBACK" and m.name ~= parked and not m.disabled then
+				by_name[m.name] = m
+				if target == nil or m.focused then
+					target = m
+				end
+			end
+		end
+		return by_name, target
+	end
+
+	-- Moves any non-special workspace orphaned by an unplugged monitor (ws.monitor == nil
+	-- or pointing at a vanished output) onto an active monitor so SUPER+1..9 can focus it.
+	function S.adopt_orphans()
+		local by_name, target = live_monitors()
+		if target == nil then
+			return false
+		end
+		local adopted = false
+		for _, ws in ipairs(api.get_workspaces()) do
+			if not ws.special and ws.id ~= PARKED_WS and (ws.monitor == nil or by_name[ws.monitor.name] == nil) then
+				api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = target.name }))
+				adopted = true
+			end
+		end
+		return adopted
+	end
+
 	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
 	function S.place(closed_override)
+		local adopted = S.adopt_orphans()
 		local b = built_in()
 		if b == nil then
+			if adopted then
+				S.compact()
+			end
 			return
 		end
 		local p, others = panel(), externals()
@@ -478,9 +513,12 @@ function M.create(env)
 		local was_parked = parked
 		parked = is_parked and p and p.name or nil
 		if p == nil then
+			if adopted then
+				S.compact()
+			end
 			return
 		end
-		local moved = false
+		local moved = adopted
 		if is_parked then
 			local target = others[1]
 			local target_ws = target.active_workspace
@@ -880,12 +918,16 @@ function M.create(env)
 	end
 
 	function S.focus_nth(n)
+		if S.adopt_orphans() then
+			S.compact()
+		end
 		local workspaces = row()
 		local ws = workspaces[n]
 		api.dispatch(api.dsp.focus({ workspace = ws and ws.id or new_last(workspaces) }))
 	end
 
 	function S.send_nth(n)
+		S.adopt_orphans()
 		local win = api.get_active_window()
 		if win ~= nil then
 			send(win, row(), n)
@@ -931,7 +973,7 @@ function M.create(env)
 		end
 	end
 
-	-- Toggles floating on the focused window only; newly floated windows resize to ~72%
+	-- Toggles floating on the focused window only; newly floated windows resize to ~84%
 	-- of the monitor's usable area and center within it (clear of the bar and outer gaps).
 	function S.toggle_floating()
 		local win = api.get_active_window()
@@ -948,8 +990,8 @@ function M.create(env)
 			return
 		end
 		local min_x, min_y, max_w, max_h = usable_rect(m)
-		local tw = math.min(max_w, math.max(640, math.floor(max_w * 0.72)))
-		local th = math.min(max_h, math.max(420, math.floor(max_h * 0.72)))
+		local tw = math.min(max_w, math.max(640, math.floor(max_w * 0.84)))
+		local th = math.min(max_h, math.max(420, math.floor(max_h * 0.84)))
 		local nx = min_x + math.floor((max_w - tw) / 2)
 		local ny = min_y + math.floor((max_h - th) / 2)
 		api.dispatch(api.dsp.window.resize({ x = tw, y = th, relative = false, window = win }))
@@ -1025,7 +1067,10 @@ end)
 hl.on("monitor.removed", function()
 	hl.timer(function()
 		live.place()
+		live.adopt_orphans()
+		live.compact()
 	end, { timeout = 100, type = "oneshot" })
+	live.adopt_orphans()
 	live.compact()
 end)
 
