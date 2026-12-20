@@ -66,12 +66,13 @@ hl.config({
 })
 
 -- One tiled window alone fills the screen below the bar; in Focus the bar draws a band joined
--- to it (Bar.qml). Top gap as general's at gaps_out 0.
+-- to it (Bar.qml). No outer border so edge hover triggers (e.g. browser vertical tabs) work at x=0.
 if ui.spacing.fill_single then
 	hl.workspace_rule({
 		workspace = "w[tv1]s[false]",
 		gaps_out = { top = ui.bar.top_gap, right = 0, bottom = 0, left = 0 },
 		gaps_in = 0,
+		no_border = true,
 		no_shadow = true,
 	})
 end
