@@ -560,7 +560,7 @@ Singleton {
 		{
 			id: "pref:screensaverClock", source: "pref", key: "screensaverClock", name: "Screensaver clock",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Clock", desc: "Show a minimal drifting clock over the animation",
+			label: "Clock", desc: "Show a minimal clock in the bottom corner",
 			keywords: "screensaver clock time", kind: "bool", value: Prefs.values.screensaverClock, icon: "clock",
 			apply: v => Prefs.set("screensaverClock", v), isChanged: () => Prefs.changed("screensaverClock"), reset: () => Prefs.reset("screensaverClock")
 		},

@@ -62,8 +62,16 @@ float segDist(vec2 p, vec2 a, vec2 b) {
 	return length(pa - ba * h);
 }
 
+vec3 deepBg() {
+	// Keep lighter themes (Nord, Everforest, Gruvbox) deep and high-contrast without washing out hues.
+	float lum = dot(uBg.rgb, vec3(0.2126, 0.7152, 0.0722));
+	float darken = mix(1.0, 0.52, smoothstep(0.03, 0.16, lum));
+	return uBg.rgb * darken;
+}
+
 vec3 palette(float h) {
-	vec3 low = mix(uMuted.rgb, uBlue.rgb, smoothstep(0.15, 0.52, h));
+	vec3 valley = mix(deepBg(), uMuted.rgb, 0.55);
+	vec3 low = mix(valley, uBlue.rgb, smoothstep(0.15, 0.52, h));
 	vec3 mid = mix(low, uPurple.rgb, smoothstep(0.48, 0.76, h));
 	return mix(mid, uTeal.rgb, smoothstep(0.72, 0.96, h));
 }
@@ -95,7 +103,7 @@ vec3 renderTopo(vec2 px, vec2 uv, float t) {
 	float majorGlow = exp(-fm * 10.0) * 0.22;
 
 	vec3 tint = palette(h);
-	vec3 col = uBg.rgb;
+	vec3 col = deepBg();
 
 	// Subtle atmospheric depth wash on elevated plateaus.
 	col += tint * smoothstep(0.35, 0.95, h) * 0.065;
@@ -103,7 +111,7 @@ vec3 renderTopo(vec2 px, vec2 uv, float t) {
 	// Faint precision coordinate crosshairs on a 128 px grid.
 	vec2 cell = mod(px + 64.0, 128.0) - 64.0;
 	float crossArm = (abs(cell.x) < 0.75 && abs(cell.y) < 4.5) || (abs(cell.y) < 0.75 && abs(cell.x) < 4.5) ? 1.0 : 0.0;
-	col = mix(col, mix(uMuted.rgb, tint, 0.45), crossArm * (0.14 + 0.18 * h));
+	col = mix(col, mix(uMuted.rgb, tint, 0.45), crossArm * (0.12 + 0.16 * h));
 
 	// Minor and major contours with subtle luminous halo.
 	col += tint * minorLine * (0.20 + 0.28 * h);
@@ -114,7 +122,7 @@ vec3 renderTopo(vec2 px, vec2 uv, float t) {
 }
 
 vec3 renderConstellation(vec2 px, vec2 uv, float t) {
-	vec3 col = uBg.rgb;
+	vec3 col = deepBg();
 	vec2 res = max(uResolution, vec2(1.0));
 
 	// Layered smooth harmonic interference ribbons with soft glow and razor-sharp crests.
@@ -179,7 +187,7 @@ float glyphMask(vec2 local, float seed) {
 }
 
 vec3 renderCascade(vec2 px, vec2 uv, float t) {
-	vec3 col = uBg.rgb;
+	vec3 col = deepBg();
 	vec2 cellSize = vec2(18.0, 24.0);
 	vec2 grid = px / cellSize;
 	vec2 cellId = floor(grid);
@@ -231,7 +239,7 @@ void main() {
 	// Calm peripheral vignette so edges melt smoothly into the bezel.
 	vec2 dv = (uv - 0.5) * 1.35;
 	float vig = 1.0 - dot(dv, dv) * 0.24;
-	col = mix(uBg.rgb * 0.72, col, clamp(vig, 0.0, 1.0));
+	col = mix(deepBg() * 0.72, col, clamp(vig, 0.0, 1.0));
 
 	fragColor = vec4(col, 1.0) * qt_Opacity;
 }

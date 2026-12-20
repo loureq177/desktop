@@ -98,25 +98,25 @@ PanelWindow {
 			readonly property color uMuted: Qt.color(Theme.textMuted)
 			readonly property color uBlue: Qt.color(Theme.accentBlue)
 			readonly property color uPurple: Qt.color(Theme.accentPurple)
-			readonly property color uTeal: Qt.color(Theme.ui?.colors?.teal ?? Theme.accentBlue)
+			readonly property color uTeal: Qt.color(Theme.activeColors?.teal ?? Theme.accentBlue)
 			readonly property color uBright: Qt.color(Theme.textStrong)
 			fragmentShader: Qt.resolvedUrl("../shaders/screensaver.frag.qsb")
 		}
 
-		// Minimal borderless drifting clock (slow Lissajous drift prevents burn-in).
+		// Minimal borderless clock fixed in the bottom-left corner.
 		StyledText {
 			id: hud
 			visible: Prefs.values.screensaverClock
-			readonly property real driftX: Math.sin(win.elapsed * 0.045) * Math.min(180, parent.width * 0.14)
-			readonly property real driftY: Math.cos(win.elapsed * 0.031) * Math.min(110, parent.height * 0.12)
-			x: Math.round((parent.width - width) / 2 + driftX)
-			y: Math.round((parent.height - height) / 2 + driftY)
+			anchors.left: parent.left
+			anchors.bottom: parent.bottom
+			anchors.leftMargin: 56
+			anchors.bottomMargin: 44
 			text: Qt.formatTime(Panels.now, "HH:mm")
 			font.family: Theme.fontMono
-			font.pixelSize: 64
+			font.pixelSize: 96
 			font.bold: true
 			tabular: true
-			color: Theme.alpha(Theme.textStrong, 0.88)
+			color: Theme.alpha(Theme.textStrong, 0.90)
 			style: Text.Outline
 			styleColor: Theme.alpha(Theme.bgDeep, 0.72)
 		}
