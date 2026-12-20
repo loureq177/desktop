@@ -573,6 +573,13 @@ Drawer {
 						var prevK = Math.max(0, win.editIndex - 2);
 						win.moveActiveTile(win.editIndex, prevK);
 						win.editIndex = prevK;
+					} else if (shifted && win.editInAvailable) {
+						var pullSpec = win.inactiveTileSpecs[win.editIndex];
+						if (pullSpec) {
+							win.addAvailableTile(pullSpec.id);
+							win.editInAvailable = false;
+							win.editIndex = Math.max(0, win.activeTileSpecs.findIndex(t => t.id === pullSpec.id));
+						}
 					} else {
 						win.stepEditGrid(0, -1);
 					}
@@ -580,9 +587,19 @@ Drawer {
 				case Qt.Key_J:
 				case Qt.Key_Down:
 					if (shifted && !win.editInAvailable) {
-						var nextJ = Math.min(win.activeTileSpecs.length - 1, win.editIndex + 2);
-						win.moveActiveTile(win.editIndex, nextJ);
-						win.editIndex = nextJ;
+						var onLastActiveRow = Math.floor(win.editIndex / 2) === Math.floor((win.activeTileSpecs.length - 1) / 2);
+						if (onLastActiveRow) {
+							var pushSpec = win.activeTileSpecs[win.editIndex];
+							if (pushSpec && win.activeTileSpecs.length > 1) {
+								win.removeActiveTile(pushSpec.id);
+								win.editInAvailable = true;
+								win.editIndex = Math.max(0, win.inactiveTileSpecs.findIndex(t => t.id === pushSpec.id));
+							}
+						} else {
+							var nextJ = Math.min(win.activeTileSpecs.length - 1, win.editIndex + 2);
+							win.moveActiveTile(win.editIndex, nextJ);
+							win.editIndex = nextJ;
+						}
 					} else {
 						win.stepEditGrid(0, 1);
 					}
