@@ -46,7 +46,7 @@ PanelWindow {
 			originX = -1;
 			originY = -1;
 			armTimer.restart();
-			fadeAnim.duration = 650;
+			fadeAnim.duration = Math.round(Theme.animNormal * 1.8);
 			fadeAnim.easing.type = Easing.BezierSpline;
 			fadeAnim.easing.bezierCurve = Theme.easeOutQuint;
 			fadeAnim.to = 1;
@@ -54,7 +54,7 @@ PanelWindow {
 		} else {
 			armTimer.stop();
 			armed = false;
-			fadeAnim.duration = 180;
+			fadeAnim.duration = Theme.animFast;
 			fadeAnim.easing.type = Easing.OutCubic;
 			fadeAnim.to = 0;
 			fadeAnim.start();

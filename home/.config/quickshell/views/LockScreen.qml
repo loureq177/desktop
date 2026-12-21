@@ -65,6 +65,10 @@ Scope {
 		activeDots = 0;
 	}
 
+	function anim(factor: real): int {
+		return Math.max(1, Math.round(Theme.animNormal * factor));
+	}
+
 	function triggerShake(): void {
 		shakeAnim.restart();
 	}
@@ -208,7 +212,7 @@ Scope {
 		}
 	}
 
-	// Clean lock-in: frosted backdrop eases in smoothly, followed 40 ms later by corner HUD.
+	// Clean lock-in: frosted backdrop eases in smoothly, followed briefly by corner HUD.
 	ParallelAnimation {
 		id: lockInAnim
 		onRunningChanged: System.boostGpu("lock-in", running)
@@ -216,16 +220,16 @@ Scope {
 			target: root
 			property: "bgFade"
 			to: 1
-			duration: 280
+			duration: root.anim(0.78)
 			easing.type: Easing.OutCubic
 		}
 		SequentialAnimation {
-			PauseAnimation { duration: 40 }
+			PauseAnimation { duration: root.anim(0.11) }
 			NumberAnimation {
 				target: root
 				property: "uiFade"
 				to: 1
-				duration: 240
+				duration: root.anim(0.67)
 				easing.type: Easing.OutCubic
 			}
 		}
@@ -239,14 +243,14 @@ Scope {
 			target: root
 			property: "uiFade"
 			to: 0
-			duration: 140
+			duration: root.anim(0.39)
 			easing.type: Easing.OutCubic
 		}
 		NumberAnimation {
 			target: root
 			property: "bgFade"
 			to: 0
-			duration: 180
+			duration: Theme.animFast
 			easing.type: Easing.OutCubic
 		}
 		onFinished: {
@@ -297,7 +301,7 @@ Scope {
 
 	Timer {
 		id: pruneDots
-		interval: 180
+		interval: root.anim(0.55)
 		onTriggered: {
 			for (var i = dotModel.count - 1; i >= 0; i--) {
 				if (dotModel.get(i).leaving)
@@ -308,11 +312,11 @@ Scope {
 
 	SequentialAnimation {
 		id: shakeAnim
-		NumberAnimation { target: root; property: "shakeX"; to: -13; duration: 48; easing.type: Easing.OutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: 12; duration: 72; easing.type: Easing.InOutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: -8; duration: 64; easing.type: Easing.InOutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: 5; duration: 56; easing.type: Easing.InOutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: 0; duration: 52; easing.type: Easing.OutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: -13; duration: root.anim(0.13); easing.type: Easing.OutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: 12; duration: root.anim(0.20); easing.type: Easing.InOutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: -8; duration: root.anim(0.18); easing.type: Easing.InOutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: 5; duration: root.anim(0.16); easing.type: Easing.InOutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: 0; duration: root.anim(0.14); easing.type: Easing.OutQuad }
 	}
 
 	// Pick installed PAM config once: quickshell (new installs) -> hyprlock (existing installs) -> login.
@@ -519,7 +523,7 @@ Scope {
 				property real inputReveal: root.inputOpen ? 1 : 0
 				Behavior on inputReveal {
 					NumberAnimation {
-						duration: 200
+						duration: root.anim(0.60)
 						easing.type: Easing.OutCubic
 					}
 				}
@@ -758,7 +762,7 @@ Scope {
 
 					Behavior on width {
 						NumberAnimation {
-							duration: 220
+							duration: root.anim(0.70)
 							easing.type: Easing.OutCubic
 						}
 					}
@@ -861,22 +865,22 @@ Scope {
 									Behavior on x {
 										enabled: dotItem.placed && !dotItem.leaving
 										NumberAnimation {
-											duration: 220
+											duration: root.anim(0.70)
 											easing.type: Easing.OutCubic
 										}
 									}
 
 									ParallelAnimation {
 										id: enterAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 160; easing.type: Easing.OutCubic }
-										NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
-										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 260; easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: root.anim(0.58); easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: root.anim(0.58); easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: root.anim(0.85); easing.type: Easing.OutCubic }
 									}
 
 									ParallelAnimation {
 										id: leaveAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 130; easing.type: Easing.InCubic }
-										NumberAnimation { target: dotItem; property: "popScale"; to: 0.55; duration: 130; easing.type: Easing.InCubic }
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: root.anim(0.42); easing.type: Easing.InCubic }
+										NumberAnimation { target: dotItem; property: "popScale"; to: 0.55; duration: root.anim(0.42); easing.type: Easing.InCubic }
 									}
 
 									Rectangle {
@@ -884,7 +888,7 @@ Scope {
 										radius: width / 2
 										color: dotItem.baseColor
 
-										Behavior on color { ColorAnimation { duration: 120 } }
+										Behavior on color { ColorAnimation { duration: root.anim(0.35) } }
 									}
 								}
 							}
@@ -916,8 +920,8 @@ Scope {
 						layer.enabled: opacity > 0.01
 						layer.effect: Halo {}
 
-						Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-						Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+						Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+						Behavior on y { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 					}
 				}
 			}
