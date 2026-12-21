@@ -99,7 +99,7 @@ StandbyWindow {
 			screen = Panels.screen;
 			Pointer.hold(Theme.animNormal);
 		} else {
-			previewTimer.stop();
+			commitPending();
 			Theme.clearPreview();
 			editingHex = false;
 		}
@@ -151,8 +151,10 @@ StandbyWindow {
 		if (previewNow) {
 			previewTimer.stop();
 			applyLivePreview();
+			commitCurrent(false);
 		} else {
 			previewTimer.restart();
+			commitTimer.restart();
 		}
 	}
 
@@ -223,14 +225,16 @@ StandbyWindow {
 		}
 	}
 
-	function commitCurrent(): void {
+	function commitCurrent(closeIfSame: bool): void {
+		commitTimer.stop();
 		var item = root.currentItem;
 		var entry = root.activeEntry;
 		if (!item || !entry)
 			return;
 		// Pressing Enter (or clicking) again on the already-committed item closes cleanly.
 		if (item.value === root.committedValue && Theme.previewColors === null && Theme.previewWallpaperPath === "") {
-			closeOrBack();
+			if (closeIfSame)
+				closeOrBack();
 			return;
 		}
 		if (root.isAccent)
@@ -242,8 +246,16 @@ StandbyWindow {
 		Settings.set(entry, item.value);
 	}
 
-	function closeOrBack(): void {
+	function commitPending(): void {
+		var pending = commitTimer.running || previewTimer.running;
 		previewTimer.stop();
+		commitTimer.stop();
+		if (pending || !root.isCurrentCommitted)
+			commitCurrent(false);
+	}
+
+	function closeOrBack(): void {
+		commitPending();
 		Theme.clearPreview();
 		if (!Panels.goBack())
 			Panels.close("look");
@@ -253,6 +265,12 @@ StandbyWindow {
 		id: previewTimer
 		interval: 45
 		onTriggered: root.applyLivePreview()
+	}
+
+	Timer {
+		id: commitTimer
+		interval: 180
+		onTriggered: root.commitCurrent(false)
 	}
 
 	NumberAnimation {
@@ -296,7 +314,7 @@ StandbyWindow {
 					root.closeOrBack();
 			} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
 				if (!event.isAutoRepeat)
-					root.commitCurrent();
+					root.closeOrBack();
 			} else if (root.isAccent && key === Qt.Key_NumberSign) {
 				if (!event.isAutoRepeat)
 					root.openHexInput();
@@ -544,10 +562,9 @@ StandbyWindow {
 						onPressed: cardPress.restart()
 						onClicked: {
 							if (slot.isCurrent) {
-								root.commitCurrent();
+								root.closeOrBack();
 							} else {
 								root.selectIndex(slot.index, true);
-								root.commitCurrent();
 							}
 						}
 					}
@@ -642,10 +659,9 @@ StandbyWindow {
 							anchors.verticalCenter: parent.verticalCenter
 							text: root.items.length === 0 ? "0 / 0"
 								: (root.currentIndex + 1) + " / " + root.items.length
-								+ (root.isCurrentCommitted ? " · Active" : " · Enter to apply")
 							tabular: true
 							font.pixelSize: Theme.fontSizeTiny
-							color: root.isCurrentCommitted ? Theme.accentBlue : Theme.textDim
+							color: Theme.accentBlue
 						}
 					}
 
@@ -654,7 +670,7 @@ StandbyWindow {
 						anchors.fill: parent
 						hoverEnabled: true
 						cursorShape: Qt.PointingHandCursor
-						onClicked: root.commitCurrent()
+						onClicked: root.closeOrBack()
 					}
 				}
 
@@ -740,7 +756,7 @@ StandbyWindow {
 						anchors.fill: parent
 						hoverEnabled: true
 						cursorShape: Qt.PointingHandCursor
-						onClicked: root.editingHex ? root.commitHex() : root.commitCurrent()
+						onClicked: root.editingHex ? root.commitHex() : root.closeOrBack()
 					}
 
 					ColumnLayout {
@@ -755,12 +771,11 @@ StandbyWindow {
 								+ (root.currentItem ? " · " + root.currentItem.label : "")
 							font.pixelSize: Theme.fontSizeSmall
 							font.bold: true
-							color: root.isCurrentCommitted ? Theme.accentBlue : Theme.textMain
+							color: Theme.accentBlue
 						}
 
 						StyledText {
-							text: (root.currentItem?.value ?? "")
-								+ (root.isCurrentCommitted ? " · Active" : " · Enter to apply")
+							text: root.currentItem?.value ?? ""
 							tabular: true
 							font.pixelSize: Theme.fontSizeTiny
 							color: Theme.textDim
@@ -836,10 +851,9 @@ StandbyWindow {
 								cursorShape: Qt.PointingHandCursor
 								onClicked: {
 									if (jewelSlot.selected) {
-										root.commitCurrent();
+										root.closeOrBack();
 									} else {
 										root.selectIndex(jewelSlot.index, true);
-										root.commitCurrent();
 									}
 								}
 							}

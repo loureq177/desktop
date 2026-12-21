@@ -23,7 +23,7 @@ Gate any hardware-specific behavior in `desktop` on runtime detection so it degr
 
 ## Verification
 
-Run `./tests/run` (also enforced by `.githooks/pre-commit`; commit format enforced by `.githooks/commit-msg`). For UI or behavioral changes on a live Hyprland session, also verify live:
+Run `./tests/run` (also enforced by `.githooks/pre-commit`; commit format enforced by `.githooks/commit-msg`). Do not push commits unless explicitly asked. For UI or behavioral changes on a live Hyprland session, also verify live:
 
 - Reload/inspect compositor state (`hyprctl reload`, empty `hyprctl configerrors`).
 - Exercise modified panels via `qs ipc` or binds, confirm zero QML/JS errors or binding loops in `journalctl --user -u quickshell.service -n 50 --no-pager`, and inspect a `grim` screenshot for visual changes.

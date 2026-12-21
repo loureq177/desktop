@@ -125,6 +125,17 @@ apps = [
 ]
 
 [[category]]
+id = "tasks"
+title = "Tasks"
+key = "T"
+icon = "square-kanban"
+apps = [
+	{ name = "Todoist", url = "https://app.todoist.com", app_icon = "todoist" },
+	{ name = "Linear", url = "https://linear.app", app_icon = "linear" },
+	{ name = "Google Tasks", url = "https://tasks.google.com" },
+]
+
+[[category]]
 id = "social"
 title = "Social"
 key = "X"
