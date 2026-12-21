@@ -81,7 +81,7 @@ function parseIdle(text) {
 }
 
 function formatIdle(map) {
-	return "# Written by the shell's settings (SUPER + S): hypridle's times in seconds, over\n"
+	return "# Written by the shell's settings: hypridle's times in seconds, over\n"
 		+ "# hypridle.conf's. A line taken out goes back to it.\n"
 		+ Object.keys(map).sort().map(k => "$" + k + " = " + map[k] + "\n").join("");
 }

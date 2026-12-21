@@ -310,7 +310,7 @@ StandbyWindow {
 									id: listButton
 									required property string modelData
 									readonly property var command: modelData === "apps" ? ({ name: "Apps & search", icon: "search", bind: "Essential: Launcher" }) : Commands.get(modelData)
-									readonly property string chord: Keybinds.chordFor(command.bind)
+									readonly property string chord: command?.bind ? Keybinds.chordFor(command.bind) : ""
 									readonly property bool open: root.scope === modelData
 
 									implicitWidth: Theme.controlHeight
@@ -339,7 +339,7 @@ StandbyWindow {
 							IconButton {
 								id: powerButton
 								readonly property var command: Commands.get("power")
-								readonly property string chord: Keybinds.chordFor(command.bind)
+								readonly property string chord: command?.bind ? Keybinds.chordFor(command.bind) : ""
 
 								implicitWidth: Theme.controlHeight
 								implicitHeight: Theme.controlHeight

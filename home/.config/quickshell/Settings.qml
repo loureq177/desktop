@@ -916,13 +916,13 @@ Singleton {
 
 	function writeDisplays(): void {
 		displaysFile.setText(M.formatTable(
-			"-- Written by the shell's settings (SUPER + S): each screen's mode, scale, place, rotation\n"
+			"-- Written by the shell's settings: each screen's mode, scale, place, rotation\n"
 			+ "-- and VRR (hyprland/workspaces.lua). A line taken out goes back to the config's.\n", root.savedDisplays, false));
 	}
 
 	function write(): void {
 		savedFile.setText(M.formatTable(
-			"-- Written by the shell's settings (SUPER + S): Hyprland's options changed\n"
+			"-- Written by the shell's settings: Hyprland's options changed\n"
 			+ "-- there (hyprland.lua). A line taken out goes back to the config's.\n", root.saved, true));
 	}
 

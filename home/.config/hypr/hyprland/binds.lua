@@ -47,7 +47,6 @@ end
 do
 	-- The launcher's other lists, each straight to it.
 	local bind = section("Launcher")
-	bind("SUPER + S", "Settings", panel("launcher-settings"))
 	bind("SUPER + E", "Emoji", panel("launcher-emoji"))
 	bind("SUPER + V", "Clipboard", panel("launcher-clipboard"))
 	bind("SUPER + slash", "Shortcuts", panel("launcher-keys"))
@@ -123,6 +122,7 @@ end
 do
 	local bind = section("System & Tools")
 	bind("SUPER + A", "Actions", panel("actions"))
+	bind("SUPER + S", "Sound", panel("actions-sound"))
 	bind("SUPER + W", "Weather", panel("weather"))
 end
 

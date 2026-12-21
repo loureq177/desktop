@@ -631,7 +631,7 @@ SubViewPage {
 				id: heroCard
 				readonly property var p: root.selectedPlayer
 				readonly property bool hasArt: (p?.trackArtUrl ?? "") !== ""
-				readonly property real progressRatio: root.hasProgress ? Math.max(0, Math.min(1, root.livePosition / p.length)) : 0
+				readonly property real progressRatio: root.hasProgress && p && p.length > 0 ? Math.max(0, Math.min(1, root.livePosition / p.length)) : 0
 
 				visible: root.hasPlayers
 				Layout.fillWidth: true
