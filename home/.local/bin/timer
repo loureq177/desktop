@@ -40,6 +40,7 @@ case "${1:-}" in
     exit 0
     ;;
 --ring)
+    secs="${2:-0}"
     rm -f "$STATE"
     while :; do
         pw-play "$SOUND"
@@ -47,14 +48,29 @@ case "${1:-}" in
     done &
     loop=$!
     # The loop held still, so the sound playing stops with it.
-    trap 'rm -f "$RING"; kill -STOP "$loop" 2>/dev/null || true; pkill -P "$loop" 2>/dev/null || true; kill -KILL "$loop" 2>/dev/null || true' EXIT INT TERM
-    # Critical: it stays and comes through Do not disturb; a click or Stop closes it. Its id
-    # first, then it waits.
-    notify-send -a Timer -i org.gnome.clocks -u critical -h string:suppress-sound:true -A stop=Stop -p --wait \
-        "Time is up" "The $(say "${2:-0}") timer" | {
-        read -r id && echo "$id" >"$RING"
-        cat >/dev/null
+    stop_loop() {
+        rm -f "$RING"
+        kill -STOP "$loop" 2>/dev/null || true
+        pkill -P "$loop" 2>/dev/null || true
+        kill -KILL "$loop" 2>/dev/null || true
     }
+    trap stop_loop EXIT INT TERM
+    # Critical: it stays and comes through Do not disturb; a click or Stop closes it, Repeat
+    # starts the same countdown again. Its id first, then the chosen action (if any).
+    action=""
+    {
+        if read -r id; then
+            echo "$id" >"$RING"
+        fi
+        read -r action || true
+    } < <(notify-send -a Timer -i org.gnome.clocks -u critical -h string:suppress-sound:true \
+        -A repeat=Repeat -A stop=Stop -p --wait \
+        "Time is up" "The $(say "$secs") timer")
+    stop_loop
+    if [[ "$action" == repeat && "$secs" =~ ^[0-9]+$ ]] && ((secs > 0)); then
+        # Spawn outside timer-alarm.service so stop() can tear down this unit cleanly.
+        systemd-run --user --quiet --collect --no-block -- "$(readlink -f "$0")" "${secs}s"
+    fi
     exit 0
     ;;
 esac

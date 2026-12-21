@@ -297,3 +297,52 @@ EOF
     ' "$REPO/home/.config/quickshell/System.qml"
     assert_status 0
 }
+
+@test "timer --ring restarts countdown on Repeat action and stays stopped on Stop/close" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local log="$BATS_TEST_TMPDIR/systemd-run.log"
+    local notify_args="$BATS_TEST_TMPDIR/notify-args.log"
+    mkdir -p "$fakebin" "$rundir"
+
+    cat >"$fakebin/pw-play" <<'EOF'
+#!/usr/bin/env bash
+sleep 10
+EOF
+    cat >"$fakebin/notify-send" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >"$notify_args"
+echo 42
+[[ -n "\${FAKE_ACTION:-}" ]] && echo "\$FAKE_ACTION"
+EOF
+    cat >"$fakebin/systemd-run" <<EOF
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$log"
+EOF
+    chmod +x "$fakebin/pw-play" "$fakebin/notify-send" "$fakebin/systemd-run"
+
+    # 1. Repeat action spawns a detached transient unit for the same duration.
+    rm -f "$log" "$notify_args"
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION=repeat \
+        "$REPO/home/.local/bin/timer" --ring 90
+    assert_status 0
+    grep -q -- "-A repeat=Repeat" "$notify_args" || fail "missing Repeat action in notify-send args"
+    grep -q -- "-A stop=Stop" "$notify_args" || fail "missing Stop action in notify-send args"
+    [[ -f "$log" ]] || fail "Repeat did not invoke systemd-run"
+    grep -q -- "--no-block -- .*timer 90s" "$log" || fail "unexpected systemd-run args:" "$(cat "$log")"
+    [[ ! -e "$rundir/timer-ring" ]] || fail "timer-ring file was not cleaned up"
+
+    # 2. Stop action does not restart the timer.
+    rm -f "$log"
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION=stop \
+        "$REPO/home/.local/bin/timer" --ring 90
+    assert_status 0
+    [[ ! -f "$log" ]] || fail "Stop should not invoke systemd-run:" "$(cat "$log")"
+
+    # 3. Dismiss/close without action does not restart the timer.
+    rm -f "$log"
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION="" \
+        "$REPO/home/.local/bin/timer" --ring 90
+    assert_status 0
+    [[ ! -f "$log" ]] || fail "Close should not invoke systemd-run:" "$(cat "$log")"
+}
