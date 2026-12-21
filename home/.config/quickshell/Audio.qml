@@ -19,13 +19,15 @@ Singleton {
 	readonly property bool inputMuted: source?.audio?.muted ?? false
 	readonly property int inputVolume: Math.round(Math.min(1, source?.audio?.volume ?? 0) * 100)
 	// Apps listening to the microphone: a call. Dictation (pw-record) and the recording's loopback aside.
-	readonly property bool micInUse: micLinks.linkGroups.some(g => g.target?.isStream && !/^pw-record$|loopback/.test(g.target.name))
+	readonly property bool micInUse: micLinks.linkGroups.some(g => g.target?.isStream && !/^pw-record$|^quickshell|loopback/i.test(g.target.name))
 	// Muted from the call's pill: on again once the call ends, so dictation hears it.
 	property bool mutedForCall: false
 	readonly property string icon: muted ? "volume-x" : volume <= 1 ? "volume" : volume <= 50 ? "volume-1" : "volume-2"
 	// How loud the microphone is while dictating, 0..1: from a quiet room (-30 dB) to -6 dB.
 	// Quickshell's peak is the sample's cube root, 0.32 and 0.8 here.
 	readonly property real micLevel: Math.max(0, Math.min(1, (micPeak.peak - 0.32) / 0.48))
+	// Live output level while non-system audio plays, 0..1.
+	readonly property real outputLevel: playing && !muted ? Math.max(0, Math.min(1, (sinkPeak.peak - 0.12) / 0.72)) : 0
 
 	// A key pressed past 0 or 100: the OSD bounces that way.
 	signal atLimit(int direction)
@@ -119,13 +121,32 @@ Singleton {
 		var app = String(props["application.name"] || "");
 		var bin = String(props["application.process.binary"] || "");
 		var role = String(props["media.role"] || "").toLowerCase();
-		if (role === "event" || role === "notification")
+		if (role === "event" || role === "notification" || role === "alert")
 			return false;
-		var ignored = /^(pw-play|canberra|libcanberra|quickshell|record_mix)|loopback/i;
+		var ignored = /^(pw-play|canberra|libcanberra|quickshell|record_mix|paplay|aplay|speech-dispatcher)|loopback/i;
 		if (ignored.test(name) || ignored.test(app) || ignored.test(bin))
 			return false;
 		return true;
 	}).sort((a, b) => streamTitle(a).localeCompare(streamTitle(b)) || a.id - b.id)
+
+	// Links from non-system playback streams to real sinks (tracked so PipeWire reports live state).
+	readonly property var streamLinks: {
+		var ids = {};
+		for (var s of root.streams)
+			ids[s.id] = true;
+		return Pipewire.links.values.filter(l => l.source && ids[l.source.id] && l.target?.name !== "record_mix");
+	}
+
+	// Playback streams actively streaming to a real output sink (not paused/corked, not per-app muted).
+	readonly property var playingStreams: {
+		var activeIds = {};
+		for (var l of root.streamLinks) {
+			if (l.state === PwLinkState.Active && l.source)
+				activeIds[l.source.id] = true;
+		}
+		return root.streams.filter(n => activeIds[n.id] && !(n.audio?.muted ?? false));
+	}
+	readonly property bool playing: playingStreams.length > 0
 
 	function streamTitle(node: var): string {
 		var props = node?.properties ?? ({});
@@ -207,7 +228,7 @@ Singleton {
 	}
 
 	PwObjectTracker {
-		objects: [root.sink, root.source].concat(root.streams).filter(n => n)
+		objects: [root.sink, root.source].concat(root.streams, root.streamLinks).filter(n => n)
 	}
 
 	// A stream of its own on the source: only while dictation holds one open anyway.
@@ -215,6 +236,13 @@ Singleton {
 		id: micPeak
 		node: root.source
 		enabled: Modes.dictation === "recording"
+	}
+
+	// Sink monitor for the bar's equalizer: only enabled while non-system audio is actively playing.
+	PwNodePeakMonitor {
+		id: sinkPeak
+		node: root.sink
+		enabled: root.playing && !root.muted
 	}
 
 	// One click once a drag settles; the keys click each step via step().

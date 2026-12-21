@@ -452,12 +452,19 @@ PanelWindow {
 	property string lastTipText: ""
 	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
 		: recPill.hovered && Modes.recording && !(Panels.active === "actions" && Panels.mode === "record") ? recPill
+		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
 		: awakePill.hovered && Modes.awake ? awakePill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Battery.present && Panels.active !== "actions" ? system
 		: null
 	readonly property string activeTipText: activeTipTarget === recPill
 		? "Recording · click for controls · right-click to stop"
+		: activeTipTarget === audioPill
+		? Audio.playingStreams.map(n => {
+			var title = Audio.streamTitle(n);
+			var sub = Audio.streamSubtitle(n);
+			return sub !== "" ? title + " · " + sub : title;
+		}).concat(Audio.muted ? ["Muted"] : []).join("\n")
 		: activeTipTarget === awakePill
 		? "Keep awake · click to turn off"
 		: activeTipTarget === btPill
@@ -988,6 +995,69 @@ PanelWindow {
 				}
 			}
 
+			// Any non-system app playing audio (browser, Spotify, player, game): live 3-bar level
+			// in green, muted icon when output is muted; click opens Sound, right-click toggles mute.
+			Pill {
+				id: audioPill
+				readonly property bool soundOpen: Panels.active === "actions" && Panels.mode === "sound"
+				property real idlePhase: 0
+
+				shown: Prefs.values.barAudio && Audio.playing
+				custom: true
+				isActive: soundOpen
+				tone: Theme.accentBlue
+				textColor: soundOpen ? Theme.accentBlue : (Audio.muted ? Theme.textDim : Theme.accentGreen)
+				panel: "actions"
+				onActivated: Panels.toggle("actions", "sound")
+				onRightClicked: Audio.toggleMute()
+
+				NumberAnimation on idlePhase {
+					running: audioPill.shown && !Audio.muted
+					from: 0
+					to: Math.PI * 2
+					duration: 1400
+					loops: Animation.Infinite
+				}
+
+				LineIcon {
+					anchors.verticalCenter: parent.verticalCenter
+					visible: Audio.muted
+					name: "volume-x"
+					color: audioPill.textColor
+				}
+
+				Row {
+					anchors.verticalCenter: parent.verticalCenter
+					visible: !Audio.muted
+					spacing: 2.5
+
+					Repeater {
+						model: 3
+
+						Rectangle {
+							required property int index
+							readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 1.65)
+							readonly property real baseH: index === 1 ? 6 : 4
+							readonly property real reach: index === 1 ? 8 : 6
+							readonly property real energy: Math.max(breath * 0.32, Audio.outputLevel * (index === 1 ? 1.0 : 0.78 + 0.22 * breath))
+
+							anchors.verticalCenter: parent.verticalCenter
+							width: 3
+							height: Math.round((baseH + reach * energy) * 2) / 2
+							radius: 1.5
+							color: audioPill.textColor
+
+							Behavior on height {
+								NumberAnimation { duration: 75 + 30 * index; easing.type: Easing.OutCubic }
+							}
+							Behavior on color {
+								ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+							}
+						}
+					}
+				}
+			}
+
 			Pill {
 				shown: Weather.current !== null && Prefs.values.weather
 				icon: Weather.current?.icon ?? ""
@@ -1020,9 +1090,11 @@ PanelWindow {
 				readonly property bool showBatteryPercent: Battery.present && (Prefs.values.batteryPercent || actionsOpenHere)
 				readonly property bool showBattery: showBatteryIcon || showBatteryPercent
 				custom: true
-				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth" && !(Modes.recording && Panels.mode === "record")
+				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
+					&& !(Modes.recording && Panels.mode === "record")
+					&& !(audioPill.shown && Panels.mode === "sound")
 				panel: "actions"
-				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record")) ? Panels.open("actions") : Panels.toggle("actions")
+				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record") || (audioPill.shown && Panels.mode === "sound")) ? Panels.open("actions") : Panels.toggle("actions")
 
 				// Only when down; online, only with no battery indicator to open Actions by.
 				LineIcon {

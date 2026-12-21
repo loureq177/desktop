@@ -21,6 +21,7 @@ Singleton {
 		barWorkspaces: true,
 		barSpecials: true,
 		barTray: true,
+		barAudio: true,
 		barBluetooth: true,
 		quickActions: "network,bluetooth,nightlight,focus",
 		screensaverEnabled: true,
@@ -91,6 +92,7 @@ Singleton {
 			property bool barWorkspaces: root.defaults.barWorkspaces
 			property bool barSpecials: root.defaults.barSpecials
 			property bool barTray: root.defaults.barTray
+			property bool barAudio: root.defaults.barAudio
 			property bool barBluetooth: root.defaults.barBluetooth
 			property string quickActions: root.defaults.quickActions
 			property bool screensaverEnabled: root.defaults.screensaverEnabled
