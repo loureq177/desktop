@@ -26,7 +26,7 @@ Singleton {
 	property string peekScreen: ""
 	// Fullscreen terminal-style screensaver overlay across all monitors.
 	property bool screensaver: false
-	// Instant Wayland ext-session-lock-v1 screen (LockView.qml).
+	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
 
 	function lockScreen(): void {

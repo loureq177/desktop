@@ -64,7 +64,7 @@ ShellRoot {
 		Screensaver {}
 	}
 
-	LockView {}
+	LockScreen {}
 
 	// Stops with the main thread, and systemd then restarts the shell (WatchdogSec=30).
 	Timer {
