@@ -1,5 +1,6 @@
 import ".."
 import "."
+import Quickshell.Services.Notifications
 import Quickshell.Widgets
 import QtQuick
 import QtQuick.Effects
@@ -19,7 +20,9 @@ Rectangle {
 	required property string desktopEntry
 	required property var actions
 	required property double time
+	required property int urgency
 
+	readonly property bool critical: urgency === NotificationUrgency.Critical
 	property bool isSelected: false
 	property bool isToast: false
 	property bool expanded: false
@@ -58,8 +61,12 @@ Rectangle {
 	signal dismissed()
 
 	implicitHeight: cardCol.implicitHeight + Theme.notifPadV * 2
-	readonly property color face: isToast ? (hoverArea.containsMouse ? Theme.surfaceHover : Theme.surface) : Theme.raised
-	readonly property color edge: isToast ? Theme.tileBorderHover : Theme.tileBorder
+	readonly property color face: isToast
+		? (hoverArea.containsMouse ? Theme.surfaceHover : Theme.surface)
+		: critical ? Theme.tint(Theme.critical) : Theme.raised
+	readonly property color edge: critical
+		? Theme.tintBorder(Theme.critical)
+		: isToast ? Theme.tileBorderHover : Theme.tileBorder
 	color: isToast ? "transparent" : face
 	border.color: isToast ? "transparent" : edge
 	border.width: isToast ? 0 : Theme.hairline
@@ -130,13 +137,22 @@ Rectangle {
 				asynchronous: true
 			}
 
+			Rectangle {
+				visible: root.critical
+				Layout.alignment: Qt.AlignVCenter
+				Layout.preferredWidth: 6
+				Layout.preferredHeight: 6
+				radius: 3
+				color: Theme.critical
+			}
+
 			StyledText {
 				Layout.fillWidth: true
 				text: root.appName.toUpperCase()
 				font.pixelSize: Theme.fontSizeTiny
 				font.bold: true
 				font.letterSpacing: 1
-				color: Theme.textDim
+				color: root.critical ? Theme.critical : Theme.textDim
 				elide: Text.ElideRight
 			}
 		}
@@ -166,6 +182,16 @@ Rectangle {
 					Layout.rightMargin: !root.hasHeader ? closeBtn.width : 0
 					spacing: 8
 					visible: root.hasTitle
+
+					Rectangle {
+						visible: root.critical && !root.hasHeader
+						Layout.alignment: Qt.AlignTop
+						Layout.topMargin: 6
+						Layout.preferredWidth: 6
+						Layout.preferredHeight: 6
+						radius: 3
+						color: Theme.critical
+					}
 
 					StyledText {
 						Layout.fillWidth: true

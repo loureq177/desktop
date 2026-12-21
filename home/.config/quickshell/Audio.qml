@@ -38,6 +38,8 @@ Singleton {
 
 	// A key pressed past 0 or 100: the OSD bounces that way.
 	signal atLimit(int direction)
+	// Media transport key pressed (play, pause, next, previous): drives Media OSD.
+	signal mediaTriggered(string action, string label)
 
 	function playClick(): void {
 		if (!root.muted)
@@ -570,6 +572,70 @@ Singleton {
 		onTriggered: root.playClick()
 	}
 
+	function mediaLabelFor(player: var): string {
+		if (!player)
+			return "";
+		var title = String(player.trackTitle || "").trim();
+		if (title !== "")
+			return title;
+		return String(player.identity || "").trim();
+	}
+
+	function mediaControl(action: string): void {
+		var players = mprisPlayers;
+		var p = action === "pause"
+			? (players.find(x => x.isPlaying) ?? null)
+			: (players[0] ?? null);
+		if (!p)
+			return;
+		var shownAction = action;
+		if (action === "play-pause") {
+			if (!p.canTogglePlaying)
+				return;
+			shownAction = p.isPlaying ? "pause" : "play";
+			p.togglePlaying();
+		} else if (action === "play") {
+			if (p.isPlaying || !p.canPlay)
+				return;
+			p.play();
+		} else if (action === "pause") {
+			if (!p.isPlaying || !p.canPause)
+				return;
+			p.pause();
+		} else if (action === "next") {
+			if (!p.canGoNext)
+				return;
+			p.next();
+		} else if (action === "previous") {
+			if (!p.canGoPrevious)
+				return;
+			p.previous();
+		} else {
+			return;
+		}
+		touchPlayer(p.dbusName);
+		if (action === "next" || action === "previous") {
+			mediaOsdDelay.action = shownAction;
+			mediaOsdDelay.dbusName = p.dbusName;
+			mediaOsdDelay.restart();
+		} else {
+			mediaOsdDelay.stop();
+			mediaTriggered(shownAction, mediaLabelFor(p));
+		}
+	}
+
+	// Brief settle after Next/Prev so MPRIS reports the new track title in the OSD.
+	Timer {
+		id: mediaOsdDelay
+		property string action: ""
+		property string dbusName: ""
+		interval: 180
+		onTriggered: {
+			var p = root.mprisPlayers.find(x => x.dbusName === dbusName) ?? root.mprisPlayers[0] ?? null;
+			root.mediaTriggered(action, root.mediaLabelFor(p));
+		}
+	}
+
 	// What the media keys press (binds.lua): zero process forks on repeat.
 	Variants {
 		model: [
@@ -578,7 +644,12 @@ Singleton {
 			{ name: "volume-up-fine", delta: 1 },
 			{ name: "volume-down-fine", delta: -1 },
 			{ name: "volume-mute", mute: "sink" },
-			{ name: "mic-mute", mute: "source" }
+			{ name: "mic-mute", mute: "source" },
+			{ name: "media-play-pause", media: "play-pause" },
+			{ name: "media-play", media: "play" },
+			{ name: "media-pause", media: "pause" },
+			{ name: "media-next", media: "next" },
+			{ name: "media-prev", media: "previous" }
 		]
 
 		GlobalShortcut {
@@ -586,7 +657,9 @@ Singleton {
 			appid: "shell"
 			name: modelData.name
 			onPressed: {
-				if (modelData.mute === "sink") {
+				if (modelData.media) {
+					root.mediaControl(modelData.media);
+				} else if (modelData.mute === "sink") {
 					root.toggleMute();
 				} else if (modelData.mute === "source") {
 					root.toggleInputMute();

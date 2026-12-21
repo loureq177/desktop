@@ -252,6 +252,7 @@ Drawer {
 				appName: app,
 				summary: r.summary,
 				body: r.body,
+				urgency: r.urgency,
 				image: r.image,
 				appIcon: r.appIcon,
 				desktopEntry: r.desktopEntry,
@@ -698,6 +699,7 @@ Drawer {
 										appName: r.appName,
 										summary: r.summary,
 										body: r.body,
+										urgency: r.urgency,
 										image: r.image,
 										appIcon: r.appIcon,
 										desktopEntry: r.desktopEntry,
@@ -717,6 +719,8 @@ Drawer {
 										itemsModel.setProperty(pos, "summary", r.summary);
 									if (ex.body !== r.body)
 										itemsModel.setProperty(pos, "body", r.body);
+									if (ex.urgency !== r.urgency)
+										itemsModel.setProperty(pos, "urgency", r.urgency);
 									if (ex.image !== r.image)
 										itemsModel.setProperty(pos, "image", r.image);
 									if (ex.appIcon !== r.appIcon)
@@ -899,6 +903,7 @@ Drawer {
 										required property string appName
 										required property string summary
 										required property string body
+										required property int urgency
 										required property string image
 										required property string appIcon
 										required property string desktopEntry
@@ -1012,6 +1017,7 @@ Drawer {
 											appName: slot.appName
 											summary: slot.summary
 											body: slot.body
+											urgency: slot.urgency
 											image: slot.image
 											appIcon: slot.appIcon
 											desktopEntry: slot.desktopEntry

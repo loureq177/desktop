@@ -188,10 +188,10 @@ do
 end
 
 do
-	-- Locked: they work on the lock screen too. Volume and brightness go straight
-	-- to Quickshell via GlobalShortcut (Audio.qml, Brightness.qml): zero forks per repeat.
+	-- Locked: they work on the lock screen too. Volume, brightness, and media keys go straight
+	-- to Quickshell via GlobalShortcut (Audio.qml, Brightness.qml): zero forks per press.
 	local bind = section("Media")
-	-- keys, description, command or the shell's own, repeats while held
+	-- keys, description, shell shortcut, repeats while held
 	for _, m in ipairs({
 		{ "XF86AudioRaiseVolume", "Volume up", panel("volume-up"), true },
 		{ "XF86AudioLowerVolume", "Volume down", panel("volume-down"), true },
@@ -204,18 +204,16 @@ do
 		{ "XF86MonBrightnessDown", "Brightness down", panel("brightness-down"), true },
 		{ "SHIFT + XF86MonBrightnessUp", "Brightness up, fine", panel("brightness-up-fine"), true },
 		{ "SHIFT + XF86MonBrightnessDown", "Brightness down, fine", panel("brightness-down-fine"), true },
-		{ "XF86AudioNext", "Next track", "playerctl next", false },
+		{ "XF86AudioNext", "Next track", panel("media-next"), false },
 		-- Keyboards' play/pause key (KEY_PLAYPAUSE); Play and Pause as such come from headphones
 		-- put on and taken off (KEY_PLAY, KEY_PAUSE), and must not toggle.
-		{ "code:172", "Play or pause", "playerctl play-pause", false },
-		{ "code:215", "Play track", "playerctl play", false },
-		{ "XF86AudioPause", "Pause track", "playerctl pause", false },
-		{ "Pause", "Pause track", "playerctl pause", false },
-		{ "XF86AudioPrev", "Previous track", "playerctl previous", false },
+		{ "code:172", "Play or pause", panel("media-play-pause"), false },
+		{ "code:215", "Play track", panel("media-play"), false },
+		{ "XF86AudioPause", "Pause track", panel("media-pause"), false },
+		{ "Pause", "Pause track", panel("media-pause"), false },
+		{ "XF86AudioPrev", "Previous track", panel("media-prev"), false },
 	}) do
-		local raw = m[3]
-		local action = type(raw) == "string" and exec(raw --[[@as string]]) or raw
-		bind(m[1], m[2], action, { locked = true, repeating = m[4] })
+		bind(m[1], m[2], m[3], { locked = true, repeating = m[4] })
 	end
 end
 
