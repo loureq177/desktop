@@ -1,0 +1,805 @@
+#!/usr/bin/env python3
+"""Centralized shell & system runtime error tracker (Debug mode).
+
+Streams Quickshell QML/JS errors, Hyprland Lua/compositor errors, and failed user
+systemd units into an agent-readable log (~/.local/state/shell-debug/errors.jsonl +
+summary.json) with deduplicated desktop notifications.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import OrderedDict
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from typing import Any
+
+UNIT_NAME = "shell-debug.service"
+MAX_LOG_LINES = 500
+TRIM_THRESHOLD = 600
+DEFAULT_COOLDOWN_SEC = 60.0
+
+# --- Noise filters & parsers -------------------------------------------------
+
+QS_NOISE_PATTERNS = (
+    re.compile(r"org\.chromium\.Chromium\.scoped_dir"),
+    re.compile(r"StatusNotifierItem"),
+    re.compile(r"org\.freedesktop\.DBus\.Error\.Failed"),
+    re.compile(r"Failed to start discovery on adapter"),
+    re.compile(r"Got removal for workspace id .* which was not previously tracked"),
+    re.compile(r"qt\.qpa\.wayland:.*wl-shell"),
+    re.compile(r"qt\.qpa\.services: Failed to register with host portal"),
+)
+
+QS_ERROR_PATTERNS = (
+    re.compile(r"\bERROR:"),
+    re.compile(r"\bCRITICAL\b"),
+    re.compile(r"\b(TypeError|ReferenceError|SyntaxError|RangeError):"),
+    re.compile(r"Cannot read propert(?:y|ies)"),
+    re.compile(r"Cannot call method"),
+    re.compile(r"Cannot assign to non-existent property"),
+    re.compile(r"is not a type\b"),
+    re.compile(r"Failed to load configuration"),
+    re.compile(r"Session lock object was destroyed"),
+    re.compile(r"Type \w+ unavailable"),
+)
+
+QS_WARN_PATTERNS = (
+    re.compile(r"\bWARN scene:"),
+    re.compile(r"Unable to assign \[undefined\]"),
+    re.compile(r"Binding loop detected"),
+    re.compile(r"QQmlVMEMetaObject: Internal error"),
+    re.compile(r"ShaderEffect:"),
+    re.compile(r"Adding an object with a undefined member"),
+    re.compile(r"DelegateModel::cancel: index out range"),
+)
+
+QS_LOC_RE = re.compile(r"@([^\s\[]+)\[(\d+):(?:-?\d+)\]")
+HYPR_LUA_LOC_RE = re.compile(r"([A-Za-z0-9_./-]+\.lua:\d+)")
+
+HYPR_NOISE_PATTERNS = (
+    re.compile(r"drm: Cannot commit when a page-flip is awaiting"),
+    re.compile(r"GL_[A-Z0-9_]+"),
+    re.compile(r"wl_drm"),
+)
+
+HYPR_ERROR_PATTERNS = (
+    re.compile(r"attempt to (?:index|call|perform|concatenate|compare)"),
+    re.compile(r"\bnil value\b"),
+    re.compile(r"stack traceback:"),
+    re.compile(r"\blua\b.*\berror\b", re.I),
+    re.compile(r"\[ERR\]"),
+    re.compile(r"\[CRITICAL\]"),
+)
+
+SYSTEMD_SKIP_UNITS = {
+    "quickshell.service",
+    UNIT_NAME,
+    "dbus-broker.service",
+    "gnome-keyring-daemon.service",
+}
+
+HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]{4,}")
+PID_RE = re.compile(r"\bpid[= ]\d+", re.I)
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
+
+
+def state_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(base) / "shell-debug"
+
+
+def runtime_marker() -> Path:
+    base = os.environ.get("XDG_RUNTIME_DIR") or "/tmp"
+    return Path(base) / "shell_debug"
+
+
+def now_iso() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def make_fingerprint(source: str, location: str, message: str) -> str:
+    norm = HEX_ADDR_RE.sub("0xADDR", message)
+    norm = PID_RE.sub("pid=N", norm)
+    norm = re.sub(r"\s+", " ", norm).strip()
+    key = f"{source}|{location}|{norm}"
+    return hashlib.sha1(key.encode("utf-8")).hexdigest()[:12]
+
+
+def clean_quickshell_message(line: str) -> str:
+    msg = re.sub(r"^\s*(?:WARN|ERROR|CRITICAL)(?:\s+scene)?:\s*", "", line).strip()
+    msg = re.sub(r"^@[^\s\[]+\[\d+:-?\d+\]:\s*", "", msg).strip()
+    return msg
+
+
+def parse_quickshell_line(line: str) -> dict[str, Any] | None:
+    stripped = strip_ansi(line).strip()
+    if not stripped:
+        return None
+    if any(p.search(stripped) for p in QS_NOISE_PATTERNS):
+        return None
+
+    severity: str | None = None
+    if any(p.search(stripped) for p in QS_ERROR_PATTERNS):
+        severity = "error"
+    elif any(p.search(stripped) for p in QS_WARN_PATTERNS):
+        severity = "warn"
+    else:
+        return None
+
+    m = QS_LOC_RE.search(stripped)
+    location = f"{m.group(1)}:{m.group(2)}" if m else "quickshell"
+    message = clean_quickshell_message(stripped)
+    return {
+        "ts": now_iso(),
+        "source": "quickshell",
+        "severity": severity,
+        "location": location,
+        "message": message,
+        "fingerprint": make_fingerprint("quickshell", location, message),
+        "raw": stripped,
+    }
+
+
+def parse_hyprland_line(line: str) -> dict[str, Any] | None:
+    stripped = strip_ansi(line).strip()
+    if not stripped:
+        return None
+    if any(p.search(stripped) for p in HYPR_NOISE_PATTERNS):
+        return None
+    if not any(p.search(stripped) for p in HYPR_ERROR_PATTERNS):
+        return None
+
+    m = HYPR_LUA_LOC_RE.search(stripped)
+    location = m.group(1) if m else "hyprland"
+    msg = re.sub(r"^\[(?:ERR|CRITICAL|WARN)\]\s*", "", stripped).strip()
+    return {
+        "ts": now_iso(),
+        "source": "hyprland",
+        "severity": "error",
+        "location": location,
+        "message": msg,
+        "fingerprint": make_fingerprint("hyprland", location, msg),
+        "raw": stripped,
+    }
+
+
+def parse_systemd_journal_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
+    unit = str(
+        entry.get("_SYSTEMD_USER_UNIT")
+        or entry.get("USER_UNIT")
+        or entry.get("SYSLOG_IDENTIFIER")
+        or ""
+    ).strip()
+    if not unit or unit in SYSTEMD_SKIP_UNITS:
+        return None
+    msg = str(entry.get("MESSAGE") or "").strip()
+    if not msg:
+        return None
+    # Ignore unrelated container/DB chatter and interactive terminal PAM/sudo scopes.
+    low_unit = unit.lower()
+    if any(tok in low_unit for tok in ("docker", "postgres", "podman", "containerd", "kaneo_")):
+        return None
+    if low_unit.endswith(".scope") and (
+        "pam_unix(" in msg or "a password is required" in msg
+    ):
+        return None
+    # Ignore Hyprland --verify-config probe coredumps (cleanTimersEv) from test runs,
+    # and collapse real coredumps to a single deduplicated summary line.
+    if unit == "systemd-coredump":
+        if "CConfigManager11cleanTimersEv" in msg:
+            return None
+        m = re.search(r"Process \d+ \(([^)]+)\).*dumped core", msg)
+        if m:
+            msg = f"Process ({m.group(1)}) dumped core"
+        else:
+            msg = msg.splitlines()[0].strip()
+    prio = str(entry.get("PRIORITY") or "3")
+    severity = "error" if prio in ("0", "1", "2", "3") else "warn"
+    return {
+        "ts": now_iso(),
+        "source": "systemd",
+        "severity": severity,
+        "location": unit,
+        "message": msg,
+        "fingerprint": make_fingerprint("systemd", unit, msg),
+        "raw": f"{unit}: {msg}",
+    }
+
+
+# --- Storage & summary -------------------------------------------------------
+
+
+class EventStore:
+    def __init__(self, directory: Path, cooldown_sec: float = DEFAULT_COOLDOWN_SEC) -> None:
+        self.dir = directory
+        self.log_path = directory / "errors.jsonl"
+        self.summary_path = directory / "summary.json"
+        self.cooldown_sec = cooldown_sec
+        self._by_fp: OrderedDict[str, dict[str, Any]] = OrderedDict()
+        self._last_notified: dict[str, float] = {}
+        self._total = 0
+        self._errors = 0
+        self._warnings = 0
+        self._load_existing()
+
+    def _load_existing(self) -> None:
+        if not self.log_path.is_file():
+            return
+        try:
+            for line in self.log_path.read_text(encoding="utf-8").splitlines():
+                if not line.strip():
+                    continue
+                ev = json.loads(line)
+                self._ingest_memory(ev)
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    def _ingest_memory(self, ev: dict[str, Any]) -> int:
+        fp = str(ev.get("fingerprint") or "")
+        if not fp:
+            fp = make_fingerprint(
+                str(ev.get("source", "")),
+                str(ev.get("location", "")),
+                str(ev.get("message", "")),
+            )
+            ev["fingerprint"] = fp
+
+        self._total += 1
+        if ev.get("severity") == "error":
+            self._errors += 1
+        else:
+            self._warnings += 1
+
+        existing = self._by_fp.get(fp)
+        if existing:
+            existing["count"] += 1
+            existing["last_seen"] = ev.get("ts", now_iso())
+            existing["message"] = ev.get("message", existing["message"])
+            self._by_fp.move_to_end(fp, last=False)
+            return int(existing["count"])
+
+        row = {
+            "fingerprint": fp,
+            "source": ev.get("source", "unknown"),
+            "severity": ev.get("severity", "warn"),
+            "location": ev.get("location", ""),
+            "message": ev.get("message", ""),
+            "count": 1,
+            "first_seen": ev.get("ts", now_iso()),
+            "last_seen": ev.get("ts", now_iso()),
+        }
+        self._by_fp[fp] = row
+        self._by_fp.move_to_end(fp, last=False)
+        return 1
+
+    def write_summary(self) -> dict[str, Any]:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        summary = {
+            "updated": now_iso(),
+            "total": self._total,
+            "errors": self._errors,
+            "warnings": self._warnings,
+            "unique": len(self._by_fp),
+            "log": str(self.log_path),
+            "recent": list(self._by_fp.values())[:25],
+        }
+        tmp = self.summary_path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, self.summary_path)
+        return summary
+
+    def record(self, ev: dict[str, Any], now_mono: float | None = None) -> tuple[bool, int]:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        count = self._ingest_memory(ev)
+        with self.log_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+        self._trim_log_if_needed()
+        self.write_summary()
+
+        t = time.monotonic() if now_mono is None else now_mono
+        fp = ev["fingerprint"]
+        last = self._last_notified.get(fp)
+        should_notify = last is None or (t - last) >= self.cooldown_sec
+        if should_notify:
+            self._last_notified[fp] = t
+        return should_notify, count
+
+    def _trim_log_if_needed(self) -> None:
+        try:
+            lines = self.log_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return
+        if len(lines) <= TRIM_THRESHOLD:
+            return
+        kept = lines[-MAX_LOG_LINES:]
+        tmp = self.log_path.with_suffix(".jsonl.tmp")
+        tmp.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        os.replace(tmp, self.log_path)
+
+    def clear(self) -> None:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._by_fp.clear()
+        self._last_notified.clear()
+        self._total = 0
+        self._errors = 0
+        self._warnings = 0
+        self.log_path.write_text("", encoding="utf-8")
+        self.write_summary()
+
+
+# --- Notifications -----------------------------------------------------------
+
+
+def format_agent_snippet(ev: dict[str, Any], log_path: Path) -> str:
+    return (
+        f"[{ev['source']}:{ev['severity']}] {ev['location']}\n"
+        f"{ev['message']}\n"
+        f"Log: {log_path}"
+    )
+
+
+def send_notification(ev: dict[str, Any], count: int, log_path: Path) -> None:
+    if not shutil.which("notify-send"):
+        return
+    urgency = "critical" if ev.get("severity") == "error" else "normal"
+    suffix = f" (×{count})" if count > 1 else ""
+    title = f"Debug · {ev['source']}: {ev['location']}{suffix}"
+    body = str(ev.get("message", ""))[:260]
+    snippet = format_agent_snippet(ev, log_path)
+    self_bin = str(Path.home() / ".local/bin/shell-debug")
+
+    def _dispatch() -> None:
+        try:
+            res = subprocess.run(
+                [
+                    "notify-send",
+                    "-a",
+                    "Debug Mode",
+                    "-u",
+                    urgency,
+                    "-A",
+                    "copy=Copy for agent",
+                    "-A",
+                    "open=Open log",
+                    title,
+                    body,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            action = res.stdout.strip()
+            if action == "copy" and shutil.which("wl-copy"):
+                subprocess.run(["wl-copy"], input=snippet, text=True, check=False)
+            elif action == "open" and shutil.which("ghostty"):
+                subprocess.Popen(
+                    ["ghostty", "+new-window", "-e", "sh", "-c", f'{self_bin} log; exec "$SHELL"'],
+                    start_new_session=True,
+                )
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    threading.Thread(target=_dispatch, daemon=True).start()
+
+
+# --- Hyprland log & configerrors helpers -------------------------------------
+
+
+def find_hyprland_log() -> Path | None:
+    run_dir = Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "hypr"
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if sig:
+        candidate = run_dir / sig / "hyprland.log"
+        if candidate.is_file():
+            return candidate
+    if not run_dir.is_dir():
+        return None
+    logs = sorted(run_dir.glob("*/hyprland.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return logs[0] if logs else None
+
+
+def check_hypr_configerrors() -> list[dict[str, Any]]:
+    if not shutil.which("hyprctl"):
+        return []
+    try:
+        res = subprocess.run(["hyprctl", "configerrors"], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    events: list[dict[str, Any]] = []
+    for raw in res.stdout.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        events.append(
+            {
+                "ts": now_iso(),
+                "source": "hyprland",
+                "severity": "error",
+                "location": "hyprctl:configerrors",
+                "message": line,
+                "fingerprint": make_fingerprint("hyprland", "hyprctl:configerrors", line),
+                "raw": line,
+            }
+        )
+    return events
+
+
+# --- Commands ----------------------------------------------------------------
+
+
+def is_unit_active() -> bool:
+    if not shutil.which("systemctl"):
+        return runtime_marker().exists()
+    res = subprocess.run(
+        ["systemctl", "--user", "is-active", "--quiet", UNIT_NAME],
+        check=False,
+    )
+    return res.returncode == 0
+
+
+def cmd_toggle_or_set(mode: str) -> int:
+    active = is_unit_active()
+    want_on = (not active) if mode == "toggle" else (mode == "on")
+    if want_on:
+        subprocess.run(["systemctl", "--user", "enable", "--now", UNIT_NAME], check=False)
+    else:
+        subprocess.run(["systemctl", "--user", "disable", "--now", UNIT_NAME], check=False)
+        runtime_marker().unlink(missing_ok=True)
+    return 0
+
+
+def cmd_status(as_json: bool) -> int:
+    sdir = state_dir()
+    summary_path = sdir / "summary.json"
+    summary: dict[str, Any] = {}
+    if summary_path.is_file():
+        try:
+            summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            summary = {}
+    data = {
+        "enabled": is_unit_active(),
+        "errors": int(summary.get("errors", 0)),
+        "warnings": int(summary.get("warnings", 0)),
+        "unique": int(summary.get("unique", 0)),
+        "log": str(sdir / "errors.jsonl"),
+    }
+    if as_json:
+        print(json.dumps(data))
+    else:
+        state = "on" if data["enabled"] else "off"
+        print(f"Debug mode: {state} ({data['errors']} errors, {data['warnings']} warnings, {data['unique']} unique)")
+        print(f"Log: {data['log']}")
+    return 0
+
+
+def cmd_clear() -> int:
+    EventStore(state_dir()).clear()
+    return 0
+
+
+def cmd_log(limit: int, raw: bool, as_json: bool) -> int:
+    sdir = state_dir()
+    store = EventStore(sdir)
+    if raw:
+        if not store.log_path.is_file():
+            return 0
+        lines = store.log_path.read_text(encoding="utf-8").splitlines()[-limit:]
+        for line in lines:
+            print(line)
+        return 0
+
+    summary = store.write_summary()
+    rows = summary["recent"][:limit]
+    if as_json:
+        print(json.dumps(summary, indent=2))
+        return 0
+
+    state = "ON" if is_unit_active() else "OFF"
+    print(f"Debug mode: {state} | {summary['errors']} errors, {summary['warnings']} warnings ({summary['unique']} unique)")
+    print(f"Log file:   {store.log_path}")
+    print(f"Summary:    {store.summary_path}")
+    if not rows:
+        print("\nNo runtime errors or warnings recorded.")
+        return 0
+    print("")
+    for r in rows:
+        tag = "ERR " if r["severity"] == "error" else "WARN"
+        cnt = f"×{r['count']}"
+        print(f"[{tag}] {cnt:>4}  {r['source']:<10}  {r['location']}")
+        print(f"             {r['message']}")
+        print(f"             last seen: {r['last_seen']}")
+    return 0
+
+
+def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> int:
+    events: list[dict[str, Any]] = []
+
+    if shutil.which("journalctl"):
+        qs = subprocess.run(
+            ["journalctl", "--user", "-u", "quickshell.service", "--since", since, "--no-pager", "-o", "cat"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        for line in qs.stdout.splitlines():
+            ev = parse_quickshell_line(line)
+            if ev:
+                events.append(ev)
+
+        sys_res = subprocess.run(
+            ["journalctl", "--user", "-p", "err", "--since", since, "--no-pager", "-o", "json"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        for line in sys_res.stdout.splitlines():
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ev = parse_systemd_journal_entry(entry)
+            if ev:
+                events.append(ev)
+
+    hlog = find_hyprland_log()
+    if hlog:
+        try:
+            tail = hlog.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]
+            for line in tail:
+                ev = parse_hyprland_line(line)
+                if ev:
+                    events.append(ev)
+        except OSError:
+            pass
+
+    events.extend(check_hypr_configerrors())
+
+    if shutil.which("systemctl"):
+        failed = subprocess.run(
+            ["systemctl", "--user", "--failed", "--no-legend", "--plain"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        for line in failed.stdout.splitlines():
+            parts = line.split()
+            if not parts:
+                continue
+            unit = parts[0]
+            if unit in SYSTEMD_SKIP_UNITS:
+                continue
+            msg = f"systemd user unit failed: {line.strip()}"
+            events.append(
+                {
+                    "ts": now_iso(),
+                    "source": "systemd",
+                    "severity": "error",
+                    "location": unit,
+                    "message": msg,
+                    "fingerprint": make_fingerprint("systemd", unit, msg),
+                    "raw": line.strip(),
+                }
+            )
+
+    grouped: OrderedDict[str, dict[str, Any]] = OrderedDict()
+    for ev in events:
+        fp = ev["fingerprint"]
+        if fp in grouped:
+            grouped[fp]["count"] += 1
+        else:
+            grouped[fp] = {**ev, "count": 1}
+
+    if record and events:
+        store = EventStore(state_dir())
+        for ev in events:
+            store.record(ev)
+
+    rows = list(grouped.values())
+    if as_json:
+        print(json.dumps({"since": since, "unique": len(rows), "total": len(events), "items": rows}, indent=2))
+    else:
+        print(f"Runtime scan (since {since}): {len(events)} matches, {len(rows)} unique")
+        for r in rows:
+            tag = "ERR " if r["severity"] == "error" else "WARN"
+            print(f"[{tag}] ×{r['count']:<3} {r['source']:<10} {r['location']} — {r['message']}")
+
+    if fail_on_error and any(r["severity"] == "error" for r in rows):
+        return 1
+    return 0
+
+
+def cmd_watch(no_notify: bool) -> int:
+    cooldown = float(os.environ.get("SHELL_DEBUG_COOLDOWN", DEFAULT_COOLDOWN_SEC))
+    store = EventStore(state_dir(), cooldown_sec=cooldown)
+    store.write_summary()
+
+    marker = runtime_marker()
+    marker.write_text(f"{os.getpid()}\n", encoding="utf-8")
+
+    stop = False
+
+    def _stop(_signum: int, _frame: Any) -> None:
+        nonlocal stop
+        stop = True
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+
+    procs: list[subprocess.Popen[str]] = []
+    sel = selectors.DefaultSelector()
+
+    def _spawn(tag: str, argv: list[str]) -> None:
+        if not shutil.which(argv[0]):
+            return
+        proc = subprocess.Popen(
+            argv,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+        )
+        procs.append(proc)
+        assert proc.stdout is not None
+        os.set_blocking(proc.stdout.fileno(), False)
+        sel.register(proc.stdout, selectors.EVENT_READ, data=tag)
+
+    _spawn("quickshell", ["journalctl", "--user", "-u", "quickshell.service", "-f", "-n", "0", "-o", "cat"])
+    _spawn("systemd", ["journalctl", "--user", "-p", "err", "-f", "-n", "0", "-o", "json"])
+
+    hlog = find_hyprland_log()
+    hfile = None
+    hpos = 0
+    if hlog:
+        try:
+            hfile = hlog.open("r", encoding="utf-8", errors="replace")
+            hfile.seek(0, os.SEEK_END)
+            hpos = hfile.tell()
+        except OSError:
+            hfile = None
+
+    def _handle(ev: dict[str, Any] | None) -> None:
+        if not ev:
+            return
+        should_notify, count = store.record(ev)
+        if should_notify and not no_notify:
+            send_notification(ev, count, store.log_path)
+
+    for ev in check_hypr_configerrors():
+        _handle(ev)
+
+    buffers: dict[str, str] = {"quickshell": "", "systemd": ""}
+    last_cfg_check = time.monotonic()
+
+    try:
+        while not stop:
+            for key, _ in sel.select(timeout=1.0):
+                tag = str(key.data)
+                try:
+                    chunk = key.fileobj.read()  # type: ignore[union-attr]
+                except OSError:
+                    chunk = ""
+                if not chunk:
+                    continue
+                buffers[tag] += chunk
+                while "\n" in buffers[tag]:
+                    line, buffers[tag] = buffers[tag].split("\n", 1)
+                    if tag == "quickshell":
+                        _handle(parse_quickshell_line(line))
+                    elif tag == "systemd":
+                        try:
+                            entry = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        _handle(parse_systemd_journal_entry(entry))
+
+            # Poll Hyprland log tail gently (1 Hz) and handle log rotation/restart.
+            latest_hlog = find_hyprland_log()
+            if latest_hlog != hlog:
+                if hfile:
+                    hfile.close()
+                hlog = latest_hlog
+                hfile = None
+                hpos = 0
+                if hlog:
+                    try:
+                        hfile = hlog.open("r", encoding="utf-8", errors="replace")
+                        hfile.seek(0, os.SEEK_END)
+                        hpos = hfile.tell()
+                    except OSError:
+                        hfile = None
+            if hfile and hlog:
+                try:
+                    size = hlog.stat().st_size
+                    if size < hpos:
+                        hfile.seek(0)
+                    for line in hfile:
+                        _handle(parse_hyprland_line(line))
+                    hpos = hfile.tell()
+                except OSError:
+                    pass
+
+            if time.monotonic() - last_cfg_check >= 15.0:
+                last_cfg_check = time.monotonic()
+                for ev in check_hypr_configerrors():
+                    _handle(ev)
+    finally:
+        if hfile:
+            hfile.close()
+        sel.close()
+        for proc in procs:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        marker.unlink(missing_ok=True)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="shell-debug",
+        description="Track Quickshell, Hyprland, and user systemd runtime errors.",
+    )
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("on", help="Enable and start Debug mode")
+    sub.add_parser("off", help="Stop and disable Debug mode")
+    sub.add_parser("toggle", help="Toggle Debug mode on or off")
+
+    st = sub.add_parser("status", help="Show Debug mode status and error counts")
+    st.add_argument("--json", action="store_true", help="Output JSON")
+
+    w = sub.add_parser("watch", help="Watch live logs and record/notify runtime errors")
+    w.add_argument("--no-notify", action="store_true", help="Log only without desktop notifications")
+
+    lg = sub.add_parser("log", help="Display recorded runtime warnings and errors")
+    lg.add_argument("-n", "--limit", type=int, default=30, help="Max entries to show")
+    lg.add_argument("--raw", action="store_true", help="Print raw JSONL lines")
+    lg.add_argument("--json", action="store_true", help="Print summary JSON")
+
+    sc = sub.add_parser("scan", help="One-shot scan of recent Quickshell/Hyprland/systemd errors")
+    sc.add_argument("--since", default="24 hours ago", help="journalctl --since window")
+    sc.add_argument("--json", action="store_true", help="Output JSON")
+    sc.add_argument("--record", action="store_true", help="Write matches to errors.jsonl")
+    sc.add_argument("--fail-on-error", action="store_true", help="Exit 1 if any error is found")
+
+    sub.add_parser("clear", help="Clear recorded errors and reset counts")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.cmd in ("on", "off", "toggle"):
+        return cmd_toggle_or_set(args.cmd)
+    if args.cmd == "status":
+        return cmd_status(args.json)
+    if args.cmd == "watch":
+        return cmd_watch(args.no_notify)
+    if args.cmd == "log":
+        return cmd_log(args.limit, args.raw, args.json)
+    if args.cmd == "scan":
+        return cmd_scan(args.since, args.json, args.record, args.fail_on_error)
+    if args.cmd == "clear":
+        return cmd_clear()
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

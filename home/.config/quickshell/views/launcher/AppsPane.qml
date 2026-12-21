@@ -99,7 +99,7 @@ LauncherPane {
 	}).concat(Prefs.specials.map(sp => ({
 		label: sp.app,
 		subtitle: sp.app !== sp.title ? sp.title : "",
-		icon: sp.appIcon.startsWith("icons/") ? pane.dated(sp.appIcon) : (sp.desktop ? DesktopEntries.byId(sp.desktop)?.icon : "") || sp.appIcon,
+		icon: (sp.appIcon || "").startsWith("icons/") ? pane.dated(sp.appIcon) : (sp.desktop ? DesktopEntries.byId(sp.desktop)?.icon : "") || sp.appIcon || "",
 		lineIcon: sp.icon,
 		usage: "special:" + sp.name,
 		keywords: [sp.name, sp.title, sp.keywords].join(" "),

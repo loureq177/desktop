@@ -280,7 +280,8 @@ SubViewPage {
 			certPick = 0;
 			return;
 		}
-		fields[(at + (back ? fields.length - 1 : 1)) % fields.length].focusInput();
+		var next = at < 0 ? 0 : (at + (back ? fields.length - 1 : 1)) % fields.length;
+		fields[next].focusInput();
 	}
 
 	onLookingChanged: {

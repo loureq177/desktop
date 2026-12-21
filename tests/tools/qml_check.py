@@ -141,6 +141,23 @@ def check_lint(repo: Path) -> list[str]:
                 problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.config" ignores XDG_CONFIG_HOME')
             if p.name != "Commands.qml" and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.local/bin\b', line):
                 problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.local/bin" (use Commands.bin)')
+            # Runtime null/undefined safety guards (patterns that silently pass qmllint).
+            if re.search(r"\.lastIpcObject\.", line):
+                problems.append(f"{rel}:{lineno}: unguarded .lastIpcObject. access (guard with ?. for hotplug/startup safety)")
+            if re.search(r"\bAudio\.(?:sink|source)\.(?:audio|ready)\b", line) and not re.search(r"Audio\.(?:sink|source)\?\.", line):
+                problems.append(f"{rel}:{lineno}: unguarded Audio.sink/source member access (use ?. because default PipeWire node is nullable)")
+            m_typed = re.match(r"^\s*(?:readonly\s+)?property\s+(?:int|real|double|bool|string)\s+\w+\s*:\s*(.+)$", line)
+            if m_typed:
+                expr = m_typed.group(1).strip()
+                if (
+                    "?." in expr
+                    and "??" not in expr
+                    and "||" not in expr
+                    and not re.search(r"\s\?\s", expr)
+                    and not re.search(r"===|!==|<=|>=|[<>]|!!|\b(?:Math|Number|String|Boolean|isFinite)\b|\.", expr.split("?.", 1)[0])
+                    and not re.search(r"===|!==|<=|>=|\?", expr.split("?.", 1)[1])
+                ):
+                    problems.append(f"{rel}:{lineno}: typed property bound to optional chain without ?? fallback (may assign undefined)")
 
     qmllint = find_qmllint()
     if not qmllint:

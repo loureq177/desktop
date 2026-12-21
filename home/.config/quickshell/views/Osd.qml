@@ -217,8 +217,8 @@ PanelWindow {
 	Connections {
 		target: Audio.source?.audio ?? null
 		function onMutedChanged() {
-			if (Audio.source.ready)
-				win.show("mic", undefined, Audio.source.audio.muted);
+			if (Audio.source?.ready && Audio.source?.audio)
+				win.show("mic", undefined, Audio.source?.audio?.muted ?? false);
 		}
 	}
 

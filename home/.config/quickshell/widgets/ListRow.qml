@@ -30,8 +30,8 @@ Rectangle {
 
 		HoverSelect {
 			id: hover
-			enabled: !(row.view?.dragging)
-			onSelected: row.view.currentIndex = row.index
+			enabled: !!row.view && !row.view.dragging
+			onSelected: if (row.view) row.view.currentIndex = row.index
 		}
 
 		Press {
@@ -45,6 +45,8 @@ Rectangle {
 			cursorShape: Qt.PointingHandCursor
 			onPressed: press.restart()
 			onClicked: {
+				if (!row.view)
+					return;
 				row.view.currentIndex = row.index;
 				if (row.view.byPointer !== undefined)
 					row.view.byPointer = true;

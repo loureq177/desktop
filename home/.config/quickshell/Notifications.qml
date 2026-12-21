@@ -41,7 +41,9 @@ Singleton {
 		root.restored = true;
 		var saved = [];
 		try {
-			saved = JSON.parse(historyFile.text());
+			var parsed = JSON.parse(historyFile.text());
+			if (Array.isArray(parsed))
+				saved = parsed;
 		} catch (e) {}
 		for (var i = 0; i < Math.min(saved.length, root.historyLimit); i++) {
 			var r = saved[i];

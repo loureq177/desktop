@@ -32,8 +32,8 @@ LauncherPane {
 	grid: mode !== "type"
 	editable: mode !== "arrange"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
-		: mode === "choose" ? "Pick " + editing.label.toLowerCase() + (editing.customHint ? ", " + editing.customHint : "") + "…"
-		: mode === "type" ? "A value for " + editing.label.toLowerCase() + Settings.range(editing)
+		: mode === "choose" ? "Pick " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
+		: mode === "type" ? "A value for " + (editing?.label ?? "").toLowerCase() + (editing ? Settings.range(editing) : "")
 		: !Settings.loaded ? "Loading settings…"
 		: section !== "" ? "Search " + sectionLabel.toLowerCase() + "…"
 		: "Search settings…"
@@ -318,10 +318,13 @@ LauncherPane {
 				return null;
 			if (pane.mode === "choose") {
 				var liveEditing = Settings.entries.find(e => e.id === pane.editing?.id) ?? pane.editing;
+				if (!liveEditing)
+					return [];
 				var activeVal = liveEditing.value;
 				var typed = liveEditing.custom ? liveEditing.custom(pane.q) : undefined;
 				var made = v => ({ label: liveEditing.customLabel ? liveEditing.customLabel(v) : String(v), value: v, swatch: liveEditing.presets || liveEditing.custom && typeof v === "string" ? v : undefined });
-				var choices = liveEditing.choices.concat(typed !== undefined && !liveEditing.choices.some(c => c.value === typed) ? [made(typed)] : []);
+				var baseChoices = Array.isArray(liveEditing.choices) ? liveEditing.choices : [];
+				var choices = baseChoices.concat(typed !== undefined && !baseChoices.some(c => c.value === typed) ? [made(typed)] : []);
 				var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000
 					: Search.matchScore([[String(c.label), 0]], pane.q));
 				return ranked.map(c => {
@@ -343,7 +346,7 @@ LauncherPane {
 			var all = pane.section === "" ? Settings.entries
 				: pane.section === "changed" ? pane.changedEntries
 				: Settings.pageEntries(pane.section);
-			var shown = pane.mode === "type" || pane.mode === "arrange" ? [pane.editing] : Search.rank(all, e => pane.score(e));
+			var shown = pane.mode === "type" || pane.mode === "arrange" ? (pane.editing ? [pane.editing] : []) : Search.rank(all, e => pane.score(e));
 			// On a page, with nothing typed, what it has besides its settings.
 			var pages = pane.mode === "browse" && pane.section !== "" && pane.q === "" ? pane.extraRows() : [];
 			var links = pane.mode === "browse" && pane.section === "" && pane.q !== "" ? Search.rank(pane.actionLinks, l => Search.itemScore(l, pane.q)) : [];

@@ -25,9 +25,17 @@ Singleton {
 	readonly property string icon: muted ? "volume-x" : volume <= 1 ? "volume" : volume <= 50 ? "volume-1" : "volume-2"
 	// How loud the microphone is while dictating, 0..1: from a quiet room (-30 dB) to -6 dB.
 	// Quickshell's peak is the sample's cube root, 0.32 and 0.8 here.
-	readonly property real micLevel: Math.max(0, Math.min(1, (micPeak.peak - 0.32) / 0.48))
+	readonly property real micLevel: {
+		var p = micPeak?.peak;
+		return isFinite(p) ? Math.max(0, Math.min(1, (p - 0.32) / 0.48)) : 0;
+	}
 	// Live output level while non-system audio plays, 0..1.
-	readonly property real outputLevel: playing && !muted ? Math.max(0, Math.min(1, (sinkPeak.peak - 0.08) / 0.72)) : 0
+	readonly property real outputLevel: {
+		if (!playing || muted)
+			return 0;
+		var p = sinkPeak?.peak;
+		return isFinite(p) ? Math.max(0, Math.min(1, (p - 0.08) / 0.72)) : 0;
+	}
 	// Tracks whether non-silent audio is actively reaching the sink (clears ~280 ms after pause
 	// instead of waiting 4-5 s for browsers/Spotify to cork their PipeWire stream).
 	property bool sinkAudible: false

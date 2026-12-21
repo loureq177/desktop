@@ -22,6 +22,7 @@ Drawer {
 	property string dragId: ""
 
 	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
+	tall: subView === "sound"
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
 
 	// Available Quick Actions tiles; active subset & order come from Prefs.quickActionIds.
@@ -88,6 +89,12 @@ Drawer {
 			icon: "audio-lines", subtitle: Modes.dictation !== "" ? "Listening" : "",
 			active: Modes.dictation !== "", tint: Theme.critical,
 			toggle: () => Commands.run("dictation")
+		},
+		{
+			id: "debug", key: "G", title: "Debug", page: "",
+			icon: "bug", subtitle: Modes.debug ? (Modes.debugCount > 0 ? Modes.debugCount + " logged" : "Watching") : "",
+			active: Modes.debug, tint: Modes.debugErrors > 0 ? Theme.critical : Theme.warning,
+			toggle: () => Commands.run("debug")
 		}
 	].concat(Modes.batteryCareSupported ? [{
 		id: "batterycare", key: "C", title: "Battery care", page: "",

@@ -620,5 +620,109 @@ class TestDefaultApps(unittest.TestCase):
             self.assertIn("application/pdf=reader.desktop", hypr_mime.read_text(encoding="utf-8"))
 
 
+class TestShellDebug(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.sd = load_module("shell_debug_unit", BIN_DIR / "shell-debug")
+
+    def test_quickshell_parser_classifies_and_filters_noise(self):
+        ev = self.sd.parse_quickshell_line(
+            "\x1b[33mWARN\x1b[0m scene: @views/actionmenu/SoundSubView.qml[634:-1]: "
+            "TypeError: Cannot read property 'length' of null"
+        )
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev["severity"], "error")
+        self.assertEqual(ev["location"], "views/actionmenu/SoundSubView.qml:634")
+        self.assertEqual(ev["message"], "TypeError: Cannot read property 'length' of null")
+
+        warn = self.sd.parse_quickshell_line(
+            "  WARN scene: @Audio.qml[30:2]: Unable to assign [undefined] to double"
+        )
+        self.assertIsNotNone(warn)
+        self.assertEqual(warn["severity"], "warn")
+        self.assertEqual(warn["location"], "Audio.qml:30")
+
+        # Known benign third-party noise is ignored.
+        self.assertIsNone(
+            self.sd.parse_quickshell_line(
+                "WARN scene: QML QQuickImage* at @widgets/NotificationCard.qml[267:3]: "
+                "Cannot open: file:///tmp/org.chromium.Chromium.scoped_dir.abc/icon.png"
+            )
+        )
+        self.assertIsNone(
+            self.sd.parse_quickshell_line(
+                "WARN quickshell.dbus.properties: Error updating property org.kde.StatusNotifierItem:IconName"
+            )
+        )
+
+    def test_hyprland_and_systemd_parsers(self):
+        hev = self.sd.parse_hyprland_line(
+            "[ERR] lua error: hyprland/workspaces.lua:412: attempt to index a nil value (local 'ws')"
+        )
+        self.assertIsNotNone(hev)
+        self.assertEqual(hev["source"], "hyprland")
+        self.assertEqual(hev["location"], "hyprland/workspaces.lua:412")
+
+        self.assertIsNone(
+            self.sd.parse_hyprland_line("ERR from aquamarine ]: drm: Cannot commit when a page-flip is awaiting")
+        )
+
+        # Skips self/quickshell, PAM .scope failures, and test probe cleanTimersEv coredumps.
+        self.assertIsNone(self.sd.parse_systemd_journal_entry({"_SYSTEMD_USER_UNIT": "quickshell.service", "MESSAGE": "x"}))
+        self.assertIsNone(self.sd.parse_systemd_journal_entry({"_SYSTEMD_USER_UNIT": "shell-debug.service", "MESSAGE": "x"}))
+        self.assertIsNone(
+            self.sd.parse_systemd_journal_entry(
+                {"_SYSTEMD_USER_UNIT": "app-ghostty.scope", "MESSAGE": "pam_unix(sudo:auth): conversation failed"}
+            )
+        )
+        self.assertIsNone(
+            self.sd.parse_systemd_journal_entry(
+                {
+                    "SYSLOG_IDENTIFIER": "systemd-coredump",
+                    "MESSAGE": "Process 123 (Hyprland) dumped core\n#1 _ZN6Config3Lua14CConfigManager11cleanTimersEv",
+                }
+            )
+        )
+        dump = self.sd.parse_systemd_journal_entry(
+            {
+                "SYSLOG_IDENTIFIER": "systemd-coredump",
+                "PRIORITY": "2",
+                "MESSAGE": "Process 999 (waybar) of user 1000 dumped core.\nStack trace...",
+            }
+        )
+        self.assertIsNotNone(dump)
+        self.assertEqual(dump["message"], "Process (waybar) dumped core")
+
+    def test_event_store_dedup_cooldown_and_clear(self):
+        with tempfile.TemporaryDirectory(prefix="test-shell-debug-") as td:
+            store = self.sd.EventStore(Path(td), cooldown_sec=60.0)
+            ev1 = self.sd.parse_quickshell_line(
+                "WARN scene: @views/launcher/Arrangement.qml[160:-1]: "
+                "TypeError: Property 'follow' of object QQuickRectangle(0x7f112233) is not a function"
+            )
+            ev2 = self.sd.parse_quickshell_line(
+                "WARN scene: @views/launcher/Arrangement.qml[160:-1]: "
+                "TypeError: Property 'follow' of object QQuickRectangle(0x7faabbcc) is not a function"
+            )
+            self.assertEqual(ev1["fingerprint"], ev2["fingerprint"])
+
+            notify1, count1 = store.record(ev1, now_mono=100.0)
+            notify2, count2 = store.record(ev2, now_mono=110.0)
+            notify3, count3 = store.record(ev2, now_mono=165.0)
+            self.assertTrue(notify1)
+            self.assertFalse(notify2)
+            self.assertTrue(notify3)
+            self.assertEqual((count1, count2, count3), (1, 2, 3))
+
+            summary = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["errors"], 3)
+            self.assertEqual(summary["unique"], 1)
+
+            store.clear()
+            cleared = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(cleared["total"], 0)
+            self.assertEqual(cleared["unique"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

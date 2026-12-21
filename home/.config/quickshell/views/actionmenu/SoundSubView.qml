@@ -61,7 +61,7 @@ SubViewPage {
 
 	function syncPosition(): void {
 		var p = selectedPlayer;
-		livePosition = p && p.positionSupported ? Math.max(0, p.position) : 0;
+		livePosition = p && p.positionSupported && isFinite(p.position) ? Math.max(0, p.position) : 0;
 	}
 
 	function seekTo(sec: real): void {
@@ -147,11 +147,15 @@ SubViewPage {
 			else
 				Audio.toggleStreamMute(st);
 		} else if (i >= outputsStart && i < micRow) {
-			Audio.choose(outputs[i - outputsStart].value);
+			var outDev = outputs[i - outputsStart];
+			if (outDev)
+				Audio.choose(outDev.value);
 		} else if (i === micRow) {
 			Audio.toggleInputMute();
 		} else if (i > micRow) {
-			Audio.choose(inputs[i - micRow - 1].value);
+			var inDev = inputs[i - micRow - 1];
+			if (inDev)
+				Audio.choose(inDev.value);
 		}
 	}
 
@@ -532,7 +536,7 @@ SubViewPage {
 					hoverEnabled: true
 					cursorShape: Qt.PointingHandCursor
 					onPressed: rowPlayPress.restart()
-					onClicked: appRow.player.togglePlaying()
+					onClicked: appRow.player?.togglePlaying()
 				}
 			}
 		}
@@ -555,7 +559,7 @@ SubViewPage {
 		required property int index
 		property bool sink: false
 		property int row: 0
-		readonly property bool current: modelData.value === (sink ? Audio.sink?.id : Audio.source?.id)
+		readonly property bool current: (modelData?.value ?? -1) === (sink ? Audio.sink?.id : Audio.source?.id)
 
 		Layout.fillWidth: true
 		Layout.preferredHeight: Theme.rowHeightDrawer
@@ -584,14 +588,14 @@ SubViewPage {
 
 			LineIcon {
 				visible: dev.sink
-				name: /head|ear|buds|airpod|sony|wh-|wf-/i.test(dev.modelData.label) ? "headphones" : "speaker"
+				name: /head|ear|buds|airpod|sony|wh-|wf-/i.test(dev.modelData?.label ?? "") ? "headphones" : "speaker"
 				size: 16
 				color: dev.current ? Theme.accentBlue : Theme.textDim
 			}
 
 			StyledText {
 				Layout.fillWidth: true
-				text: dev.modelData.label
+				text: dev.modelData?.label ?? ""
 				font.bold: dev.current
 				elide: Text.ElideRight
 			}
@@ -1008,7 +1012,7 @@ SubViewPage {
 								onTriggered: {
 									root.navRow = root.transportRow;
 									root.transportCol = 0;
-									heroCard.p.previous();
+									heroCard.p?.previous();
 								}
 							}
 
@@ -1022,7 +1026,7 @@ SubViewPage {
 								onTriggered: {
 									root.navRow = root.transportRow;
 									root.transportCol = 1;
-									heroCard.p.togglePlaying();
+									heroCard.p?.togglePlaying();
 								}
 							}
 
@@ -1034,7 +1038,7 @@ SubViewPage {
 								onTriggered: {
 									root.navRow = root.transportRow;
 									root.transportCol = 2;
-									heroCard.p.next();
+									heroCard.p?.next();
 								}
 							}
 						}

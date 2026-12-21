@@ -25,7 +25,7 @@ Item {
 		var x1 = Math.max(...draft.map(d => d.x + d.w)), y1 = Math.max(...draft.map(d => d.y + d.h));
 		return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 	}
-	readonly property real zoom: Math.min((width - 48) / box.w, (height - 72) / box.h)
+	readonly property real zoom: Math.max(0.01, Math.min((width - 48) / box.w, (height - 72) / box.h))
 	readonly property real originX: (width - box.w * zoom) / 2 - box.x * zoom
 	readonly property real originY: (height - 24 - box.h * zoom) / 2 - box.y * zoom
 	// A screen touching none of the others: the pointer could not reach it.
@@ -156,7 +156,7 @@ Item {
 					}
 					var p = root.snapped(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
 					screen.dragging = false;
-					if (!root.place(screen.index, p.x, p.y))
+					if (!root.place(screen.index, p.x, p.y) && typeof screen.follow === "function")
 						screen.follow();
 				}
 			}

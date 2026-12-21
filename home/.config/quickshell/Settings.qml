@@ -23,7 +23,7 @@ Singleton {
 	readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
 	readonly property string savedPath: configDir + "/hypr/settings.lua"
 
-	readonly property var monitors: Hyprland.monitors.values.map(m => m.lastIpcObject).filter(m => m.name && m.name !== "FALLBACK")
+	readonly property var monitors: Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK")
 	property var savedDisplays: ({})
 
 	// Left out: ui.toml-managed look.lua options, Xwayland (xwayland-satellite),
@@ -39,7 +39,7 @@ Singleton {
 	readonly property var pages: [
 		{ key: "displays", label: "Displays", icon: "monitor", keywords: "monitors screens arrangement", desc: "Resolution, refresh rate, scale, rotation and brightness" },
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
-		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus and recording", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording"] },
+		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and debug mode", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Debug"] },
 		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
@@ -168,7 +168,8 @@ Singleton {
 	}
 
 	function groupOf(section: string, sub: string): string {
-		return page(section).label + (sub !== "" ? " › " + sub : "");
+		var label = page(section)?.label ?? section;
+		return label + (sub !== "" ? " › " + sub : "");
 	}
 
 	readonly property var uiEntries: uiValues.map(v => {
@@ -488,6 +489,13 @@ Singleton {
 			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, Modes.defaultDayStart,
 				v => Modes.setSchedule(Modes.nightStart, v), () => Modes.setSchedule(Modes.nightStart, Modes.defaultDayStart))
 		].concat(bedtimeEntries, [{
+			id: "debug:mode", source: "debug", name: "Debug mode", section: "desktop", sub: "Debug", group: "Desktop › Debug",
+			label: "Debug mode", icon: "bug", kind: "bool", value: Modes.debug, keywords: "debug errors warnings log diagnostics watch",
+			desc: "Watch Quickshell, Hyprland, and session logs for runtime errors, notify, and write ~/.local/state/shell-debug/errors.jsonl",
+			apply: v => Commands.script("shell-debug " + (v ? "on" : "off")),
+			isChanged: () => Modes.debug,
+			reset: () => Commands.script("shell-debug off")
+		}, {
 			id: "apps:hidden", source: "apps", name: "Hidden apps", section: "apps", sub: "Launcher", group: "Apps › Launcher",
 			label: "Hidden apps", icon: "eye-off", kind: "enum", stepless: true, value: "", keywords: "launcher hide show apps",
 			valueText: Prefs.hiddenApps.length === 0 ? "None" : Prefs.hiddenApps.length + " hidden",
@@ -768,7 +776,8 @@ Singleton {
 			if (code !== 0 || out.trim() === "")
 				return;
 			try {
-				root.defaultApps = JSON.parse(out);
+				var parsed = JSON.parse(out);
+				root.defaultApps = Array.isArray(parsed) ? parsed : [];
 			} catch (e) {
 				root.lastError = "default-apps: " + e;
 			}

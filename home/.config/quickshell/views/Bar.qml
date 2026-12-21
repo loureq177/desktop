@@ -454,6 +454,7 @@ PanelWindow {
 		: recPill.hovered && Modes.recording && !(Panels.active === "actions" && Panels.mode === "record") ? recPill
 		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
 		: awakePill.hovered && Modes.awake ? awakePill
+		: debugPill.hovered && Modes.debug ? debugPill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Battery.present && Panels.active !== "actions" ? system
 		: null
@@ -467,6 +468,8 @@ PanelWindow {
 		}).concat(Audio.muted ? ["Muted"] : []).join("\n")
 		: activeTipTarget === awakePill
 		? "Keep awake · click to turn off"
+		: activeTipTarget === debugPill
+		? "Debug mode · " + (Modes.debugCount === 0 ? "no errors" : Modes.debugErrors + " errors, " + Modes.debugWarnings + " warnings") + " · click: log · right-click: clear"
 		: activeTipTarget === btPill
 		? System.btConnected.map(d => {
 			var pct = System.btBattery(d);
@@ -474,8 +477,8 @@ PanelWindow {
 		}).join("\n")
 		: activeTipTarget === system
 			? [Battery.summary, [Modes.awake ? "Keep awake" : "", Modes.batteryCare ? "Battery care" : ""].filter(t => t !== "").join(" · ")].filter(t => t !== "").join("\n")
-		: activeTipTarget === trayHovered && trayHovered
-			? (trayHovered.modelData.tooltipTitle || trayHovered.modelData.title || trayHovered.modelData.id)
+		: activeTipTarget === trayHovered && trayHovered?.modelData
+			? (trayHovered.modelData.tooltipTitle || trayHovered.modelData.title || trayHovered.modelData.id || "")
 		: ""
 	onActiveTipTargetChanged: {
 		if (activeTipTarget)
@@ -815,8 +818,8 @@ PanelWindow {
 					}
 
 					MonoIcon {
-						source: trayPill.modelData.icon
-						colored: trayPill.hovered || trayPill.modelData.status === Status.NeedsAttention
+						source: trayPill.modelData ? trayPill.modelData.icon : ""
+						colored: trayPill.hovered || trayPill.modelData?.status === Status.NeedsAttention
 					}
 				}
 			}
@@ -1126,6 +1129,16 @@ PanelWindow {
 				shown: Modes.awake
 				icon: "coffee"
 				onActivated: Commands.run("awake")
+			}
+
+			Pill {
+				id: debugPill
+				shown: Modes.debug
+				icon: "bug"
+				value: Modes.debugCount > 0 ? String(Modes.debugCount) : ""
+				textColor: Modes.debugErrors > 0 ? Theme.critical : Modes.debugWarnings > 0 ? Theme.warning : Theme.textDim
+				onActivated: Commands.run("debug-log")
+				onRightClicked: Commands.run("debug-clear")
 			}
 
 			Pill {

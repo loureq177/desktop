@@ -161,7 +161,7 @@ PopupWindow {
 				delegate: Item {
 					id: slot
 					required property var modelData
-					readonly property bool isSep: modelData.isSeparator
+					readonly property bool isSep: slot.modelData?.isSeparator ?? true
 
 					Layout.fillWidth: true
 					implicitWidth: isSep ? 0 : row.implicitWidth
@@ -179,12 +179,12 @@ PopupWindow {
 						id: row
 						visible: !slot.isSep
 						anchors.fill: parent
-						text: slot.isSep ? "" : slot.modelData.text.replace(/_(?=\S)/, "")
-						enabled: !slot.isSep && slot.modelData.enabled
+						text: slot.isSep ? "" : (slot.modelData?.text ?? "").replace(/_(?=\S)/, "")
+						enabled: !slot.isSep && (slot.modelData?.enabled ?? false)
 						highlighted: !slot.isSep && root.actionable[root.selectedIndex] === slot.modelData
-						checked: !slot.isSep && slot.modelData.buttonType !== QsMenuButtonType.None && slot.modelData.checkState === Qt.Checked
-						submenu: !slot.isSep && slot.modelData.hasChildren
-						onClicked: root.pick(slot.modelData)
+						checked: !slot.isSep && slot.modelData?.buttonType !== QsMenuButtonType.None && slot.modelData?.checkState === Qt.Checked
+						submenu: !slot.isSep && (slot.modelData?.hasChildren ?? false)
+						onClicked: if (slot.modelData) root.pick(slot.modelData)
 					}
 				}
 			}

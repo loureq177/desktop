@@ -163,8 +163,14 @@ Singleton {
 			+ "&forecast_hours=27&forecast_days=4&timezone=auto";
 		fetchJson(url, 6,
 			report => {
-				root.show(report, loc, keepError);
-				cacheFile.setText(JSON.stringify({ time: Date.now(), location: root.location, report: report }));
+				try {
+					if (!report || !report.current || !report.hourly || !report.daily)
+						throw new Error("Unexpected forecast payload");
+					root.show(report, loc, keepError);
+					cacheFile.setText(JSON.stringify({ time: Date.now(), location: root.location, report: report }));
+				} catch (e) {
+					root.fail("Forecast unavailable");
+				}
 			},
 			() => root.fail("Offline — couldn't fetch forecast"));
 	}

@@ -12,6 +12,7 @@ Singleton {
 
 	readonly property string runDir: Quickshell.env("XDG_RUNTIME_DIR")
 	readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/quickshell"
+	readonly property string debugStateDir: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/shell-debug"
 
 	// Focus: silences non-critical notifications and optionally dims other windows / blackens wallpaper.
 	property bool focus: false
@@ -80,6 +81,19 @@ Singleton {
 	readonly property bool batteryCareSupported: batteryCareMarker.loaded
 	readonly property bool batteryCare: batteryCareMarker.loaded && batteryCareMarker.state === "on"
 	readonly property bool awake: awakeMarker.loaded
+	readonly property bool debug: debugMarker.loaded
+	readonly property var debugSummary: {
+		if (!debugSummaryMarker.loaded || debugSummaryMarker.state === "")
+			return ({ errors: 0, warnings: 0, unique: 0 });
+		try {
+			return JSON.parse(debugSummaryMarker.state) ?? ({ errors: 0, warnings: 0, unique: 0 });
+		} catch (e) {
+			return ({ errors: 0, warnings: 0, unique: 0 });
+		}
+	}
+	readonly property int debugErrors: Number(debugSummary.errors) || 0
+	readonly property int debugWarnings: Number(debugSummary.warnings) || 0
+	readonly property int debugCount: debugErrors + debugWarnings
 	readonly property bool recording: recordingMarker.loaded
 	readonly property var recordingState: {
 		if (!recordingStateMarker.loaded)
@@ -483,6 +497,8 @@ Singleton {
 	}
 	Marker { id: dictationMarker; path: root.runDir + "/dictation" }
 	Marker { id: batteryCareMarker; path: root.runDir + "/battery_care" }
+	Marker { id: debugMarker; path: root.runDir + "/shell_debug" }
+	Marker { id: debugSummaryMarker; path: root.debugStateDir + "/summary.json" }
 
 	FileView {
 		id: overlayAnsFile
@@ -509,8 +525,8 @@ Singleton {
 			saved = JSON.parse(focusFile.text());
 		} catch (e) {}
 		if (saved && saved.dnd && (saved.until === 0 || saved.until > Date.now())) {
-			focusFrom = saved.from;
-			focusUntil = saved.until;
+			focusFrom = Number(saved.from) || 0;
+			focusUntil = Number(saved.until) || 0;
 			focus = true;
 			tickFocus();
 		} else {
