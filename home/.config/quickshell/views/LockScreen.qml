@@ -8,10 +8,10 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
 
-// Reveal-on-type Wayland ext-session-lock-v1 lock screen:
-// serene clock & date over creamy multi-pass blurred wallpaper at rest;
-// the first keystroke shifts the clock upward, deepens the backdrop, and blooms
-// an adaptive-width frosted Squircle dot pill with spring-animated typing dots.
+// Modern minimal Wayland ext-session-lock-v1 lock screen:
+// clean upper-third sans clock & date over multi-pass blurred wallpaper, and a quiet
+// frosted lock emblem that morphs smoothly on first keystroke into an adaptive Squircle
+// with large spring-animated typing dots.
 Scope {
 	id: root
 
@@ -31,6 +31,7 @@ Scope {
 	property double lockedAt: 0
 	property string pamConfig: "hyprlock"
 	readonly property bool inputOpen: activeDots > 0 || checking || unlocking || errorText !== ""
+	readonly property string displayFont: String(Theme.ui?.font?.ui ?? "").replace(/\s+\d+(?:\.\d+)?$/, "").trim() || Theme.fontFamily
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
 
 	ListModel {
@@ -185,7 +186,7 @@ Scope {
 		}
 	}
 
-	// Return smoothly to the clean clock canvas if an auth error goes unretried.
+	// Return smoothly to the quiet lock emblem if an auth error goes unretried.
 	Timer {
 		id: errorClearTimer
 		interval: 2600
@@ -436,7 +437,7 @@ Scope {
 				opacity: root.fade
 				focus: true
 
-				// 0 at serene clock-only rest, 1 once typing/auth blooms the frosted dot pill.
+				// 0 = quiet 48x48 frosted lock circle; 1 = expanded gradient-ring password Squircle.
 				property real inputReveal: root.inputOpen ? 1 : 0
 				Behavior on inputReveal {
 					NumberAnimation {
@@ -503,10 +504,10 @@ Scope {
 					color: Theme.bgDeep
 				}
 
-				// Multi-pass GPU blurred wallpaper; subtly zooms and deepens when typing blooms.
+				// Multi-pass GPU blurred wallpaper; subtly zooms and deepens when typing expands the field.
 				Item {
 					anchors.fill: parent
-					scale: 1.0 + 0.025 * stage.inputReveal
+					scale: 1.0 + 0.02 * stage.inputReveal
 
 					Image {
 						id: bgSource
@@ -541,24 +542,24 @@ Scope {
 						anchors.fill: parent
 						source: blurPass1
 						visible: bgSource.status === Image.Ready
-						opacity: Math.max(0.3, Math.min(1.0, (Theme.ui?.lock?.brightness ?? 0.55) * 1.35))
+						opacity: Math.max(0.32, Math.min(1.0, (Theme.ui?.lock?.brightness ?? 0.55) * 1.38))
 						autoPaddingEnabled: false
 						blurEnabled: true
-						blur: 0.72
+						blur: 0.70
 						blurMax: 48
 						blurMultiplier: 1.0
 						saturation: Theme.ui?.lock?.vibrancy ?? 0.2
 					}
 				}
 
-				// Soft atmospheric edge vignette; deepens slightly when input opens to pull focus in.
+				// Soft atmospheric edge vignette; subtly deepens on input to anchor focus.
 				Rectangle {
 					anchors.fill: parent
 					gradient: Gradient {
-						GradientStop { position: 0.0; color: Theme.alpha(Theme.bgDeep, 0.30 + 0.14 * stage.inputReveal) }
-						GradientStop { position: 0.38; color: Theme.alpha(Theme.bgDeep, 0.04 + 0.16 * stage.inputReveal) }
-						GradientStop { position: 0.62; color: Theme.alpha(Theme.bgDeep, 0.04 + 0.16 * stage.inputReveal) }
-						GradientStop { position: 1.0; color: Theme.alpha(Theme.bgDeep, 0.36 + 0.16 * stage.inputReveal) }
+						GradientStop { position: 0.0; color: Theme.alpha(Theme.bgDeep, 0.28 + 0.12 * stage.inputReveal) }
+						GradientStop { position: 0.35; color: Theme.alpha(Theme.bgDeep, 0.04 + 0.12 * stage.inputReveal) }
+						GradientStop { position: 0.65; color: Theme.alpha(Theme.bgDeep, 0.04 + 0.14 * stage.inputReveal) }
+						GradientStop { position: 1.0; color: Theme.alpha(Theme.bgDeep, 0.34 + 0.16 * stage.inputReveal) }
 					}
 				}
 
@@ -568,245 +569,234 @@ Scope {
 					onPressed: stage.forceActiveFocus()
 				}
 
-				// Serene monumental clock & tracked date; sits dead center at rest and glides up on typing.
+				// Upper-third modern sans date & clock lockup (airy, balanced, leaves center wallpaper open).
 				Column {
 					id: clockBlock
-					anchors.centerIn: parent
-					anchors.verticalCenterOffset: Math.round(-62 * stage.inputReveal + (1 - root.fade) * (root.unlocking ? -18 : 16))
-					spacing: 8
-					scale: (1.0 - 0.14 * stage.inputReveal) * (root.unlocking ? (1.0 + (1 - root.fade) * 0.04) : (0.96 + 0.04 * root.fade))
-					opacity: 1.0 - 0.14 * stage.inputReveal
+					anchors.horizontalCenter: parent.horizontalCenter
+					y: Math.round(surface.height * 0.15 + (1 - root.fade) * (root.unlocking ? -18 : 14))
+					spacing: 2
+					scale: root.unlocking ? (1.0 + (1 - root.fade) * 0.03) : (0.97 + 0.03 * root.fade)
 
 					StyledText {
 						anchors.horizontalCenter: parent.horizontalCenter
-						text: Panels.now.toLocaleDateString(Qt.locale(), "dddd · d MMMM").toUpperCase()
-						font.family: Theme.fontFamily
-						font.pixelSize: Theme.fontSizeSmall
-						font.weight: Font.DemiBold
-						font.letterSpacing: 3.2
-						color: Theme.alpha(Theme.textMain, 0.76)
+						text: Panels.now.toLocaleDateString(Qt.locale(), "dddd, d MMMM")
+						font.family: root.displayFont
+						font.pixelSize: 21
+						font.weight: Font.Medium
+						font.letterSpacing: 0.2
+						color: Theme.alpha(Theme.textMain, 0.88)
 						layer.enabled: true
 						layer.effect: Halo {}
 					}
 
-					Row {
+					StyledText {
 						anchors.horizontalCenter: parent.horizontalCenter
-						spacing: 2
+						text: Qt.formatTime(Panels.now, "HH:mm")
+						font.family: root.displayFont
+						font.pixelSize: 96
+						font.weight: Font.DemiBold
+						font.letterSpacing: -2.5
+						tabular: true
+						color: Theme.textStrong
 						layer.enabled: true
 						layer.effect: Halo {}
-
-						StyledText {
-							text: Qt.formatTime(Panels.now, "HH")
-							font.family: Theme.fontMono
-							font.pixelSize: 124
-							font.weight: Font.Bold
-							font.letterSpacing: -4
-							tabular: true
-							color: Theme.textStrong
-						}
-
-						StyledText {
-							text: ":"
-							font.family: Theme.fontMono
-							font.pixelSize: 112
-							font.weight: Font.Normal
-							color: Theme.alpha(Theme.textMain, 0.45)
-							anchors.verticalCenter: parent.verticalCenter
-							anchors.verticalCenterOffset: -6
-						}
-
-						StyledText {
-							text: Qt.formatTime(Panels.now, "mm")
-							font.family: Theme.fontMono
-							font.pixelSize: 124
-							font.weight: Font.Bold
-							font.letterSpacing: -4
-							tabular: true
-							color: Theme.textStrong
-						}
 					}
 				}
 
-				// Reveal-on-type frosted Squircle pill: hidden at rest, blooms smoothly on first keystroke
-				// and grows organically with passphrase length.
+				// Lower-middle morphing glass lock emblem -> adaptive frosted password Squircle.
 				Item {
-					id: pillBloom
+					id: morphWrap
 					anchors.horizontalCenter: parent.horizontalCenter
-					y: Math.round(surface.height / 2 + 46 + (1 - stage.inputReveal) * 20)
-					width: fieldWrap.width
-					height: fieldWrap.height
-					visible: stage.inputReveal > 0.005
-					opacity: stage.inputReveal
-					scale: (0.84 + 0.16 * stage.inputReveal) * root.fieldScale * (root.unlocking ? (1.0 + (1 - root.fade) * 0.04) : 1.0)
+					y: Math.round(surface.height * 0.68 - height / 2 + (1 - root.fade) * (root.unlocking ? 12 : 18))
+					width: root.inputOpen ? Math.max(216, Math.min(416, root.activeDots * 26 + 72)) : 48
+					height: root.inputOpen ? 58 : 48
+					scale: root.fieldScale * (root.unlocking ? (1.0 + (1 - root.fade) * 0.04) : (0.96 + 0.04 * root.fade))
 					transform: Translate { x: root.shakeX }
 
+					readonly property real pillRadius: 24 + (Theme.roundingShown - 24) * stage.inputReveal
+
+					Behavior on width {
+						NumberAnimation {
+							duration: Theme.animNormal
+							easing.type: Easing.BezierSpline
+							easing.bezierCurve: Theme.easeOutQuint
+						}
+					}
+					Behavior on height {
+						NumberAnimation {
+							duration: Theme.animNormal
+							easing.type: Easing.BezierSpline
+							easing.bezierCurve: Theme.easeOutQuint
+						}
+					}
+
+					RectangularShadow {
+						anchors.fill: parent
+						radius: morphWrap.pillRadius
+						offset.y: 10
+						blur: 28
+						color: Theme.alpha(Theme.shadow, 0.42 + 0.14 * stage.inputReveal)
+					}
+
+					RectangularShadow {
+						anchors.fill: parent
+						radius: morphWrap.pillRadius
+						offset.y: 2
+						blur: 26
+						opacity: 0.34 * stage.inputReveal
+						color: stage.glowColor
+
+						Behavior on color { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+					}
+
+					Squircle {
+						anchors.fill: parent
+						radius: morphWrap.pillRadius
+						color: Theme.alpha(Theme.bgMain, 0.56 + 0.18 * stage.inputReveal)
+						borderColor: Theme.alpha(Theme.textMain, 0.14 - 0.08 * stage.inputReveal)
+						borderWidth: 1
+					}
+
+					GradientRing {
+						anchors.fill: parent
+						radius: morphWrap.pillRadius
+						borderWidth: 2
+						opacity: stage.inputReveal
+						startColor: stage.ringStart
+						endColor: stage.ringEnd
+					}
+
+					// Quiet obvious lock glyph at rest; scales away cleanly as typing blooms.
+					LineIcon {
+						anchors.centerIn: parent
+						name: "lock"
+						size: 20
+						color: root.capsLock ? Theme.warning : Theme.textStrong
+						opacity: 0.86 * Math.max(0, 1 - stage.inputReveal * 1.8)
+						scale: 1.0 - 0.35 * stage.inputReveal
+						visible: opacity > 0.01
+					}
+
+					// Large, spring-animated typing dots (13 px), gliding cleanly as the Squircle grows.
 					Item {
-						id: fieldWrap
-						width: Math.max(168, Math.min(360, root.activeDots * 21 + 60))
-						height: 52
+						id: dotField
+						anchors.fill: parent
+						anchors.leftMargin: 24
+						anchors.rightMargin: 24
+						clip: true
+						opacity: stage.inputReveal
 
-						Behavior on width {
-							NumberAnimation {
-								duration: Theme.animFast
-								easing.type: Easing.BezierSpline
-								easing.bezierCurve: Theme.easeOutQuint
-							}
-						}
+						readonly property real dotSize: root.activeDots > 18 ? 10 : root.activeDots > 13 ? 11.5 : 13
+						readonly property real stride: root.activeDots <= 1 ? 0
+							: Math.min(25, (width - dotSize) / Math.max(1, root.activeDots - 1))
+						readonly property real span: root.activeDots > 0
+							? dotSize + (root.activeDots - 1) * stride
+							: 0
 
-						RectangularShadow {
-							anchors.fill: parent
-							radius: Theme.roundingShown
-							offset.y: 12
-							blur: 32
-							color: Theme.alpha(Theme.shadow, 0.54)
-						}
+						Repeater {
+							model: dotModel
 
-						RectangularShadow {
-							anchors.fill: parent
-							radius: Theme.roundingShown
-							offset.y: 2
-							blur: 24
-							opacity: 0.36
-							color: stage.glowColor
+							delegate: Item {
+								id: dotItem
 
-							Behavior on color { ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-						}
+								required property int slot
+								required property bool leaving
 
-						Squircle {
-							anchors.fill: parent
-							color: Theme.alpha(Theme.bgMain, 0.72)
-							borderColor: Theme.alpha(Theme.textMain, 0.06)
-							borderWidth: 1
-						}
+								property bool placed: false
+								property real popScale: 0.18
+								property real popOpacity: 0
+								property real popY: 6
+								property real tintFlash: 1.0
 
-						GradientRing {
-							anchors.fill: parent
-							borderWidth: 2
-							startColor: stage.ringStart
-							endColor: stage.ringEnd
-						}
+								readonly property real targetX: (dotField.width - dotField.span) / 2 + slot * dotField.stride
+								readonly property real wave: root.checking && !leaving
+									? 0.5 + 0.5 * Math.sin(surface.wavePhase - slot * 0.65)
+									: 0
+								readonly property color baseColor: root.unlocking ? Theme.accentGreen
+									: root.errorPulse ? Theme.critical
+									: root.checking ? Qt.tint(Theme.textStrong, Theme.alpha(Theme.accentGreen, 0.25 + 0.55 * wave))
+									: Qt.tint(Theme.textStrong, Theme.alpha(slot % 2 === 0 ? Theme.accentBlue : Theme.accentPurple, tintFlash * 0.68))
 
-						// Individually animated typing dots: spring pop, accent shimmer, easeOutQuint glide,
-						// in-place backspace exit, and staggered wave during PAM verification.
-						Item {
-							id: dotField
-							anchors.fill: parent
-							anchors.leftMargin: 22
-							anchors.rightMargin: 22
-							clip: true
+								width: dotField.dotSize
+								height: dotField.dotSize
+								y: (dotField.height - height) / 2 + popY - wave * 4
+								opacity: popOpacity
+								scale: popScale + wave * 0.16
 
-							readonly property real dotSize: root.activeDots > 18 ? 7.5 : root.activeDots > 13 ? 8.5 : 9.5
-							readonly property real stride: root.activeDots <= 1 ? 0
-								: Math.min(19, (width - dotSize) / Math.max(1, root.activeDots - 1))
-							readonly property real span: root.activeDots > 0
-								? dotSize + (root.activeDots - 1) * stride
-								: 0
+								Component.onCompleted: {
+									x = targetX;
+									placed = true;
+									enterAnim.start();
+								}
 
-							Repeater {
-								model: dotModel
-
-								delegate: Item {
-									id: dotItem
-
-									required property int slot
-									required property bool leaving
-
-									property bool placed: false
-									property real popScale: 0.16
-									property real popOpacity: 0
-									property real popY: 5
-									property real tintFlash: 1.0
-
-									readonly property real targetX: (dotField.width - dotField.span) / 2 + slot * dotField.stride
-									readonly property real wave: root.checking && !leaving
-										? 0.5 + 0.5 * Math.sin(surface.wavePhase - slot * 0.65)
-										: 0
-									readonly property color baseColor: root.unlocking ? Theme.accentGreen
-										: root.errorPulse ? Theme.critical
-										: root.checking ? Qt.tint(Theme.textStrong, Theme.alpha(Theme.accentGreen, 0.25 + 0.55 * wave))
-										: Qt.tint(Theme.textStrong, Theme.alpha(slot % 2 === 0 ? Theme.accentBlue : Theme.accentPurple, tintFlash * 0.68))
-
-									width: dotField.dotSize
-									height: dotField.dotSize
-									y: (dotField.height - height) / 2 + popY - wave * 3.5
-									opacity: popOpacity
-									scale: popScale + wave * 0.16
-
-									Component.onCompleted: {
+								onTargetXChanged: {
+									if (placed && !leaving)
 										x = targetX;
-										placed = true;
-										enterAnim.start();
-									}
+								}
 
-									onTargetXChanged: {
-										if (placed && !leaving)
-											x = targetX;
+								onLeavingChanged: {
+									if (leaving) {
+										enterAnim.stop();
+										leaveAnim.start();
 									}
+								}
 
-									onLeavingChanged: {
-										if (leaving) {
-											enterAnim.stop();
-											leaveAnim.start();
-										}
+								Behavior on x {
+									enabled: dotItem.placed && !dotItem.leaving
+									NumberAnimation {
+										duration: Theme.animFast
+										easing.type: Easing.BezierSpline
+										easing.bezierCurve: Theme.easeOutQuint
 									}
+								}
 
-									Behavior on x {
-										enabled: dotItem.placed && !dotItem.leaving
-										NumberAnimation {
-											duration: Theme.animFast
-											easing.type: Easing.BezierSpline
-											easing.bezierCurve: Theme.easeOutQuint
-										}
-									}
+								Behavior on width {
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+								}
+								Behavior on height {
+									NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+								}
 
-									Behavior on width {
-										NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+								ParallelAnimation {
+									id: enterAnim
+									NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 130; easing.type: Easing.OutCubic }
+									NumberAnimation { target: dotItem; property: "popY"; to: 0; duration: 180; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+									NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 280; easing.type: Easing.OutCubic }
+									SequentialAnimation {
+										NumberAnimation { target: dotItem; property: "popScale"; to: 1.22; duration: 105; easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 135; easing.type: Easing.OutQuad }
 									}
-									Behavior on height {
-										NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
-									}
+								}
 
-									ParallelAnimation {
-										id: enterAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 130; easing.type: Easing.OutCubic }
-										NumberAnimation { target: dotItem; property: "popY"; to: 0; duration: 180; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
-										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 280; easing.type: Easing.OutCubic }
-										SequentialAnimation {
-											NumberAnimation { target: dotItem; property: "popScale"; to: 1.24; duration: 105; easing.type: Easing.OutCubic }
-											NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 135; easing.type: Easing.OutQuad }
-										}
-									}
+								ParallelAnimation {
+									id: leaveAnim
+									NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 130; easing.type: Easing.InCubic }
+									NumberAnimation { target: dotItem; property: "popScale"; to: 0.18; duration: 130; easing.type: Easing.InCubic }
+									NumberAnimation { target: dotItem; property: "popY"; to: -3; duration: 130; easing.type: Easing.InCubic }
+								}
 
-									ParallelAnimation {
-										id: leaveAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 130; easing.type: Easing.InCubic }
-										NumberAnimation { target: dotItem; property: "popScale"; to: 0.16; duration: 130; easing.type: Easing.InCubic }
-										NumberAnimation { target: dotItem; property: "popY"; to: -3; duration: 130; easing.type: Easing.InCubic }
-									}
+								Rectangle {
+									anchors.fill: parent
+									radius: width / 2
+									color: dotItem.baseColor
 
-									Rectangle {
-										anchors.fill: parent
-										radius: width / 2
-										color: dotItem.baseColor
-
-										Behavior on color { ColorAnimation { duration: 110 } }
-									}
+									Behavior on color { ColorAnimation { duration: 110 } }
 								}
 							}
 						}
 					}
 				}
 
-				// Quiet status whisper: only shown for auth errors or Caps Lock (works both idle and while typing).
+				// Quiet status line beneath the lock emblem / pill for auth errors or Caps Lock only.
 				Item {
 					id: statusBox
 					anchors.horizontalCenter: parent.horizontalCenter
-					y: Math.round(surface.height / 2 + (stage.inputReveal > 0.1 ? 112 : 96))
+					y: Math.round(surface.height * 0.68 + 44)
 					width: 360
 					height: 26
 
 					readonly property string statusText: root.errorText !== "" ? root.errorText
-						: root.capsLock ? "CAPS LOCK"
+						: root.capsLock ? "Caps Lock"
 						: ""
 
 					StyledText {
@@ -814,10 +804,9 @@ Scope {
 						y: statusBox.statusText !== "" ? 0 : 8
 						opacity: statusBox.statusText !== "" ? 1 : 0
 						text: statusBox.statusText
-						font.family: Theme.fontFamily
-						font.pixelSize: Theme.fontSizeTiny
-						font.weight: Font.DemiBold
-						font.letterSpacing: root.errorText !== "" ? 0.4 : 2.2
+						font.family: root.displayFont
+						font.pixelSize: Theme.fontSizeSmall
+						font.weight: Font.Medium
 						color: root.errorText !== "" ? Theme.critical : Theme.warning
 						layer.enabled: opacity > 0.01
 						layer.effect: Halo {}

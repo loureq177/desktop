@@ -143,8 +143,8 @@ end
 
 do
 	local bind = section("Session")
-	-- Left-hand lock chord (matching macOS Ctrl+Cmd+Q); instant, conflict-free.
-	bind("SUPER + CTRL + Q", "Lock screen", panel("lock"))
+	-- Left-hand lock chord: one modifier stronger than SUPER + Escape (Power menu).
+	bind("SUPER + SHIFT + escape", "Lock screen", panel("lock"))
 	-- Lock is also its first tile: SUPER + Escape, Enter (or L).
 	bind("SUPER + escape", "Power menu", panel("power"))
 end
