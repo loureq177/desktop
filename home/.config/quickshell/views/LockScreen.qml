@@ -28,6 +28,7 @@ Scope {
 	property real fieldScale: 1.0
 	property int activeDots: 0
 	property int nextDotId: 1
+	property double lockedAt: 0
 	property string pamConfig: "hyprlock"
 	readonly property bool inputOpen: activeDots > 0 || checking || unlocking || errorText !== ""
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
@@ -168,6 +169,7 @@ Scope {
 				root.errorPulse = false;
 				root.shakeX = 0;
 				root.fieldScale = 1.0;
+				root.lockedAt = Date.now();
 				root.resetDotsNow();
 				root.lockActive = true;
 				root.refreshCapsLock();
@@ -478,6 +480,8 @@ Scope {
 					} else if (key === Qt.Key_CapsLock) {
 						capsDelay.restart();
 					} else if (event.text && event.text.length > 0 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+						if (event.isAutoRepeat && Date.now() - root.lockedAt < 400)
+							return;
 						var ch = event.text;
 						if (ch.charCodeAt(0) >= 32 && ch.charCodeAt(0) !== 127)
 							root.appendText(ch);

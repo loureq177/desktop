@@ -9,8 +9,8 @@ import QtQuick
 Singleton {
 	id: root
 
-	// "launcher", "look", "power", "actions", "notifications", "weather", "media", or "" with nothing open.
-	readonly property var drawers: ["actions", "notifications", "weather", "media"]
+	// "launcher", "look", "power", "actions", "notifications", "weather", or "" with nothing open.
+	readonly property var drawers: ["actions", "notifications", "weather"]
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
 	property string mode: ""
@@ -139,7 +139,7 @@ Singleton {
 
 	// What Hyprland's binds press (hl.dsp.global): `qs ipc` would start a process each time, 45 ms.
 	Variants {
-		model: ["launcher-apps", "launcher-settings", "launcher-emoji", "launcher-clipboard", "launcher-keys", "power", "actions", "weather", "notifications", "bar-peek"]
+		model: ["launcher-apps", "launcher-settings", "launcher-emoji", "launcher-clipboard", "launcher-keys", "power", "lock", "actions", "weather", "notifications", "bar-peek"]
 
 		GlobalShortcut {
 			required property string modelData
@@ -148,6 +148,8 @@ Singleton {
 			onPressed: {
 				if (modelData === "bar-peek")
 					root.peekScreen = Hyprland.focusedMonitor?.name ?? "";
+				else if (modelData === "lock")
+					root.lockScreen();
 				else
 					root.toggle(...modelData.split("-"));
 			}
