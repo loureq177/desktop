@@ -4,8 +4,12 @@
 # workspace, region, or monitor (via PipeWire portal) with live-toggleable audio and microphone.
 set -euo pipefail
 
+if [[ "${BASH_SOURCE[0]}" == "$0" ]] && [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
+    exit 0
+fi
+
 OUT_DIR="$HOME/Videos/Screencasts"
-mkdir -p "$OUT_DIR"
 RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 CFG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 STATUS_FILE="$RUN_DIR/recording_status"
@@ -508,10 +512,6 @@ stop_recording() {
 
 # Live source switching while a recording is active (uses its own lock so it never collides with slurp).
 case "${1:-}" in
--h | --help)
-    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
-    exit 0
-    ;;
 set | toggle)
     recorder_running || exit 0
     single_instance record_ctrl
@@ -535,11 +535,13 @@ set | toggle)
     ;;
 stop)
     single_instance record_slurp
+mkdir -p "$OUT_DIR"
     stop_recording
     ;;
 esac
 
 single_instance record_slurp
+mkdir -p "$OUT_DIR"
 
 if recorder_running; then
     stop_recording
