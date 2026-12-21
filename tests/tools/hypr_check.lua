@@ -40,7 +40,7 @@ end
 
 local noop = function() end
 local mock_monitors = {
-	{ id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, active_workspace = { id = 1, name = "1" }, focused = true, disabled = false },
+	{ id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, active_workspace = { id = 1, name = "1" }, focused = true, enabled = true },
 }
 local mock_workspaces = {
 	{ id = 1, name = "1", monitor = mock_monitors[1], windows = 1, has_fullscreen = false },
@@ -282,17 +282,23 @@ local function make_fake_hl(init)
 					f.active_win = a.window
 				end
 			elseif cmd.kind == "window.float" and a.window then
-				a.window.floating = (a.action == "set")
+				if a.action ~= nil and a.action ~= "enable" and a.action ~= "disable" and a.action ~= "on" and a.action ~= "off" and a.action ~= "toggle" then
+					error("hl.window.float: invalid toggle action '" .. tostring(a.action) .. "' (Hyprland only accepts enable/disable/on/off/toggle)")
+				end
+				a.window.floating = (a.action == "enable" or a.action == "on")
 				f.floated[a.window.address] = a.action
 			elseif cmd.kind == "window.resize" and a.window then
 				a.window.size = { x = a.x, y = a.y }
 				f.resized[a.window.address] = { x = a.x, y = a.y }
 			elseif cmd.kind == "window.move" and a.window then
+				if a.silent ~= nil then
+					error("hl.window.move: unknown field 'silent' (Hyprland uses 'follow = false')")
+				end
 				if a.x and a.y then
 					a.window.at = { x = a.x, y = a.y }
 					f.moved_win[a.window.address] = { x = a.x, y = a.y }
 				elseif a.workspace then
-					f.moved_win[a.window.address] = { workspace = a.workspace }
+					f.moved_win[a.window.address] = { workspace = a.workspace, follow = a.follow }
 				end
 			end
 		end,
@@ -319,7 +325,7 @@ do
 	})
 	local eng = ws_mod.create({ hl = fake.hl })
 	eng.toggle_floating()
-	if fake.floated["0x1"] ~= "set" or fake.floated["0x2"] ~= nil or fake.floated["0x3"] ~= nil then
+	if fake.floated["0x1"] ~= "enable" or fake.floated["0x2"] ~= nil or fake.floated["0x3"] ~= nil then
 		die("toggle_floating did not float only the focused window")
 	end
 	if not fake.resized["0x1"] or fake.resized["0x1"].x ~= 1609 or fake.resized["0x1"].y ~= 875 then
@@ -330,7 +336,7 @@ do
 	end
 	fake.floated = {}
 	eng.toggle_floating()
-	if fake.floated["0x1"] ~= "unset" or fake.floated["0x2"] ~= nil or fake.floated["0x3"] ~= nil then
+	if fake.floated["0x1"] ~= "disable" or fake.floated["0x2"] ~= nil or fake.floated["0x3"] ~= nil then
 		die("second toggle_floating did not tile focused window back")
 	end
 	-- Pinned focused window is untouched.
@@ -669,6 +675,29 @@ do
 	eng.throw("up")
 	if not fake.moved_win["0xe1"] or fake.moved_win["0xe1"].workspace ~= ws_dp6_b.id then
 		die("throw('up') from eDP-1 did not move window to DP-6's active workspace")
+	end
+
+	-- Disabled monitor (`enabled = false`, the real HL.Monitor field) is ignored by neighbor_monitor,
+	-- and carry() uses `follow = false` (not ignored `silent = true`).
+	local dp_off = { id = 3, name = "DP-7", x = 3840, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = false }
+	local ws_dp5_b = { id = 5, name = "5", monitor = dp5, windows = 1, special = false }
+	local w_dp5_b = { address = "0x52", workspace = ws_dp5, monitor = dp5, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 2000, y = 40 }, size = { x = 800, y = 900 } }
+	local fake_off = make_fake_hl({
+		monitors = { dp5, dp_off },
+		workspaces = { ws_dp5, ws_dp5_b },
+		windows = { w_dp5, w_dp5_b },
+		active_ws = ws_dp5,
+		active_win = w_dp5,
+	})
+	ws_dp5.windows = 2
+	local eng_off = ws_mod.create({ hl = fake_off.hl })
+	eng_off.focus("right")
+	if fake_off.active_ws ~= ws_dp5_b then
+		die("focus('right') did not stay on DP-5's own workspaces")
+	end
+	eng_off.carry(w_dp5, "right")
+	if not fake_off.moved_win["0x51"] or fake_off.moved_win["0x51"].follow ~= false then
+		die("carry() did not pass follow = false to hl.dsp.window.move")
 	end
 end
 

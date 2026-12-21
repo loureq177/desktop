@@ -22,6 +22,9 @@ for name, app in pairs(specials) do
 end
 
 local function name_of(ws)
+	if ws == nil or type(ws.name) ~= "string" then
+		return ""
+	end
 	return (ws.name:gsub("^special:", ""))
 end
 
@@ -130,9 +133,13 @@ hl.on("window.open_early", function(w)
 	if not moved then
 		return
 	end
+	local showing_name = name_of(showing)
+	if showing_name == "" then
+		return
+	end
 	hl.timer(function()
-		if w.mapped then
-			toggle(name_of(showing))
+		if w.mapped and w.address ~= nil then
+			toggle(showing_name)
 			hl.dispatch(hl.dsp.focus({ window = w }))
 		end
 	end, { timeout = 1, type = "oneshot" })

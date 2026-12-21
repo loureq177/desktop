@@ -239,10 +239,14 @@ hl.window_rule({
 
 -- The pointer to its middle: with focus following the mouse, the least move sent typing back to the browser.
 hl.on("window.open", function(w)
-	if
-		not (w.class:find("^chrome%-nngceckbapebfimnlniiiahkandclblb%-") or w.title == "Bitwarden")
-	then
+	if w == nil then
 		return
 	end
-	hl.dispatch(hl.dsp.cursor.move({ x = w.at.x + w.size.x / 2, y = w.at.y + w.size.y / 2 }))
+	local cls = type(w.class) == "string" and w.class or ""
+	if not (cls:find("^chrome%-nngceckbapebfimnlniiiahkandclblb%-") or w.title == "Bitwarden") then
+		return
+	end
+	if type(w.at) == "table" and type(w.size) == "table" then
+		hl.dispatch(hl.dsp.cursor.move({ x = w.at.x + w.size.x / 2, y = w.at.y + w.size.y / 2 }))
+	end
 end)

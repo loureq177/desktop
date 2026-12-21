@@ -246,7 +246,7 @@ function M.create(env)
 		local cy = ry or (fy + fh / 2)
 		local best, best_gap, best_dist, best_center
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= from.name and m.name ~= "FALLBACK" and m.name ~= parked and not m.disabled then
+			if m.name ~= from.name and m.name ~= "FALLBACK" and m.name ~= parked and m.enabled ~= false then
 				local mw, mh = util.logical_size(m)
 				local mx, my = m.x, m.y
 				local gap, overlap, dist, cdist
@@ -465,7 +465,7 @@ function M.create(env)
 	local function live_monitors()
 		local by_name, target = {}, nil
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.name ~= parked and not m.disabled then
+			if m.name ~= "FALLBACK" and m.name ~= parked and m.enabled ~= false then
 				by_name[m.name] = m
 				if target == nil or m.focused then
 					target = m
@@ -816,7 +816,9 @@ function M.create(env)
 		api.dispatch(api.dsp.window.move({ workspace = id, window = win }))
 		if slides then
 			api.timer(function()
-				api.dispatch(api.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = win }))
+				if win.address ~= nil then
+					api.dispatch(api.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = win }))
+				end
 			end, { timeout = 100, type = "oneshot" })
 		end
 	end
@@ -1041,10 +1043,10 @@ function M.create(env)
 			return
 		end
 		if win.floating then
-			api.dispatch(api.dsp.window.float({ action = "unset", window = win }))
+			api.dispatch(api.dsp.window.float({ action = "disable", window = win }))
 			return
 		end
-		api.dispatch(api.dsp.window.float({ action = "set", window = win }))
+		api.dispatch(api.dsp.window.float({ action = "enable", window = win }))
 		local m = win.monitor or (win.workspace and win.workspace.monitor)
 		if m == nil then
 			return
@@ -1092,7 +1094,7 @@ function M.create(env)
 		end
 		if id ~= nil then
 			api.dispatch(api.dsp.focus({ workspace = id }))
-			api.dispatch(api.dsp.window.move({ workspace = id, window = win, silent = true }))
+			api.dispatch(api.dsp.window.move({ workspace = id, window = win, follow = false }))
 		end
 	end
 
