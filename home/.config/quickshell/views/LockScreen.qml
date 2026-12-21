@@ -30,10 +30,9 @@ Scope {
 	property int nextDotId: 1
 	property double lockedAt: 0
 	property string pamConfig: "hyprlock"
-	property bool instantNextLock: false
 	property int commitBump: 0
 	property int resumeRefocusStep: 0
-	readonly property var resumeRefocusDelays: [350, 850, 1400]
+	readonly property var resumeRefocusDelays: [150, 450, 1200]
 	readonly property bool inputOpen: activeDots > 0 || checking || unlocking || errorText !== ""
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
 
@@ -75,8 +74,7 @@ Scope {
 			Quickshell.execDetached(["rm", "-f", root.runtimeDir + "/quickshell-lock-on-start"]);
 		if (Panels.locked || root.lockActive)
 			return;
-		root.instantNextLock = true;
-		Panels.lockScreen();
+		Panels.lockScreen(true);
 	}
 
 	function requestRefocus(fromResume: bool): void {
@@ -178,8 +176,8 @@ Scope {
 		target: Panels
 		function onLockedChanged() {
 			if (Panels.locked) {
-				var instant = root.instantNextLock;
-				root.instantNextLock = false;
+				var instant = Panels.instantLock;
+				Panels.instantLock = false;
 				unlockOutAnim.stop();
 				lockInAnim.stop();
 				pamTimeout.stop();
@@ -210,7 +208,7 @@ Scope {
 		}
 	}
 
-	// Calm lock-in: frosted backdrop eases in smoothly, followed 90 ms later by corner HUD.
+	// Clean lock-in: frosted backdrop eases in smoothly, followed 40 ms later by corner HUD.
 	ParallelAnimation {
 		id: lockInAnim
 		onRunningChanged: System.boostGpu("lock-in", running)
@@ -218,22 +216,22 @@ Scope {
 			target: root
 			property: "bgFade"
 			to: 1
-			duration: 520
+			duration: 280
 			easing.type: Easing.OutCubic
 		}
 		SequentialAnimation {
-			PauseAnimation { duration: 90 }
+			PauseAnimation { duration: 40 }
 			NumberAnimation {
 				target: root
 				property: "uiFade"
 				to: 1
-				duration: 480
+				duration: 240
 				easing.type: Easing.OutCubic
 			}
 		}
 	}
 
-	// Calm unlock: HUD & pill dissolve first, then frosted glass eases gently into desktop.
+	// Crisp unlock: HUD & pill dissolve smoothly as frosted glass releases straight into desktop.
 	ParallelAnimation {
 		id: unlockOutAnim
 		onRunningChanged: System.boostGpu("lock-out", running)
@@ -241,18 +239,15 @@ Scope {
 			target: root
 			property: "uiFade"
 			to: 0
-			duration: 240
+			duration: 140
 			easing.type: Easing.OutCubic
 		}
-		SequentialAnimation {
-			PauseAnimation { duration: 60 }
-			NumberAnimation {
-				target: root
-				property: "bgFade"
-				to: 0
-				duration: 340
-				easing.type: Easing.OutCubic
-			}
+		NumberAnimation {
+			target: root
+			property: "bgFade"
+			to: 0
+			duration: 180
+			easing.type: Easing.OutCubic
 		}
 		onFinished: {
 			if (root.bgFade <= 0.001) {
@@ -302,7 +297,7 @@ Scope {
 
 	Timer {
 		id: pruneDots
-		interval: 340
+		interval: 180
 		onTriggered: {
 			for (var i = dotModel.count - 1; i >= 0; i--) {
 				if (dotModel.get(i).leaving)
@@ -524,7 +519,7 @@ Scope {
 				property real inputReveal: root.inputOpen ? 1 : 0
 				Behavior on inputReveal {
 					NumberAnimation {
-						duration: 380
+						duration: 200
 						easing.type: Easing.OutCubic
 					}
 				}
@@ -754,16 +749,16 @@ Scope {
 					visible: opacity > 0.005
 					opacity: stage.inputReveal * root.uiFade
 					scale: root.unlocking
-						? (1.0 + (1 - root.uiFade) * 0.06)
-						: (0.94 + 0.06 * stage.inputReveal)
+						? (1.0 + (1 - root.uiFade) * 0.05)
+						: (0.96 + 0.04 * stage.inputReveal)
 					transform: Translate {
 						x: root.shakeX
-						y: Math.round((1 - stage.inputReveal) * 14)
+						y: Math.round((1 - stage.inputReveal) * 8)
 					}
 
 					Behavior on width {
 						NumberAnimation {
-							duration: 420
+							duration: 220
 							easing.type: Easing.OutCubic
 						}
 					}
@@ -830,7 +825,7 @@ Scope {
 									required property bool leaving
 
 									property bool placed: false
-									property real popScale: 0.4
+									property real popScale: 0.55
 									property real popOpacity: 0
 									property real tintFlash: 1.0
 
@@ -866,25 +861,22 @@ Scope {
 									Behavior on x {
 										enabled: dotItem.placed && !dotItem.leaving
 										NumberAnimation {
-											duration: 420
+											duration: 220
 											easing.type: Easing.OutCubic
 										}
 									}
 
 									ParallelAnimation {
 										id: enterAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 300; easing.type: Easing.OutQuad }
-										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 540; easing.type: Easing.OutQuad }
-										SequentialAnimation {
-											NumberAnimation { target: dotItem; property: "popScale"; to: 1.05; duration: 240; easing.type: Easing.OutQuad }
-											NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 220; easing.type: Easing.InOutSine }
-										}
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 160; easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 160; easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 260; easing.type: Easing.OutCubic }
 									}
 
 									ParallelAnimation {
 										id: leaveAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 240; easing.type: Easing.InOutQuad }
-										NumberAnimation { target: dotItem; property: "popScale"; to: 0.4; duration: 240; easing.type: Easing.InOutQuad }
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 130; easing.type: Easing.InCubic }
+										NumberAnimation { target: dotItem; property: "popScale"; to: 0.55; duration: 130; easing.type: Easing.InCubic }
 									}
 
 									Rectangle {
@@ -924,8 +916,8 @@ Scope {
 						layer.enabled: opacity > 0.01
 						layer.effect: Halo {}
 
-						Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
-						Behavior on y { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
+						Behavior on opacity { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
+						Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
 					}
 				}
 			}

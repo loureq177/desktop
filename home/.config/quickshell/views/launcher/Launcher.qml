@@ -20,7 +20,7 @@ StandbyWindow {
 	property real progress: 0
 	readonly property bool animating: modalAnim.running
 
-	open: shown || progress > 0
+	open: !Panels.locked && (shown || progress > 0)
 	backdropOpacity: progress
 	backdropEnabled: shown
 	onBackdropPressed: Panels.close("launcher")
@@ -61,6 +61,12 @@ StandbyWindow {
 
 	Connections {
 		target: Panels
+		function onLockedChanged() {
+			if (Panels.locked) {
+				modalAnim.stop();
+				root.progress = 0;
+			}
+		}
 		function onOpened(name, mode, params) {
 			if (name !== "launcher")
 				return;

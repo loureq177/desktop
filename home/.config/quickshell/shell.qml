@@ -26,7 +26,7 @@ ShellRoot {
 		readonly property bool shown: Panels.drawers.includes(Panels.active)
 		readonly property real level: Math.max(actions.progress, notifications.progress, weather.progress)
 
-		open: shown || level > 0
+		open: !Panels.locked && (shown || level > 0)
 		backdropOpacity: level
 		backdropEnabled: shown
 		onBackdropPressed: Panels.close()

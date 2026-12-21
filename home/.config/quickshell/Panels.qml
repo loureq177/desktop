@@ -28,11 +28,15 @@ Singleton {
 	property bool screensaver: false
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
+	property bool instantLock: false
 	signal lockRefocus()
 
-	function lockScreen(): void {
+	function lockScreen(instant): void {
 		root.screensaver = false;
 		root.close();
+		if (root.locked)
+			return;
+		root.instantLock = !!instant;
 		root.locked = true;
 	}
 	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
@@ -161,7 +165,11 @@ Singleton {
 		target: "lock"
 
 		function lock(): void {
-			root.lockScreen();
+			root.lockScreen(false);
+		}
+
+		function lockInstant(): void {
+			root.lockScreen(true);
 		}
 
 		function refocus(): void {

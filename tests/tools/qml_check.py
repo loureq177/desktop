@@ -289,7 +289,9 @@ def check_seam(repo: Path) -> list[str]:
     if shutil.which("lua"):
         tmp = tempfile.mkdtemp(prefix="seam-hypr-")
         try:
-            env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": str(Path(tmp) / ".config")}
+            run_dir = Path(tmp) / "run"
+            run_dir.mkdir(parents=True, exist_ok=True)
+            env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": str(Path(tmp) / ".config"), "XDG_RUNTIME_DIR": str(run_dir)}
             (Path(tmp) / ".config/hypr").mkdir(parents=True, exist_ok=True)
             res = subprocess.run(
                 ["lua", str(repo / "tests/tools/hypr_check.lua"), str(repo), "--dump-binds"],

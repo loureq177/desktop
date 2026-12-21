@@ -144,7 +144,7 @@ Singleton {
 		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
 		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Terminal-style animated screensaver", icon: "terminal", keywords: "idle screen saver topo ascii", run: () => { Panels.close(); Panels.screensaver = true; } },
 		{ id: "lock", group: "session", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
-		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => { Panels.lockScreen(); Hypr.exec(["systemctl", "suspend"]); } },
+		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => { Panels.lockScreen(true); Quickshell.execDetached(["systemctl", "suspend", "-i"]); } },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },
 		{ id: "reboot", group: "session", name: "Reboot", icon: "rotate-cw", confirm: "reboot", run: () => shutdown("systemctl reboot --no-wall", "Rebooting…") },
 		{ id: "poweroff", group: "session", name: "Power off", icon: "power", confirm: "power off", keywords: "shutdown", run: () => shutdown("systemctl poweroff --no-wall", "Powering off…") }
