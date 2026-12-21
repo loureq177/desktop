@@ -1,6 +1,7 @@
 pragma Singleton
 import Quickshell
 import QtQuick
+import "widgets"
 
 // What the desktop does: { id, name, icon, run } and maybe desc (only what the name does not
 // say), active, confirm, alert, tint, group, keywords (synonyms), bind (its key, by description),
@@ -77,6 +78,52 @@ Singleton {
 		closeDelay.restart();
 	}
 
+	// Checks logind sleep block inhibitors before locking: when free, locks opaque immediately
+	// and runs plain `systemctl suspend` (passwordless via polkit); when blocked, tries `-i`
+	// (if a polkit rule allows it) and otherwise stays unlocked and notifies which app blocks sleep.
+	CommandRunner {
+		id: suspendCheck
+		mode: "replace"
+		command: ["busctl", "call", "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "ListInhibitors", "--json=short"]
+		onFinished: (code, out) => {
+			var blockers = [];
+			if (code === 0) {
+				try {
+					var rows = JSON.parse(out).data?.[0] ?? [];
+					for (var r of rows) {
+						if (r[3] === "block" && String(r[0]).split(":").includes("sleep"))
+							blockers.push(r[2] ? (r[1] + ": " + r[2]) : r[1]);
+					}
+				} catch (e) {}
+			}
+			if (blockers.length === 0) {
+				Panels.lockScreen(true);
+				Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
+				return;
+			}
+			suspendForce.blockers = blockers;
+			suspendForce.run();
+		}
+	}
+
+	CommandRunner {
+		id: suspendForce
+		mode: "replace"
+		property var blockers: []
+		command: ["systemctl", "suspend", "-i", "--no-ask-password"]
+		onFinished: code => {
+			if (code === 0) {
+				Panels.lockScreen(true);
+				return;
+			}
+			Quickshell.execDetached(["notify-send", "-a", "System", "-u", "normal", "Suspend blocked", blockers.join("\n")]);
+		}
+	}
+
+	function suspend(): void {
+		suspendCheck.run();
+	}
+
 	// hyprshutdown closes every app, ends Hyprland, then runs `then`; mesa-egl (the
 	// machine's own) keeps it off the sleeping NVIDIA GPU.
 	function shutdown(then: string, label: string): void {
@@ -144,7 +191,7 @@ Singleton {
 		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
 		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Terminal-style animated screensaver", icon: "terminal", keywords: "idle screen saver topo ascii", run: () => { Panels.close(); Panels.screensaver = true; } },
 		{ id: "lock", group: "session", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
-		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => { Panels.lockScreen(true); Quickshell.execDetached(["systemctl", "suspend", "-i"]); } },
+		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => root.suspend() },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },
 		{ id: "reboot", group: "session", name: "Reboot", icon: "rotate-cw", confirm: "reboot", run: () => shutdown("systemctl reboot --no-wall", "Rebooting…") },
 		{ id: "poweroff", group: "session", name: "Power off", icon: "power", confirm: "power off", keywords: "shutdown", run: () => shutdown("systemctl poweroff --no-wall", "Powering off…") }
