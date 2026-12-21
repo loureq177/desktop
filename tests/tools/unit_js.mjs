@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, Input.js, CommandQueue.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, Input.js, CommandQueue.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -493,6 +493,89 @@ test("CommandQueue replace mode and cancel suppress stale exits and start replac
 	assert.equal(f3.stale, true);
 	assert.equal(f3.settled, false);
 	assert.equal(f3.action, "idle");
+});
+
+// --- AudioModel.js -----------------------------------------------------------
+const AudioModel = loadQmlJs("AudioModel.js");
+
+const mkStream = (id, name, props = {}, extra = {}) => ({
+	id,
+	name,
+	audio: {},
+	isStream: true,
+	isSink: true,
+	ready: true,
+	properties: props,
+	...extra,
+});
+
+test("AudioModel hard-ignores non-playback nodes, system/event roles, and loopback/UI utilities", () => {
+	assert.equal(AudioModel.isHardIgnored(null), true);
+	assert.equal(AudioModel.isHardIgnored({ id: 1, name: "sink", audio: {}, isStream: false, isSink: true }), true);
+	assert.equal(AudioModel.isHardIgnored({ id: 2, name: "mic", audio: {}, isStream: true, isSink: false }), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(3, "bell", { "media.role": "Notification" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(4, "ping", { "media.role": "event" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(5, "warn", { "media.role": "alert" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(6, "spk", { "media.role": "test" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(7, "pw-play", { "application.name": "pw-play" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(8, "quickshell-peak", { "application.process.binary": "quickshell" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(9, "obs-loopback", {})), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(10, "T3 Code Beta", { "application.name": "T3 Code Beta", "application.process.binary": "t3code" })), false);
+});
+
+test("AudioModel rejects unlabeled transient app chimes while admitting media roles, MPRIS, calls, and qualified streams", () => {
+	const t3Chime = mkStream(69, "T3 Code Beta", {
+		"application.name": "T3 Code Beta",
+		"application.process.binary": "t3code",
+		"application.process.id": "324066",
+		"media.name": "Playback",
+	});
+	const unready = mkStream(70, "T3 Code Beta", {}, { ready: false });
+	const spotify = mkStream(81, "spotify", { "application.name": "Spotify", "media.role": "Music" });
+	const browser = mkStream(134, "Ardia", { "application.name": "Ardia", "application.process.binary": "ardia", "media.name": "Playback" });
+	const call = mkStream(200, "Discord", { "application.name": "Discord", "application.process.binary": "discord", "application.process.id": "5555" });
+	const game = mkStream(201, "HollowKnight", { "application.name": "HollowKnight", "application.process.binary": "hollow_knight" });
+	const emptyMic = AudioModel.collectMicKeys([]);
+
+	// Unready nodes and unlabeled Electron/app notification chimes are never admitted without qualification.
+	assert.equal(AudioModel.isQualifiedStream(unready, false, emptyMic, {}), false);
+	assert.equal(AudioModel.isQualifiedStream(t3Chime, false, emptyMic, {}), false);
+
+	// Explicit media roles and active MPRIS players qualify immediately even when paused/corked.
+	assert.equal(AudioModel.isQualifiedStream(spotify, false, emptyMic, {}), true);
+	assert.equal(AudioModel.isQualifiedStream(browser, true, emptyMic, {}), true);
+	assert.equal(AudioModel.isQualifiedStream(browser, false, emptyMic, {}), false);
+
+	// Apps actively capturing the microphone (voice calls) qualify immediately by PID or binary.
+	const micGroups = [
+		{ target: { isStream: true, name: "pw-record", properties: { "application.process.binary": "pw-record" } } },
+		{ target: { isStream: true, name: "Discord input", properties: { "application.process.id": "5555", "application.process.binary": "discord" } } },
+	];
+	const micNodes = AudioModel.micCaptureNodes(micGroups);
+	assert.equal(micNodes.length, 1);
+	const micKeys = AudioModel.collectMicKeys(micNodes);
+	assert.equal(AudioModel.isQualifiedStream(call, false, micKeys, {}), true);
+	assert.equal(AudioModel.isQualifiedStream(t3Chime, false, micKeys, {}), false);
+
+	// Unlabeled non-MPRIS streams (e.g. games/mpv) enter once they prove sustained audible output.
+	assert.equal(AudioModel.isQualifiedStream(game, false, emptyMic, {}), false);
+	assert.equal(AudioModel.isQualifiedStream(game, false, emptyMic, { 201: true }), true);
+});
+
+test("AudioModel filters real output sink links and prunes departed qualified IDs", () => {
+	const ids = { 81: true, 201: true };
+	const realSink = { id: 74, name: "alsa_output.usb", isSink: true, isStream: false };
+	const recordMix = { id: 90, name: "record_mix", isSink: true, isStream: false };
+	const peakMon = { id: 91, name: "quickshell", isSink: false, isStream: true };
+
+	assert.equal(AudioModel.isRealSinkLink({ source: { id: 81 }, target: realSink }, ids), true);
+	assert.equal(AudioModel.isRealSinkLink({ source: { id: 81 }, target: recordMix }, ids), false);
+	assert.equal(AudioModel.isRealSinkLink({ source: { id: 81 }, target: peakMon }, ids), false);
+	assert.equal(AudioModel.isRealSinkLink({ source: { id: 999 }, target: realSink }, ids), false);
+
+	assert.equal(AudioModel.pruneQualifiedIds({ 201: true }, [{ id: 201 }]), null);
+	same(AudioModel.pruneQualifiedIds({ 201: true, 202: true }, [{ id: 201 }]), { 201: true });
+	same(AudioModel.pruneQualifiedIds({ 202: true }, []), {});
 });
 
 console.log(`unit_js: ${passed} tests passed`);

@@ -4,6 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import QtQuick
+import "AudioModel.js" as AudioModel
 import "widgets"
 
 // The default output and input. Their `audio` holds the volume (0..1) and
@@ -20,7 +21,9 @@ Singleton {
 	readonly property bool inputMuted: source?.audio?.muted ?? false
 	readonly property int inputVolume: Math.round(Math.min(1, source?.audio?.volume ?? 0) * 100)
 	// Apps listening to the microphone: a call. Dictation (pw-record) and the recording's loopback aside.
-	readonly property bool micInUse: micLinks.linkGroups.some(g => g.target?.isStream && !/^pw-record$|^quickshell|loopback/i.test(g.target.name))
+	readonly property var micCaptureNodes: AudioModel.micCaptureNodes(micLinks.linkGroups)
+	readonly property var micAppKeys: AudioModel.collectMicKeys(micCaptureNodes)
+	readonly property bool micInUse: micCaptureNodes.length > 0
 	// Muted from the call's pill: on again once the call ends, so dictation hears it.
 	property bool mutedForCall: false
 	readonly property string icon: muted ? "volume-x" : volume <= 1 ? "volume" : volume <= 50 ? "volume-1" : "volume-2"
@@ -116,29 +119,63 @@ Singleton {
 			Pipewire.preferredDefaultAudioSource = node;
 	}
 
-	// Active playback client streams (Spotify, browsers, games, ...), excluding UI sounds & recording loopbacks.
-	readonly property var streams: (Pipewire.nodes.values ?? []).filter(n => {
-		if (!n.audio || !n.isStream || !n.isSink)
-			return false;
-		var props = n.properties ?? ({});
-		var name = String(n.name || "");
-		var app = String(props["application.name"] || "");
-		var bin = String(props["application.process.binary"] || "");
-		var role = String(props["media.role"] || "").toLowerCase();
-		if (role === "event" || role === "notification" || role === "alert")
-			return false;
-		var ignored = /^(pw-play|canberra|libcanberra|quickshell|record_mix|paplay|aplay|speech-dispatcher)|loopback/i;
-		if (ignored.test(name) || ignored.test(app) || ignored.test(bin))
-			return false;
-		return true;
-	}).sort((a, b) => streamTitle(a).localeCompare(streamTitle(b)) || a.id - b.id)
+	// All non-ignored playback client streams (tracked so properties & link states stay live).
+	readonly property var rawStreams: (Pipewire.nodes.values ?? []).filter(n => !AudioModel.isHardIgnored(n))
 
-	// Links from non-system playback streams to real sinks (tracked so PipeWire reports live state).
+	// Links from non-ignored playback streams to real output sinks (excludes record_mix & peak monitors).
+	readonly property var rawStreamLinks: {
+		var ids = {};
+		for (var s of root.rawStreams)
+			ids[s.id] = true;
+		return (Pipewire.links.values ?? []).filter(l => AudioModel.isRealSinkLink(l, ids));
+	}
+
+	// Stream IDs that proved sustained audible playback (so unlabeled non-MPRIS apps like games
+	// or mpv stay listed even when later paused, while brief notification chimes never enter).
+	property var qualifiedStreamIds: ({})
+
+	function markStreamQualified(id: int): void {
+		if (qualifiedStreamIds[id])
+			return;
+		var next = Object.assign({}, qualifiedStreamIds);
+		next[id] = true;
+		qualifiedStreamIds = next;
+	}
+
+	onRawStreamsChanged: {
+		var pruned = AudioModel.pruneQualifiedIds(qualifiedStreamIds, rawStreams);
+		if (pruned !== null)
+			qualifiedStreamIds = pruned;
+	}
+
+	// Qualified playback client streams: explicit media/game/call roles, active MPRIS players,
+	// voice-call apps capturing the mic, or unlabeled streams that proved sustained audible output.
+	readonly property var streams: root.rawStreams.filter(n =>
+		AudioModel.isQualifiedStream(n, root.mprisFor(n) !== null, root.micAppKeys, root.qualifiedStreamIds)
+	).sort((a, b) => streamTitle(a).localeCompare(streamTitle(b)) || a.id - b.id)
+
+	// Unlabeled non-MPRIS streams currently linked Active to a real sink; monitored briefly so
+	// real media/games qualify after sustained audio while short notification chimes are dropped.
+	readonly property var candidateStreams: {
+		var activeIds = {};
+		for (var l of root.rawStreamLinks) {
+			if (l.state === PwLinkState.Active && l.source)
+				activeIds[l.source.id] = true;
+		}
+		return root.rawStreams.filter(n =>
+			n.ready
+			&& activeIds[n.id]
+			&& !(n.audio?.muted ?? false)
+			&& !AudioModel.isQualifiedStream(n, root.mprisFor(n) !== null, root.micAppKeys, root.qualifiedStreamIds)
+		);
+	}
+
+	// Links from qualified playback streams to real output sinks.
 	readonly property var streamLinks: {
 		var ids = {};
 		for (var s of root.streams)
 			ids[s.id] = true;
-		return (Pipewire.links.values ?? []).filter(l => l.source && ids[l.source.id] && l.target?.name !== "record_mix");
+		return root.rawStreamLinks.filter(l => l.source && ids[l.source.id]);
 	}
 
 	// Non-system playback streams with an Active PipeWire link and not per-app muted.
@@ -439,7 +476,49 @@ Singleton {
 	}
 
 	PwObjectTracker {
-		objects: [root.sink, root.source].concat(root.streams, root.streamLinks).filter(n => n)
+		objects: [root.sink, root.source].concat(root.rawStreams, root.rawStreamLinks, root.micCaptureNodes).filter(n => n)
+	}
+
+	// Monitor only unqualified active-link streams until they either sustain audible audio for
+	// QUALIFY_MS (and get promoted to root.streams) or go silent/corked (notification chime).
+	Variants {
+		model: root.candidateStreams
+
+		QtObject {
+			id: cand
+			required property PwNode modelData
+			readonly property int streamId: modelData?.id ?? -1
+
+			readonly property PwNodePeakMonitor peakMonitor: PwNodePeakMonitor {
+				node: cand.modelData
+				enabled: cand.modelData !== null
+				onPeakChanged: {
+					if (peak > AudioModel.AUDIBLE_PEAK_THRESHOLD) {
+						cand.silenceGrace.stop();
+						if (!cand.qualifyTimer.running)
+							cand.qualifyTimer.start();
+					} else if (cand.qualifyTimer.running && !cand.silenceGrace.running) {
+						cand.silenceGrace.start();
+					}
+				}
+			}
+
+			readonly property Timer qualifyTimer: Timer {
+				interval: AudioModel.QUALIFY_MS
+				onTriggered: {
+					if (cand.streamId >= 0)
+						root.markStreamQualified(cand.streamId);
+				}
+			}
+
+			readonly property Timer silenceGrace: Timer {
+				interval: AudioModel.SILENCE_GRACE_MS
+				onTriggered: {
+					if (!(cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
+						cand.qualifyTimer.stop();
+				}
+			}
+		}
 	}
 
 	// A stream of its own on the source: only while dictation holds one open anyway.
