@@ -26,13 +26,18 @@ Scope {
 	property string errorText: ""
 	property bool capsLock: false
 	property real shakeX: 0
-	property real fieldScale: 1.0
 	property int activeDots: 0
 	property int nextDotId: 1
 	property double lockedAt: 0
 	property string pamConfig: "hyprlock"
+	property bool instantNextLock: false
+	property int commitBump: 0
+	property int resumeRefocusStep: 0
+	readonly property var resumeRefocusDelays: [350, 850, 1400]
 	readonly property bool inputOpen: activeDots > 0 || checking || unlocking || errorText !== ""
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
+
+	signal refocusRequested()
 
 	ListModel {
 		id: dotModel
@@ -65,8 +70,26 @@ Scope {
 		shakeAnim.restart();
 	}
 
-	function triggerTypePulse(): void {
-		typePulse.restart();
+	function lockImmediately(removeBootMarker: bool): void {
+		if (removeBootMarker)
+			Quickshell.execDetached(["rm", "-f", root.runtimeDir + "/quickshell-lock-on-start"]);
+		if (Panels.locked || root.lockActive)
+			return;
+		root.instantNextLock = true;
+		Panels.lockScreen();
+	}
+
+	function requestRefocus(fromResume: bool): void {
+		if (!root.lockActive)
+			return;
+		root.commitBump = root.commitBump === 0 ? 1 : 0;
+		root.refreshCapsLock();
+		root.refocusRequested();
+		if (fromResume) {
+			root.resumeRefocusStep = 0;
+			resumeRefocusTimer.interval = root.resumeRefocusDelays[0];
+			resumeRefocusTimer.restart();
+		}
 	}
 
 	function appendText(str: string): void {
@@ -84,7 +107,6 @@ Scope {
 			dotModel.append({ uid: nextDotId++, slot: activeDots, leaving: false });
 			activeDots += 1;
 		}
-		triggerTypePulse();
 	}
 
 	function backspace(): void {
@@ -140,6 +162,7 @@ Scope {
 	function unlockSuccess(): void {
 		pamTimeout.stop();
 		errorClearTimer.stop();
+		resumeRefocusTimer.stop();
 		checking = false;
 		unlocking = true;
 		pendingSecret = "";
@@ -155,10 +178,13 @@ Scope {
 		target: Panels
 		function onLockedChanged() {
 			if (Panels.locked) {
+				var instant = root.instantNextLock;
+				root.instantNextLock = false;
 				unlockOutAnim.stop();
 				lockInAnim.stop();
 				pamTimeout.stop();
 				errorClearTimer.stop();
+				resumeRefocusTimer.stop();
 				root.password = "";
 				root.pendingSecret = "";
 				root.checking = false;
@@ -166,22 +192,25 @@ Scope {
 				root.errorText = "";
 				root.errorPulse = false;
 				root.shakeX = 0;
-				root.fieldScale = 1.0;
-				root.bgFade = 0;
-				root.uiFade = 0;
+				root.bgFade = instant ? 1 : 0;
+				root.uiFade = instant ? 1 : 0;
 				root.lockedAt = Date.now();
 				root.resetDotsNow();
 				root.lockActive = true;
 				root.refreshCapsLock();
-				Quickshell.execDetached(["sh", "-c", ': > "$1"', "sh", root.runtimeDir + "/quickshell-locked"]);
-				lockInAnim.restart();
+				Quickshell.execDetached(["sh", "-c", 'printf "1\\n" > "$1"', "sh", root.runtimeDir + "/quickshell-locked"]);
+				if (!instant)
+					lockInAnim.restart();
 			} else if (root.lockActive && !unlockOutAnim.running) {
 				root.unlockSuccess();
 			}
 		}
+		function onLockRefocus() {
+			root.requestRefocus(true);
+		}
 	}
 
-	// Choreographed lock-in: frosted backdrop blooms & settles back, followed 55 ms later by corner HUD.
+	// Calm lock-in: frosted backdrop eases in smoothly, followed 90 ms later by corner HUD.
 	ParallelAnimation {
 		id: lockInAnim
 		onRunningChanged: System.boostGpu("lock-in", running)
@@ -189,24 +218,22 @@ Scope {
 			target: root
 			property: "bgFade"
 			to: 1
-			duration: 420
-			easing.type: Easing.BezierSpline
-			easing.bezierCurve: Theme.easeOutQuint
+			duration: 520
+			easing.type: Easing.OutCubic
 		}
 		SequentialAnimation {
-			PauseAnimation { duration: 55 }
+			PauseAnimation { duration: 90 }
 			NumberAnimation {
 				target: root
 				property: "uiFade"
 				to: 1
-				duration: 380
-				easing.type: Easing.BezierSpline
-				easing.bezierCurve: Theme.easeOutQuint
+				duration: 480
+				easing.type: Easing.OutCubic
 			}
 		}
 	}
 
-	// Choreographed unlock: HUD & pill dissolve first, then frosted glass zooms gently into desktop.
+	// Calm unlock: HUD & pill dissolve first, then frosted glass eases gently into desktop.
 	ParallelAnimation {
 		id: unlockOutAnim
 		onRunningChanged: System.boostGpu("lock-out", running)
@@ -214,18 +241,17 @@ Scope {
 			target: root
 			property: "uiFade"
 			to: 0
-			duration: 160
+			duration: 240
 			easing.type: Easing.OutCubic
 		}
 		SequentialAnimation {
-			PauseAnimation { duration: 40 }
+			PauseAnimation { duration: 60 }
 			NumberAnimation {
 				target: root
 				property: "bgFade"
 				to: 0
-				duration: 240
-				easing.type: Easing.BezierSpline
-				easing.bezierCurve: Theme.easeOutQuint
+				duration: 340
+				easing.type: Easing.OutCubic
 			}
 		}
 		onFinished: {
@@ -237,9 +263,30 @@ Scope {
 			}
 		}
 	}
+	Component.onCompleted: {
+		var boot = bootLockSentinel.text().trim() !== "";
+		var relock = lockedSentinel.text().trim() !== "";
+		if (boot || relock)
+			root.lockImmediately(boot);
+	}
 	Component.onDestruction: {
 		System.boostGpu("lock-in", false);
 		System.boostGpu("lock-out", false);
+	}
+
+	Timer {
+		id: resumeRefocusTimer
+		onTriggered: {
+			if (!root.lockActive)
+				return;
+			root.commitBump = root.commitBump === 0 ? 1 : 0;
+			root.refocusRequested();
+			root.resumeRefocusStep += 1;
+			if (root.resumeRefocusStep < root.resumeRefocusDelays.length) {
+				interval = root.resumeRefocusDelays[root.resumeRefocusStep];
+				restart();
+			}
+		}
 	}
 
 	Timer {
@@ -255,7 +302,7 @@ Scope {
 
 	Timer {
 		id: pruneDots
-		interval: 260
+		interval: 340
 		onTriggered: {
 			for (var i = dotModel.count - 1; i >= 0; i--) {
 				if (dotModel.get(i).leaving)
@@ -265,18 +312,12 @@ Scope {
 	}
 
 	SequentialAnimation {
-		id: typePulse
-		NumberAnimation { target: root; property: "fieldScale"; to: 1.015; duration: 50; easing.type: Easing.OutCubic }
-		NumberAnimation { target: root; property: "fieldScale"; to: 1.0; duration: 140; easing.type: Easing.OutCubic }
-	}
-
-	SequentialAnimation {
 		id: shakeAnim
-		NumberAnimation { target: root; property: "shakeX"; to: -13; duration: 40; easing.type: Easing.OutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: 12; duration: 64; easing.type: Easing.InOutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: -8; duration: 56; easing.type: Easing.InOutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: 5; duration: 48; easing.type: Easing.InOutQuad }
-		NumberAnimation { target: root; property: "shakeX"; to: 0; duration: 44; easing.type: Easing.OutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: -13; duration: 48; easing.type: Easing.OutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: 12; duration: 72; easing.type: Easing.InOutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: -8; duration: 64; easing.type: Easing.InOutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: 5; duration: 56; easing.type: Easing.InOutQuad }
+		NumberAnimation { target: root; property: "shakeX"; to: 0; duration: 52; easing.type: Easing.OutQuad }
 	}
 
 	// Pick installed PAM config once: quickshell (new installs) -> hyprlock (existing installs) -> login.
@@ -292,16 +333,19 @@ Scope {
 		}
 	}
 
-	// Lock immediately on startup if boot requested it or if Quickshell restarted while locked.
-	Process {
-		running: true
-		command: ["sh", "-c", 'd="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; if [ -e "$d/quickshell-locked" ] || [ -e "$d/quickshell-lock-on-start" ]; then rm -f "$d/quickshell-lock-on-start"; printf lock; fi']
-		stdout: StdioCollector {
-			onStreamFinished: {
-				if (this.text.trim() === "lock")
-					Panels.lockScreen();
-			}
-		}
+	// Synchronous startup lock sentinels: lock on frame 0 if boot requested it or Quickshell restarted while locked.
+	FileView {
+		id: lockedSentinel
+		path: root.runtimeDir + "/quickshell-locked"
+		blockLoading: true
+		printErrors: false
+	}
+
+	FileView {
+		id: bootLockSentinel
+		path: root.runtimeDir + "/quickshell-lock-on-start"
+		blockLoading: true
+		printErrors: false
 	}
 
 	CommandRunner {
@@ -460,7 +504,19 @@ Scope {
 			id: surface
 			color: "transparent"
 
-			Item {
+			function ensureFocus(): void {
+				if (root.lockActive)
+					stage.forceActiveFocus();
+			}
+
+			onVisibleChanged: {
+				if (visible) {
+					ensureFocus();
+					focusSettle.restart();
+				}
+			}
+
+			FocusScope {
 				id: stage
 				anchors.fill: parent
 				focus: true
@@ -468,9 +524,8 @@ Scope {
 				property real inputReveal: root.inputOpen ? 1 : 0
 				Behavior on inputReveal {
 					NumberAnimation {
-						duration: Theme.animFast
-						easing.type: Easing.BezierSpline
-						easing.bezierCurve: Theme.easeOutQuint
+						duration: 380
+						easing.type: Easing.OutCubic
 					}
 				}
 
@@ -490,7 +545,55 @@ Scope {
 					: root.capsLock ? Theme.warning
 					: Theme.accentBlue
 
-				Component.onCompleted: forceActiveFocus()
+				Component.onCompleted: {
+					surface.ensureFocus();
+					focusSettle.restart();
+				}
+
+				onActiveFocusChanged: {
+					if (root.lockActive && !activeFocus)
+						focusSettle.restart();
+				}
+
+				Connections {
+					target: sessionLock
+					function onSecureChanged() {
+						if (sessionLock.secure) {
+							surface.ensureFocus();
+							focusSettle.restart();
+						}
+					}
+				}
+
+				Connections {
+					target: stage.Window.window
+					function onActiveChanged() {
+						if (stage.Window.active)
+							surface.ensureFocus();
+					}
+				}
+
+				Connections {
+					target: root
+					function onRefocusRequested() {
+						surface.ensureFocus();
+						focusSettle.restart();
+					}
+				}
+
+				Timer {
+					id: focusSettle
+					interval: 60
+					onTriggered: surface.ensureFocus()
+				}
+
+				// Harmless 1 px commit trigger so resume refocus forces a Wayland surface commit.
+				Rectangle {
+					width: 1
+					height: 1
+					color: Theme.bgDeep
+					opacity: root.commitBump === 0 ? 0.002 : 0.003
+				}
 
 				Keys.onPressed: event => {
 					var key = event.key;
@@ -592,8 +695,13 @@ Scope {
 
 				MouseArea {
 					anchors.fill: parent
+					hoverEnabled: true
 					cursorShape: Qt.BlankCursor
-					onPressed: stage.forceActiveFocus()
+					onPressed: surface.ensureFocus()
+					onPositionChanged: {
+						if (!stage.activeFocus)
+							surface.ensureFocus();
+					}
 				}
 
 				// Bottom-left monospace clock & date (shared with Screensaver.qml on the same pixel grid).
@@ -645,9 +753,9 @@ Scope {
 					height: 58
 					visible: opacity > 0.005
 					opacity: stage.inputReveal * root.uiFade
-					scale: (root.unlocking
+					scale: root.unlocking
 						? (1.0 + (1 - root.uiFade) * 0.06)
-						: (0.93 + 0.07 * stage.inputReveal)) * root.fieldScale
+						: (0.94 + 0.06 * stage.inputReveal)
 					transform: Translate {
 						x: root.shakeX
 						y: Math.round((1 - stage.inputReveal) * 14)
@@ -655,9 +763,8 @@ Scope {
 
 					Behavior on width {
 						NumberAnimation {
-							duration: Math.round(Theme.animNormal * 0.85)
-							easing.type: Easing.BezierSpline
-							easing.bezierCurve: Theme.easeOutQuint
+							duration: 420
+							easing.type: Easing.OutCubic
 						}
 					}
 
@@ -723,7 +830,7 @@ Scope {
 									required property bool leaving
 
 									property bool placed: false
-									property real popScale: 0.2
+									property real popScale: 0.4
 									property real popOpacity: 0
 									property real tintFlash: 1.0
 
@@ -759,26 +866,25 @@ Scope {
 									Behavior on x {
 										enabled: dotItem.placed && !dotItem.leaving
 										NumberAnimation {
-											duration: Math.round(Theme.animNormal * 0.85)
-											easing.type: Easing.BezierSpline
-											easing.bezierCurve: Theme.easeOutQuint
+											duration: 420
+											easing.type: Easing.OutCubic
 										}
 									}
 
 									ParallelAnimation {
 										id: enterAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 200; easing.type: Easing.OutCubic }
-										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 380; easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 300; easing.type: Easing.OutQuad }
+										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 540; easing.type: Easing.OutQuad }
 										SequentialAnimation {
-											NumberAnimation { target: dotItem; property: "popScale"; to: 1.16; duration: 175; easing.type: Easing.OutCubic }
-											NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 185; easing.type: Easing.OutQuad }
+											NumberAnimation { target: dotItem; property: "popScale"; to: 1.05; duration: 240; easing.type: Easing.OutQuad }
+											NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 220; easing.type: Easing.InOutSine }
 										}
 									}
 
 									ParallelAnimation {
 										id: leaveAnim
-										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 160; easing.type: Easing.InCubic }
-										NumberAnimation { target: dotItem; property: "popScale"; to: 0.2; duration: 160; easing.type: Easing.InCubic }
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 240; easing.type: Easing.InOutQuad }
+										NumberAnimation { target: dotItem; property: "popScale"; to: 0.4; duration: 240; easing.type: Easing.InOutQuad }
 									}
 
 									Rectangle {
@@ -818,8 +924,8 @@ Scope {
 						layer.enabled: opacity > 0.01
 						layer.effect: Halo {}
 
-						Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-						Behavior on y { NumberAnimation { duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint } }
+						Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
+						Behavior on y { NumberAnimation { duration: 280; easing.type: Easing.OutCubic } }
 					}
 				}
 			}

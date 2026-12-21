@@ -581,18 +581,32 @@ function M.create(env)
 	end
 
 	-- Brings screens back (hypridle.conf), all but a panel under a closed lid.
+	-- Nudges cursor focus so Hyprland re-binds keyboard focus to any active lock surface.
+	local function nudge_focus()
+		if api.get_cursor_pos == nil or api.dsp == nil or api.dsp.cursor == nil then
+			return
+		end
+		local c = api.get_cursor_pos()
+		if c ~= nil then
+			api.dispatch(api.dsp.cursor.move({ x = c.x, y = c.y }))
+		end
+	end
+
 	function S.wake(cycle, closed_override)
 		S.place(closed_override)
+		nudge_focus()
 		if cycle then
 			one_by_one(external_names(), function(name)
 				dpms("off", name)
 				api.timer(function()
 					dpms("on", name)
+					nudge_focus()
 				end, { timeout = 800, type = "oneshot" })
 			end)
 		else
 			one_by_one(external_names(), function(name)
 				dpms("on", name)
+				nudge_focus()
 			end)
 		end
 	end

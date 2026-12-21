@@ -35,7 +35,7 @@ StandbyWindow {
 			run: c.run
 		}))
 
-	open: shown || progress > 0
+	open: !Panels.locked && (shown || progress > 0)
 	backdropOpacity: progress
 	backdropEnabled: shown
 	onBackdropPressed: Panels.close("power")
@@ -79,6 +79,16 @@ StandbyWindow {
 			return;
 		Panels.close("power");
 		item.run();
+	}
+
+	Connections {
+		target: Panels
+		function onLockedChanged() {
+			if (Panels.locked) {
+				openAnim.stop();
+				root.progress = 0;
+			}
+		}
 	}
 
 	Confirm {

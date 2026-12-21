@@ -90,6 +90,7 @@ UNITS="home/.config/systemd/user"
         grep -q '^\[Install\]' "$unit" || continue
         grep -qx 'WantedBy=hyprland-session.target' "$unit" || fail "${unit##*/} is not wanted by hyprland-session.target"
         grep -qx 'PartOf=hyprland-session.target' "$unit" || fail "${unit##*/} does not stop with hyprland-session.target"
+        grep -qE '^After=.*\bhyprland-session\.target\b' "$unit" || fail "${unit##*/} lacks After=hyprland-session.target and would block session startup (quickshell/lockscreen)"
     done
 }
 

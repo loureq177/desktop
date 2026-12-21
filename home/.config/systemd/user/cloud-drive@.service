@@ -1,7 +1,7 @@
 # ~/NAME: rclone remote NAME mounted as a folder (managed by cloud-drive).
 [Unit]
 Description=Cloud drive %i in ~/%i
-After=network-online.target
+After=hyprland-session.target network-online.target
 Wants=network-online.target
 PartOf=hyprland-session.target
 

@@ -7,7 +7,7 @@ run_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 case "$cmd" in
 -h | --help)
-    echo "usage: lock-screen [lock|on-start|status]"
+    echo "usage: lock-screen [lock|on-start|refocus|status]"
     exit 0
     ;;
 lock)
@@ -15,14 +15,17 @@ lock)
     ;;
 on-start)
     mkdir -p "$run_dir"
-    : >"$run_dir/quickshell-lock-on-start"
+    printf '1\n' >"$run_dir/quickshell-lock-on-start"
     qs ipc call lock lock >/dev/null 2>&1 || true
+    ;;
+refocus)
+    qs ipc call lock refocus >/dev/null 2>&1 || true
     ;;
 status)
     qs ipc call lock status 2>/dev/null || echo "unlocked"
     ;;
 *)
-    echo "usage: lock-screen [lock|on-start|status]" >&2
+    echo "usage: lock-screen [lock|on-start|refocus|status]" >&2
     exit 2
     ;;
 esac

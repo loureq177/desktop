@@ -28,6 +28,7 @@ Singleton {
 	property bool screensaver: false
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
+	signal lockRefocus()
 
 	function lockScreen(): void {
 		root.screensaver = false;
@@ -161,6 +162,11 @@ Singleton {
 
 		function lock(): void {
 			root.lockScreen();
+		}
+
+		function refocus(): void {
+			if (root.locked)
+				root.lockRefocus();
 		}
 
 		function status(): string {

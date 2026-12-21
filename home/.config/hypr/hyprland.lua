@@ -122,8 +122,17 @@ end)
 
 hl.on("hyprland.start", function()
 	env("DISPLAY", ":0")
+	-- Write the boot-lock marker synchronously before starting hyprland-session.target so
+	-- Quickshell locks on frame 0 with zero race against an async shell fork.
+	local run_dir = os.getenv("XDG_RUNTIME_DIR")
+	if run_dir ~= nil and run_dir ~= "" then
+		local f = io.open(run_dir .. "/quickshell-lock-on-start", "w")
+		if f ~= nil then
+			f:write("1\n")
+			f:close()
+		end
+	end
 	local cmds = {
-		"~/.local/bin/lock-screen on-start",
 		"sh -c 'dbus-update-activation-environment --systemd "
 			.. table.concat(exported, " ")
 			.. "; systemctl --user reset-failed; systemctl --user restart hyprland-session.target'",
