@@ -452,14 +452,14 @@ PanelWindow {
 	property string lastTipText: ""
 	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
 		: recPill.hovered && Modes.recording && !(Panels.active === "actions" && Panels.mode === "record") ? recPill
-		: mediaPill.hovered && Audio.playing && Panels.active !== "media" ? mediaPill
+		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
 		: awakePill.hovered && Modes.awake ? awakePill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
 		: system.hovered && Battery.present && Panels.active !== "actions" ? system
 		: null
 	readonly property string activeTipText: activeTipTarget === recPill
 		? "Recording · click for controls · right-click to stop"
-		: activeTipTarget === mediaPill
+		: activeTipTarget === audioPill
 		? Audio.playingStreams.map(n => {
 			var title = Audio.streamTitle(n);
 			var sub = Audio.streamSubtitle(n);
@@ -995,101 +995,89 @@ PanelWindow {
 				}
 			}
 
-			// Any non-system app playing audio: smooth flowing sound-wave ribbon + compact title.
-			// Left-click opens the dedicated Media & Audio Sources drawer; right-click plays/pauses (or mutes).
+			// Active non-system audio: mini source app icon + reactive green 3-bar equalizer (no text).
+			// Left-click opens the unified Sound & Media menu; right-click plays/pauses (or mutes).
 			Pill {
-				id: mediaPill
-				readonly property bool mediaOpen: Panels.active === "media"
-				readonly property color waveColor: mediaOpen ? Theme.accentBlue
-					: Audio.muted ? Theme.textDim
-					: Theme.accentGreen
-				property real wavePhase: 0
-				property real smoothLevel: Math.max(0.28, Audio.outputLevel)
+				id: audioPill
+				readonly property bool soundOpen: Panels.active === "actions" && Panels.mode === "sound"
+				readonly property string srcIcon: Audio.primaryStreamIcon
+				property real idlePhase: 0
 
-				shown: Prefs.values.barAudio && (Audio.playing || mediaOpen)
+				shown: Prefs.values.barAudio && Audio.playing
 				custom: true
 				inset: 8
-				isActive: mediaOpen
+				isActive: soundOpen
 				tone: Theme.accentBlue
-				textColor: mediaOpen ? Theme.accentBlue : (Audio.muted ? Theme.textDim : Theme.textMain)
-				panel: "media"
-				onActivated: Panels.toggle("media")
+				textColor: soundOpen ? Theme.accentBlue : (Audio.muted ? Theme.textDim : Theme.accentGreen)
+				panel: "actions"
+				onActivated: Panels.toggle("actions", "sound")
 				onRightClicked: Audio.togglePrimaryPlayback()
 
-				Behavior on smoothLevel {
-					NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
-				}
-
-				NumberAnimation on wavePhase {
-					running: mediaPill.shown && Audio.playing && !Audio.muted
+				NumberAnimation on idlePhase {
+					running: audioPill.shown && !Audio.muted
 					from: 0
 					to: Math.PI * 2
-					duration: 1350
+					duration: 1400
 					loops: Animation.Infinite
 				}
 
 				Row {
 					anchors.verticalCenter: parent.verticalCenter
-					spacing: 7
+					spacing: 6
+
+					IconImage {
+						anchors.verticalCenter: parent.verticalCenter
+						visible: audioPill.srcIcon !== ""
+						implicitSize: 15
+						source: audioPill.srcIcon
+						asynchronous: true
+					}
 
 					LineIcon {
 						anchors.verticalCenter: parent.verticalCenter
-						visible: Audio.muted || !Audio.playing
-						name: Audio.muted ? "volume-x" : "music"
-						size: 16
-						color: mediaPill.waveColor
+						visible: audioPill.srcIcon === ""
+						name: "music"
+						size: 14
+						color: audioPill.textColor
 					}
 
-					// Continuous Hanning-shaped acoustic ribbon (CurveRenderer), distinct from dictation's bars.
-					Shape {
-						id: waveRibbon
+					LineIcon {
 						anchors.verticalCenter: parent.verticalCenter
-						visible: Audio.playing && !Audio.muted
-						width: 18
-						height: 14
-						preferredRendererType: Shape.CurveRenderer
+						visible: Audio.muted
+						name: "volume-x"
+						size: 15
+						color: audioPill.textColor
+					}
 
-						readonly property real amp: 2.2 + 4.4 * mediaPill.smoothLevel
+					Row {
+						anchors.verticalCenter: parent.verticalCenter
+						visible: !Audio.muted
+						spacing: 2.5
 
-						ShapePath {
-							fillColor: "transparent"
-							strokeColor: mediaPill.waveColor
-							strokeWidth: 1.85
-							capStyle: ShapePath.RoundCap
-							joinStyle: ShapePath.RoundJoin
+						Repeater {
+							model: 3
 
-							startX: 0.5
-							startY: 7
-							PathQuad {
-								x: 6.2
-								y: 7
-								controlX: 3.35
-								controlY: 7 - waveRibbon.amp * Math.sin(mediaPill.wavePhase)
-							}
-							PathQuad {
-								x: 11.8
-								y: 7
-								controlX: 9.0
-								controlY: 7 + waveRibbon.amp * Math.sin(mediaPill.wavePhase - 1.15)
-							}
-							PathQuad {
-								x: 17.5
-								y: 7
-								controlX: 14.65
-								controlY: 7 - waveRibbon.amp * Math.sin(mediaPill.wavePhase - 2.3)
+							Rectangle {
+								required property int index
+								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 1.65)
+								readonly property real baseH: index === 1 ? 6 : 4
+								readonly property real reach: index === 1 ? 8 : 6
+								readonly property real energy: Math.max(breath * 0.30, Audio.outputLevel * (index === 1 ? 1.0 : 0.78 + 0.22 * breath))
+
+								anchors.verticalCenter: parent.verticalCenter
+								width: 3
+								height: Math.round((baseH + reach * energy) * 2) / 2
+								radius: 1.5
+								color: audioPill.textColor
+
+								Behavior on height {
+									NumberAnimation { duration: 75 + 30 * index; easing.type: Easing.OutCubic }
+								}
+								Behavior on color {
+									ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+								}
 							}
 						}
-					}
-
-					StyledText {
-						anchors.verticalCenter: parent.verticalCenter
-						visible: text !== ""
-						text: Audio.nowPlayingTitle
-						width: Math.min(implicitWidth, 148)
-						elide: Text.ElideRight
-						font.pixelSize: Theme.fontSizeBar
-						font.bold: true
-						color: mediaPill.textColor
 					}
 				}
 			}
@@ -1126,9 +1114,11 @@ PanelWindow {
 				readonly property bool showBatteryPercent: Battery.present && (Prefs.values.batteryPercent || actionsOpenHere)
 				readonly property bool showBattery: showBatteryIcon || showBatteryPercent
 				custom: true
-				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth" && !(Modes.recording && Panels.mode === "record")
+				isActive: Panels.active === "actions" && Panels.mode !== "bluetooth"
+					&& !(Modes.recording && Panels.mode === "record")
+					&& !(audioPill.shown && Panels.mode === "sound")
 				panel: "actions"
-				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record")) ? Panels.open("actions") : Panels.toggle("actions")
+				onActivated: Panels.active === "actions" && (Panels.mode === "bluetooth" || (Modes.recording && Panels.mode === "record") || (audioPill.shown && Panels.mode === "sound")) ? Panels.open("actions") : Panels.toggle("actions")
 
 				// Only when down; online, only with no battery indicator to open Actions by.
 				LineIcon {

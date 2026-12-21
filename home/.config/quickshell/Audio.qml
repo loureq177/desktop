@@ -27,7 +27,10 @@ Singleton {
 	// Quickshell's peak is the sample's cube root, 0.32 and 0.8 here.
 	readonly property real micLevel: Math.max(0, Math.min(1, (micPeak.peak - 0.32) / 0.48))
 	// Live output level while non-system audio plays, 0..1.
-	readonly property real outputLevel: playing && !muted ? Math.max(0, Math.min(1, (sinkPeak.peak - 0.12) / 0.72)) : 0
+	readonly property real outputLevel: playing && !muted ? Math.max(0, Math.min(1, (sinkPeak.peak - 0.08) / 0.72)) : 0
+	// Tracks whether non-silent audio is actively reaching the sink (clears ~280 ms after pause
+	// instead of waiting 4-5 s for browsers/Spotify to cork their PipeWire stream).
+	property bool sinkAudible: false
 
 	// A key pressed past 0 or 100: the OSD bounces that way.
 	signal atLimit(int direction)
@@ -137,8 +140,8 @@ Singleton {
 		return Pipewire.links.values.filter(l => l.source && ids[l.source.id] && l.target?.name !== "record_mix");
 	}
 
-	// Playback streams actively streaming to a real output sink (not paused/corked, not per-app muted).
-	readonly property var playingStreams: {
+	// Non-system playback streams with an Active PipeWire link and not per-app muted.
+	readonly property var linkActiveStreams: {
 		var activeIds = {};
 		for (var l of root.streamLinks) {
 			if (l.state === PwLinkState.Active && l.source)
@@ -146,7 +149,6 @@ Singleton {
 		}
 		return root.streams.filter(n => activeIds[n.id] && !(n.audio?.muted ?? false));
 	}
-	readonly property bool playing: playingStreams.length > 0
 
 	// All MPRIS players (excluding playerctld), with actively playing ones first.
 	readonly property var mprisPlayers: (Mpris.players.values ?? [])
@@ -154,34 +156,41 @@ Singleton {
 		.sort((a, b) => (b.isPlaying ? 1 : 0) - (a.isPlaying ? 1 : 0)
 			|| String(a.identity || "").localeCompare(String(b.identity || "")))
 
-	// Most relevant MPRIS player: an actively playing one, one matching an active stream, or first available.
-	readonly property var primaryPlayer: {
-		var live = mprisPlayers.find(p => p.isPlaying);
-		if (live)
-			return live;
+	// Playback streams truly producing sound right now: combines PipeWire Active links with
+	// live sink peak detection and MPRIS state so pausing clears the bar in ~280 ms while
+	// multi-tab playback stays live even when Chromium's single MPRIS player reports Paused.
+	readonly property var playingStreams: {
+		var anyMprisPlaying = mprisPlayers.some(p => p.isPlaying);
+		return linkActiveStreams.filter(n => {
+			var p = mprisFor(n);
+			if (root.muted)
+				return p ? p.isPlaying : true;
+			if (root.sinkAudible) {
+				if (p && !p.isPlaying && anyMprisPlaying && streamPeers(n).length === 1)
+					return false;
+				return true;
+			}
+			return p ? p.isPlaying : false;
+		});
+	}
+	readonly property bool playing: playingStreams.length > 0
+
+	// Primary playing stream's resolved app icon for the bar's mini source badge.
+	readonly property string primaryStreamIcon: {
 		for (var s of playingStreams) {
-			var m = mprisFor(s);
-			if (m)
-				return m;
+			var ic = streamIcon(s);
+			if (ic !== "")
+				return ic;
 		}
-		return mprisPlayers[0] ?? null;
+		return "";
 	}
 
-	// Compact bar label: playing track title if MPRIS provides one, otherwise playing stream subtitle or app name.
-	readonly property string nowPlayingTitle: {
-		if (!playing)
-			return "";
-		var p = primaryPlayer;
-		if (p && p.isPlaying) {
-			var track = String(p.trackTitle || "").trim();
-			if (track !== "")
-				return track;
-		}
-		var first = playingStreams[0];
-		if (!first)
-			return "";
-		var sub = streamSubtitle(first);
-		return sub !== "" ? sub : streamTitle(first);
+	// Sibling streams belonging to the same app (handles multi-tab browsers & helper PIDs).
+	function streamPeers(node: var): var {
+		if (!node)
+			return [];
+		var app = streamTitle(node).toLowerCase();
+		return root.streams.filter(s => streamTitle(s).toLowerCase() === app);
 	}
 
 	function isStreamPlaying(node: var): bool {
@@ -189,7 +198,18 @@ Singleton {
 	}
 
 	function togglePrimaryPlayback(): void {
-		var p = primaryPlayer;
+		var live = mprisPlayers.find(p => p.isPlaying);
+		var p = live ?? null;
+		if (!p) {
+			for (var s of playingStreams) {
+				var m = mprisFor(s);
+				if (m) {
+					p = m;
+					break;
+				}
+			}
+		}
+		p = p ?? mprisPlayers[0] ?? null;
 		if (p && p.canTogglePlaying)
 			p.togglePlaying();
 		else
@@ -228,7 +248,7 @@ Singleton {
 		var title = streamTitle(node).toLowerCase();
 		var bin = String(props["application.process.binary"] || "").toLowerCase();
 		var pid = String(props["application.process.id"] || "");
-		var players = (Mpris.players.values ?? []).filter(p => p && !String(p.dbusName || "").endsWith(".playerctld"));
+		var players = mprisPlayers;
 		if (pid !== "") {
 			var byPid = players.find(p => String(p.dbusName || "").endsWith(".instance" + pid));
 			if (byPid)
@@ -250,6 +270,15 @@ Singleton {
 			&& media.toLowerCase() !== title.toLowerCase()
 			&& !/^(playback|audiostream|audio-stream|alsa plug-in.*)$/i.test(media))
 			return media;
+		// Multiple generic streams from the same browser/app (e.g. 2 YouTube tabs): don't lie
+		// by copying Chromium's single MPRIS title onto every tab — label each tab distinctly.
+		var peers = streamPeers(node);
+		if (peers.length > 1) {
+			var idx = peers.findIndex(s => s.id === node.id);
+			var bin = String(props["application.process.binary"] || "").toLowerCase();
+			var browser = /chrom|helium|firefox|zen|brave|vivaldi|opera|edge|epiphany/i.test(title + " " + bin);
+			return (browser ? "Tab " : "Stream ") + (idx >= 0 ? idx + 1 : 1);
+		}
 		var player = mprisFor(node);
 		if (!player)
 			return "";
@@ -270,10 +299,13 @@ Singleton {
 		}
 		var bin = String(props["application.process.binary"] || "").toLowerCase();
 		var app = streamTitle(node).toLowerCase();
+		var mprisDe = String(mprisFor(node)?.desktopEntry || "").toLowerCase();
 		var entry = (DesktopEntries.applications.values ?? []).find(e => {
 			var id = (e.id || "").toLowerCase();
 			var name = (e.name || "").toLowerCase();
-			return (bin !== "" && (id === bin || id.endsWith("." + bin))) || name === app;
+			return (bin !== "" && (id === bin || id.endsWith("." + bin)))
+				|| (mprisDe !== "" && (id === mprisDe || id.endsWith("." + mprisDe)))
+				|| name === app;
 		});
 		return entry?.icon ? Commands.iconSource(entry.icon) : "";
 	}
@@ -308,11 +340,39 @@ Singleton {
 		enabled: Modes.dictation === "recording"
 	}
 
-	// Sink monitor for the bar's equalizer: only enabled while non-system audio is actively playing.
+	// Sink monitor: enabled while any non-system link is Active and unmuted.
+	// Drives both the bar's green equalizer and fast ~280 ms silence/pause detection.
 	PwNodePeakMonitor {
 		id: sinkPeak
 		node: root.sink
-		enabled: root.playing && !root.muted
+		enabled: root.linkActiveStreams.length > 0 && !root.muted
+		onPeakChanged: {
+			if (peak > 0.002) {
+				root.sinkAudible = true;
+				silenceHold.restart();
+			} else if (root.sinkAudible && !silenceHold.running) {
+				silenceHold.restart();
+			}
+		}
+	}
+
+	onLinkActiveStreamsChanged: {
+		if (linkActiveStreams.length > 0) {
+			sinkAudible = true;
+			silenceHold.restart();
+		} else {
+			silenceHold.stop();
+			sinkAudible = false;
+		}
+	}
+
+	Timer {
+		id: silenceHold
+		interval: 280
+		onTriggered: {
+			if (sinkPeak.peak <= 0.002)
+				root.sinkAudible = false;
+		}
 	}
 
 	// One click once a drag settles; the keys click each step via step().
