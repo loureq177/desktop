@@ -302,6 +302,7 @@ Drawer {
 		property bool active: false
 		property color tone: Theme.accentBlue
 		property string key: ""
+		property bool ready: false
 
 		implicitWidth: statusRow.implicitWidth + 20 + (key !== "" ? 12 : 0)
 		implicitHeight: Theme.controlHeight
@@ -310,8 +311,26 @@ Drawer {
 		border.color: active ? Theme.tintBorder(tone) : Theme.tileBorder
 		border.width: Theme.hairline
 
+		Component.onCompleted: ready = true
+		onActiveChanged: {
+			if (ready && win.shown)
+				statusPop.restart();
+		}
+
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+
+		Press {
+			id: statusPress
+			target: status
+			depth: 0.95
+		}
+
+		SequentialAnimation {
+			id: statusPop
+			NumberAnimation { target: status; property: "scale"; to: 1.05; duration: 90; easing.type: Easing.OutCubic }
+			NumberAnimation { target: status; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+		}
 
 		MouseArea {
 			id: statusArea
@@ -319,6 +338,7 @@ Drawer {
 			enabled: status.run !== null
 			hoverEnabled: true
 			cursorShape: Qt.PointingHandCursor
+			onPressed: statusPress.restart()
 			onClicked: status.run()
 		}
 
@@ -357,8 +377,11 @@ Drawer {
 		readonly property bool selected: win.editing ? (!win.editInAvailable && win.editIndex === tileIndex) : (win.tileAt(win.navRow, win.navCol) === tile)
 		readonly property bool beingDragged: win.editing && win.dragId !== "" && win.dragId === tileId
 		readonly property bool badgeHovered: !win.editing && badgeArea.containsMouse
+		property bool animReady: false
 
 		function open(): void {
+			if (!tilePress.running)
+				tilePress.restart();
 			if (page !== "")
 				win.subView = page;
 			else if (toggle)
@@ -366,16 +389,32 @@ Drawer {
 		}
 
 		function flip(): void {
+			if (!tilePress.running)
+				tilePress.restart();
 			if (toggle)
 				toggle();
 			else
 				open();
 		}
 
+		Component.onCompleted: animReady = true
+		onActiveChanged: {
+			if (!animReady || !win.shown || win.editing)
+				return;
+			if (active) {
+				toggleOffAnim.stop();
+				toggleOnAnim.restart();
+			} else {
+				toggleOnAnim.stop();
+				toggleOffAnim.restart();
+			}
+		}
+
 		Layout.fillWidth: true
 		Layout.preferredWidth: 1
 		Layout.preferredHeight: win.tileHeight
 		radius: Theme.roundingElement
+		clip: true
 		color: beingDragged ? Theme.alpha(Theme.accentBlue, 0.08) : active ? Theme.tint(tint) : Theme.raised
 		border.color: beingDragged ? Theme.accentBlue : win.editing ? (selected ? Theme.accentBlue : Theme.tileBorderHover) : (active ? Theme.tintBorder(tint) : Theme.tileBorder)
 		border.width: beingDragged || (win.editing && selected) ? Theme.borderSize : Theme.hairline
@@ -384,6 +423,46 @@ Drawer {
 		Behavior on color { ColorAnimation { duration: Theme.animFast } }
 		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 		Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+
+		// Soft tint wave blooming outward from the badge when a tile switches on.
+		Rectangle {
+			id: toggleWave
+			x: 31 - width / 2
+			y: tile.height / 2 - height / 2
+			width: 96
+			height: 96
+			radius: 48
+			color: tile.tint
+			opacity: 0
+			scale: 0.35
+			visible: opacity > 0.005
+		}
+
+		ParallelAnimation {
+			id: toggleOnAnim
+			SequentialAnimation {
+				NumberAnimation { target: badgeRect; property: "scale"; from: 0.86; to: 1.1; duration: 110; easing.type: Easing.OutCubic }
+				NumberAnimation { target: badgeRect; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			}
+			SequentialAnimation {
+				NumberAnimation { target: tileIcon; property: "scale"; from: 0.78; to: 1.14; duration: 120; easing.type: Easing.OutCubic }
+				NumberAnimation { target: tileIcon; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			}
+			NumberAnimation { target: toggleWave; property: "scale"; from: 0.35; to: 2.8; duration: Theme.animNormal; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			NumberAnimation { target: toggleWave; property: "opacity"; from: 0.26; to: 0; duration: Theme.animNormal; easing.type: Easing.OutCubic }
+		}
+
+		ParallelAnimation {
+			id: toggleOffAnim
+			SequentialAnimation {
+				NumberAnimation { target: badgeRect; property: "scale"; to: 0.88; duration: 85; easing.type: Easing.OutCubic }
+				NumberAnimation { target: badgeRect; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			}
+			SequentialAnimation {
+				NumberAnimation { target: tileIcon; property: "scale"; to: 0.86; duration: 85; easing.type: Easing.OutCubic }
+				NumberAnimation { target: tileIcon; property: "scale"; to: 1.0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
+			}
+		}
 
 		ListHighlight {
 			selected: tile.selected && !win.editing
@@ -418,6 +497,7 @@ Drawer {
 			spacing: 10
 
 			Rectangle {
+				id: badgeRect
 				Layout.preferredWidth: 42
 				Layout.preferredHeight: 42
 				radius: Theme.roundingSubtle
@@ -430,10 +510,13 @@ Drawer {
 				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
 
 				LineIcon {
+					id: tileIcon
 					anchors.centerIn: parent
 					name: tile.icon
 					size: 22
 					color: tile.active ? Theme.bgMain : tile.badgeHovered || tile.selected ? Theme.textMain : Theme.textDim
+
+					Behavior on color { ColorAnimation { duration: Theme.animFast } }
 				}
 
 				MouseArea {
@@ -477,6 +560,12 @@ Drawer {
 				text: "›"
 				font.bold: true
 				color: tile.selected ? Theme.textMain : Theme.textDim
+				transform: Translate {
+					x: tile.selected && !win.editing ? 2 : 0
+					Behavior on x { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+				}
+
+				Behavior on color { ColorAnimation { duration: Theme.animFast } }
 			}
 		}
 
