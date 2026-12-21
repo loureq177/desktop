@@ -148,6 +148,76 @@ Singleton {
 	}
 	readonly property bool playing: playingStreams.length > 0
 
+	// All MPRIS players (excluding playerctld), with actively playing ones first.
+	readonly property var mprisPlayers: (Mpris.players.values ?? [])
+		.filter(p => p && !String(p.dbusName || "").endsWith(".playerctld"))
+		.sort((a, b) => (b.isPlaying ? 1 : 0) - (a.isPlaying ? 1 : 0)
+			|| String(a.identity || "").localeCompare(String(b.identity || "")))
+
+	// Most relevant MPRIS player: an actively playing one, one matching an active stream, or first available.
+	readonly property var primaryPlayer: {
+		var live = mprisPlayers.find(p => p.isPlaying);
+		if (live)
+			return live;
+		for (var s of playingStreams) {
+			var m = mprisFor(s);
+			if (m)
+				return m;
+		}
+		return mprisPlayers[0] ?? null;
+	}
+
+	// Compact bar label: playing track title if MPRIS provides one, otherwise playing stream subtitle or app name.
+	readonly property string nowPlayingTitle: {
+		if (!playing)
+			return "";
+		var p = primaryPlayer;
+		if (p && p.isPlaying) {
+			var track = String(p.trackTitle || "").trim();
+			if (track !== "")
+				return track;
+		}
+		var first = playingStreams[0];
+		if (!first)
+			return "";
+		var sub = streamSubtitle(first);
+		return sub !== "" ? sub : streamTitle(first);
+	}
+
+	function isStreamPlaying(node: var): bool {
+		return !!node && playingStreams.some(s => s.id === node.id);
+	}
+
+	function togglePrimaryPlayback(): void {
+		var p = primaryPlayer;
+		if (p && p.canTogglePlaying)
+			p.togglePlaying();
+		else
+			toggleMute();
+	}
+
+	function focusStream(node: var): void {
+		if (!node)
+			return;
+		var props = node.properties ?? ({});
+		var bin = String(props["application.process.binary"] || "");
+		var app = streamTitle(node);
+		var sp = Prefs.specials.find(s => {
+			var n = String(s.name || "").toLowerCase();
+			var t = String(s.title || "").toLowerCase();
+			var p = String(s.player || "").toLowerCase();
+			var a = app.toLowerCase();
+			var b = bin.toLowerCase();
+			return (p !== "" && (a.includes(p) || b.includes(p)))
+				|| (t !== "" && t === a)
+				|| (n !== "" && (a === n || b === n));
+		});
+		if (sp)
+			Hypr.showSpecial(sp.name);
+		else
+			Hypr.focusApp(bin !== "" ? bin : app, streamSubtitle(node));
+	}
+
 	function streamTitle(node: var): string {
 		var props = node?.properties ?? ({});
 		return String(props["application.name"] || node?.nickname || node?.description || node?.name || "App");

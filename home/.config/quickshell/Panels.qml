@@ -9,8 +9,8 @@ import QtQuick
 Singleton {
 	id: root
 
-	// "launcher", "look", "power", "actions", "notifications", "weather", or "" with nothing open.
-	readonly property var drawers: ["actions", "notifications", "weather"]
+	// "launcher", "look", "power", "actions", "notifications", "weather", "media", or "" with nothing open.
+	readonly property var drawers: ["actions", "notifications", "weather", "media"]
 	property string active: ""
 	// What it was opened on: the launcher's list, the page of Actions.
 	property string mode: ""

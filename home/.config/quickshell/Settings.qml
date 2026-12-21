@@ -398,8 +398,8 @@ Singleton {
 				{ keywords: "bar specials apps indicators" }),
 			entry("barTray", "Bar", "System tray", "Show active tray icons on the bar", "package",
 				{ keywords: "bar system tray icons" }),
-			entry("barAudio", "Bar", "Audio indicator", "Show a live sound indicator on the bar while media is playing", "audio-lines",
-				{ keywords: "bar audio sound media playing music equalizer" }),
+			entry("barAudio", "Bar", "Audio indicator", "Show playing media and audio controls on the bar", "audio-lines",
+				{ keywords: "bar audio sound media playing music player" }),
 			entry("barBluetooth", "Bar", "Bluetooth indicator", "Show a Bluetooth icon on the bar while devices are connected", "bluetooth",
 				{ keywords: "bar bluetooth connected icon" })
 		].concat(Battery.present ? [
