@@ -58,6 +58,15 @@ local function has_nvidia()
 	return found
 end
 
+local function file_exists(path)
+	local f = io.open(path)
+	if f == nil then
+		return false
+	end
+	f:close()
+	return true
+end
+
 -- With an iGPU + dGPU, render the session on the iGPU; the dGPU is for what asks for it.
 local function prefer_integrated()
 	local igpu, others = nil, {}
@@ -78,20 +87,33 @@ local function prefer_integrated()
 		return
 	end
 	local devices = { "/dev/dri/" .. igpu:match("card%d+$") }
+	local other_amd = false
 	for _, card in ipairs(others) do
 		table.insert(devices, "/dev/dri/" .. card:match("card%d+$"))
+		if read_file(card .. "/device/vendor") == "0x1002" then
+			other_amd = true
+		end
 	end
 	env("AQ_DRM_DEVICES", os.getenv("AQ_DRM_DEVICES") or table.concat(devices, ":"))
 	local amd = read_file(igpu .. "/device/vendor") == "0x1002"
 	local icd = "/usr/share/vulkan/icd.d/" .. (amd and "radeon" or "intel") .. "_icd.json"
-	local f = io.open(icd)
-	if f ~= nil then
-		f:close()
-	else
+	if not file_exists(icd) then
 		icd = icd:gsub("_icd.json$", "_icd.x86_64.json")
 	end
 	env("VK_DRIVER_FILES", icd)
-	env("LIBVA_DRIVER_NAME", amd and "radeonsi" or "iHD")
+	if amd and other_amd then
+		local dev = read_file(igpu .. "/device/device"):gsub("^0x", "")
+		if dev ~= "" then
+			env("MESA_VK_DEVICE_SELECT", "1002:" .. dev .. "!")
+		end
+	end
+	local libva = "radeonsi"
+	if not amd then
+		libva = (not file_exists("/usr/lib/dri/iHD_drv_video.so") and file_exists("/usr/lib/dri/i965_drv_video.so"))
+				and "i965"
+			or "iHD"
+	end
+	env("LIBVA_DRIVER_NAME", libva)
 end
 
 prefer_integrated()
