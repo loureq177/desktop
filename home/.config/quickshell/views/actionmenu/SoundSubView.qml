@@ -9,26 +9,32 @@ import QtQuick.Effects
 import QtQuick.Layouts
 
 // Unified Sound & Media view with full keyboard reachability across inline player switcher,
-// time scrubber, transport buttons, per-app sliders, output devices, and microphone.
+// time scrubber, transport buttons, per-app sliders, output volume & devices, and input volume & devices.
 SubViewPage {
 	id: root
 
 	title: "Sound"
-	subtitle: Audio.muted ? "Muted" : ""
-	enabledState: !Audio.muted
-	toggleKey: "S"
+	showToggle: false
 	spacing: 6
 	fillHeight: true
-	onToggleRequested: Audio.toggleMute()
 
-	property int playerIndex: 0
+	// Track selected player by D-Bus identity rather than list index so pausing does not snap
+	// back to an earlier paused player when the list re-sorts.
+	property string selectedDbusName: ""
+	property bool lastSelectedPlaying: false
 	property real livePosition: 0
 	property int navRow: 0
 	// 0 = previous, 1 = play/pause, 2 = next on the transport row.
 	property int transportCol: 1
 
 	readonly property var players: visible ? Audio.mprisPlayers : []
-	readonly property var selectedPlayer: players.length > 0 ? players[Math.min(playerIndex, players.length - 1)] : null
+	readonly property var selectedPlayer: players.find(p => p.dbusName === selectedDbusName) ?? players[0] ?? null
+	readonly property int playerIndex: {
+		if (!selectedPlayer)
+			return 0;
+		var i = players.findIndex(p => p.dbusName === selectedPlayer.dbusName);
+		return i >= 0 ? i : 0;
+	}
 	readonly property var streams: visible ? Audio.streams.slice().sort((a, b) =>
 		(Audio.isStreamPlaying(b) ? 1 : 0) - (Audio.isStreamPlaying(a) ? 1 : 0)
 		|| Audio.streamTitle(a).localeCompare(Audio.streamTitle(b))
@@ -41,12 +47,13 @@ SubViewPage {
 	readonly property bool hasProgress: (selectedPlayer?.lengthSupported ?? false) && (selectedPlayer?.length ?? 0) > 0
 
 	// Flat keyboard row indices from top to bottom:
-	// [inline player switcher] -> [seek slider] -> [transport] -> [apps] -> [output devices] -> [mic] -> [input devices].
+	// [inline player switcher] -> [seek slider] -> [transport] -> [apps] -> [output slider] -> [output devices] -> [input slider] -> [input devices].
 	readonly property int tabsRow: hasPlayerTabs ? 0 : -1
 	readonly property int seekRow: hasProgress ? (hasPlayerTabs ? 1 : 0) : -1
 	readonly property int transportRow: hasPlayers ? (hasPlayerTabs ? 1 : 0) + (hasProgress ? 1 : 0) : -1
 	readonly property int appsStart: (hasPlayers ? 1 : 0) + (hasPlayerTabs ? 1 : 0) + (hasProgress ? 1 : 0)
-	readonly property int outputsStart: appsStart + streams.length
+	readonly property int outRow: appsStart + streams.length
+	readonly property int outputsStart: outRow + 1
 	readonly property int micRow: outputsStart + outputs.length
 	readonly property int rowCount: micRow + 1 + inputs.length
 
@@ -73,10 +80,22 @@ SubViewPage {
 		livePosition = clamped;
 	}
 
+	function selectPlayer(dbusName: string): void {
+		if (!dbusName)
+			return;
+		selectedDbusName = dbusName;
+		Audio.touchPlayer(dbusName);
+		var p = players.find(x => x.dbusName === dbusName);
+		lastSelectedPlaying = p?.isPlaying ?? false;
+	}
+
 	function stepPlayer(delta: int): void {
 		if (players.length < 2)
 			return;
-		playerIndex = ((playerIndex + delta) % players.length + players.length) % players.length;
+		var nextIdx = ((playerIndex + delta) % players.length + players.length) % players.length;
+		var target = players[nextIdx];
+		if (target)
+			selectPlayer(target.dbusName);
 	}
 
 	function triggerTransport(col: int): void {
@@ -94,8 +113,10 @@ SubViewPage {
 	function itemForRow(r: int): Item {
 		if (r === tabsRow || r === seekRow || r === transportRow)
 			return heroCard;
-		if (r >= appsStart && r < outputsStart)
+		if (r >= appsStart && r < outRow)
 			return appRepeater.itemAt(r - appsStart);
+		if (r === outRow)
+			return outSlider;
 		if (r >= outputsStart && r < micRow)
 			return outRepeater.itemAt(r - outputsStart);
 		if (r === micRow)
@@ -126,10 +147,18 @@ SubViewPage {
 			navRow = Math.max(0, rowCount - 1);
 	}
 	onPlayersChanged: {
-		if (playerIndex >= players.length)
-			playerIndex = 0;
+		if (players.length === 0) {
+			selectedDbusName = "";
+			lastSelectedPlaying = false;
+		} else if (!players.some(p => p.dbusName === selectedDbusName)) {
+			selectedDbusName = players[0].dbusName;
+			lastSelectedPlaying = players[0].isPlaying;
+		}
 	}
-	onSelectedPlayerChanged: syncPosition()
+	onSelectedPlayerChanged: {
+		lastSelectedPlaying = selectedPlayer?.isPlaying ?? false;
+		syncPosition();
+	}
 
 	function pick(i: int, spaceKey: bool): void {
 		if (i === tabsRow || i === seekRow) {
@@ -137,7 +166,7 @@ SubViewPage {
 				selectedPlayer.togglePlaying();
 		} else if (i === transportRow) {
 			triggerTransport(transportCol);
-		} else if (i >= appsStart && i < outputsStart) {
+		} else if (i >= appsStart && i < outRow) {
 			var st = streams[i - appsStart];
 			if (!st)
 				return;
@@ -146,6 +175,8 @@ SubViewPage {
 				p.togglePlaying();
 			else
 				Audio.toggleStreamMute(st);
+		} else if (i === outRow) {
+			Audio.toggleMute();
 		} else if (i >= outputsStart && i < micRow) {
 			var outDev = outputs[i - outputsStart];
 			if (outDev)
@@ -161,12 +192,14 @@ SubViewPage {
 
 	onVisibleChanged: {
 		if (visible) {
-			playerIndex = 0;
+			Audio.refreshDevices();
+			selectedDbusName = players[0]?.dbusName ?? "";
+			lastSelectedPlaying = selectedPlayer?.isPlaying ?? false;
 			transportCol = 1;
 			soundFlick.contentY = 0;
 			syncPosition();
 			Qt.callLater(() => {
-				root.navRow = root.hasPlayers ? root.transportRow : 0;
+				root.navRow = root.hasPlayers ? root.transportRow : root.outRow;
 			});
 		}
 	}
@@ -176,6 +209,20 @@ SubViewPage {
 		ignoreUnknownSignals: true
 		function onPositionChanged() { root.syncPosition(); }
 		function onTrackTitleChanged() { root.syncPosition(); }
+		function onIsPlayingChanged() {
+			var p = root.selectedPlayer;
+			var nowPlaying = p?.isPlaying ?? false;
+			if (root.lastSelectedPlaying && !nowPlaying) {
+				// Follow another actively playing source if one exists; otherwise stay on the
+				// player the user just paused instead of snapping back to an older paused one.
+				var otherPlaying = root.players.find(x => x.isPlaying && x.dbusName !== p?.dbusName);
+				if (otherPlaying) {
+					root.selectPlayer(otherPlaying.dbusName);
+					return;
+				}
+			}
+			root.lastSelectedPlaying = nowPlaying;
+		}
 	}
 
 	Timer {
@@ -205,10 +252,12 @@ SubViewPage {
 				seekTo(livePosition + stepSec * side);
 			} else if (navRow === transportRow) {
 				transportCol = Math.max(0, Math.min(2, transportCol + side));
-			} else if (navRow >= appsStart && navRow < outputsStart) {
+			} else if (navRow >= appsStart && navRow < outRow) {
 				var st = streams[navRow - appsStart];
 				if (st)
 					Audio.setStreamVolume(st, Audio.streamVolume(st) + 2 * side);
+			} else if (navRow === outRow) {
+				Audio.setVolume(Audio.volume + 2 * side);
 			} else if (navRow === micRow) {
 				Audio.setInputVolume(Audio.inputVolume + 2 * side);
 			} else {
@@ -218,7 +267,7 @@ SubViewPage {
 			event.isAutoRepeat || pick(navRow, true);
 		} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
 			event.isAutoRepeat || pick(navRow, false);
-		} else if (key === Qt.Key_O && navRow >= appsStart && navRow < outputsStart) {
+		} else if (key === Qt.Key_O && navRow >= appsStart && navRow < outRow) {
 			if (!event.isAutoRepeat && streams[navRow - appsStart]) {
 				Panels.close("actions");
 				Audio.focusStream(streams[navRow - appsStart]);
@@ -587,8 +636,7 @@ SubViewPage {
 			spacing: 10
 
 			LineIcon {
-				visible: dev.sink
-				name: /head|ear|buds|airpod|sony|wh-|wf-/i.test(dev.modelData?.label ?? "") ? "headphones" : "speaker"
+				name: dev.modelData?.icon || (dev.sink ? "speaker" : "mic")
 				size: 16
 				color: dev.current ? Theme.accentBlue : Theme.textDim
 			}
@@ -746,7 +794,7 @@ SubViewPage {
 											id: pChip
 											required property var modelData
 											required property int index
-											readonly property bool active: index === root.playerIndex
+											readonly property bool active: (modelData?.dbusName ?? "") === (root.selectedPlayer?.dbusName ?? "")
 											readonly property bool playing: modelData?.isPlaying ?? false
 											readonly property string pIcon: Audio.playerIcon(modelData)
 
@@ -812,7 +860,8 @@ SubViewPage {
 												cursorShape: Qt.PointingHandCursor
 												onClicked: {
 													root.navRow = root.tabsRow;
-													root.playerIndex = pChip.index;
+													if (pChip.modelData?.dbusName)
+														root.selectPlayer(pChip.modelData.dbusName);
 												}
 											}
 										}
@@ -1069,6 +1118,22 @@ SubViewPage {
 
 			Heading { text: "OUTPUT" }
 
+			SliderRow {
+				id: outSlider
+				current: root.navRow === root.outRow
+				icon: Audio.icon
+				label: Audio.muted ? "Muted" : Audio.volume + "%"
+				ready: Audio.ready
+				muted: Audio.muted
+				value: Audio.volume
+				iconInteractive: true
+				wheelStep: 2
+				key: "S"
+				onSelectRequested: root.navRow = root.outRow
+				onIconClicked: Audio.toggleMute()
+				onScrubbed: v => Audio.setVolume(v)
+			}
+
 			Repeater {
 				id: outRepeater
 				model: root.outputs
@@ -1087,7 +1152,7 @@ SubViewPage {
 				color: Theme.border
 			}
 
-			Heading { text: "MICROPHONE" }
+			Heading { text: "INPUT" }
 
 			SliderRow {
 				id: micSlider

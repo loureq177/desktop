@@ -4,6 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Services.Mpris
 import Quickshell.Services.Pipewire
 import QtQuick
+import "widgets"
 
 // The default output and input. Their `audio` holds the volume (0..1) and
 // mute, with real values once the node is `ready`.
@@ -25,17 +26,9 @@ Singleton {
 	readonly property string icon: muted ? "volume-x" : volume <= 1 ? "volume" : volume <= 50 ? "volume-1" : "volume-2"
 	// How loud the microphone is while dictating, 0..1: from a quiet room (-30 dB) to -6 dB.
 	// Quickshell's peak is the sample's cube root, 0.32 and 0.8 here.
-	readonly property real micLevel: {
-		var p = micPeak?.peak;
-		return isFinite(p) ? Math.max(0, Math.min(1, (p - 0.32) / 0.48)) : 0;
-	}
+	readonly property real micLevel: micPeak && isFinite(micPeak.peak) ? Math.max(0, Math.min(1, (micPeak.peak - 0.32) / 0.48)) : 0
 	// Live output level while non-system audio plays, 0..1.
-	readonly property real outputLevel: {
-		if (!playing || muted)
-			return 0;
-		var p = sinkPeak?.peak;
-		return isFinite(p) ? Math.max(0, Math.min(1, (p - 0.08) / 0.72)) : 0;
-	}
+	readonly property real outputLevel: playing && !muted && sinkPeak && isFinite(sinkPeak.peak) ? Math.max(0, Math.min(1, (sinkPeak.peak - 0.08) / 0.72)) : 0
 	// Tracks whether non-silent audio is actively reaching the sink (clears ~280 ms after pause
 	// instead of waiting 4-5 s for browsers/Spotify to cork their PipeWire stream).
 	property bool sinkAudible: false
@@ -114,7 +107,7 @@ Singleton {
 
 	// The output or the input, by the node's id.
 	function choose(id: int): void {
-		var node = Pipewire.nodes.values.find(n => n.id === id);
+		var node = (Pipewire.nodes.values ?? []).find(n => n.id === id);
 		if (!node)
 			return;
 		if (node.isSink)
@@ -124,7 +117,7 @@ Singleton {
 	}
 
 	// Active playback client streams (Spotify, browsers, games, ...), excluding UI sounds & recording loopbacks.
-	readonly property var streams: Pipewire.nodes.values.filter(n => {
+	readonly property var streams: (Pipewire.nodes.values ?? []).filter(n => {
 		if (!n.audio || !n.isStream || !n.isSink)
 			return false;
 		var props = n.properties ?? ({});
@@ -145,7 +138,7 @@ Singleton {
 		var ids = {};
 		for (var s of root.streams)
 			ids[s.id] = true;
-		return Pipewire.links.values.filter(l => l.source && ids[l.source.id] && l.target?.name !== "record_mix");
+		return (Pipewire.links.values ?? []).filter(l => l.source && ids[l.source.id] && l.target?.name !== "record_mix");
 	}
 
 	// Non-system playback streams with an Active PipeWire link and not per-app muted.
@@ -158,10 +151,27 @@ Singleton {
 		return root.streams.filter(n => activeIds[n.id] && !(n.audio?.muted ?? false));
 	}
 
-	// All MPRIS players (excluding playerctld), with actively playing ones first.
+	// Recency counter per MPRIS dbusName so pausing a player preserves MRU order instead of
+	// snapping back to alphabetical order.
+	property var playerLastActive: ({})
+	property int playerSeq: 0
+
+	function touchPlayer(dbusName: string): void {
+		if (!dbusName)
+			return;
+		playerSeq += 1;
+		var next = Object.assign({}, playerLastActive);
+		next[dbusName] = playerSeq;
+		playerLastActive = next;
+	}
+
+	// All active/usable MPRIS players (excluding playerctld and idle empty browser shells
+	// with PlaybackStatus=Stopped, CanPlay=false, and no track title), playing first, then MRU.
 	readonly property var mprisPlayers: (Mpris.players.values ?? [])
-		.filter(p => p && !String(p.dbusName || "").endsWith(".playerctld"))
+		.filter(p => p && !String(p.dbusName || "").endsWith(".playerctld")
+			&& (p.isPlaying || p.canPlay || String(p.trackTitle || "").trim() !== ""))
 		.sort((a, b) => (b.isPlaying ? 1 : 0) - (a.isPlaying ? 1 : 0)
+			|| (root.playerLastActive[b.dbusName] ?? 0) - (root.playerLastActive[a.dbusName] ?? 0)
 			|| String(a.identity || "").localeCompare(String(b.identity || "")))
 
 	// Playback streams truly producing sound right now: combines PipeWire Active links with
@@ -349,9 +359,83 @@ Singleton {
 			node.audio.muted = !node.audio.muted;
 	}
 
-	// What can be chosen: { label, value }.
+	// PipeWire port availability & universal icon metadata (active port type, form-factor, USB UAC).
+	property var deviceMeta: ({})
+	readonly property string deviceNodesKey: (Pipewire.nodes.values ?? [])
+		.filter(n => n.audio && !n.isStream && n.name !== "record_mix")
+		.map(n => n.id + ":" + n.name)
+		.sort()
+		.join("|")
+
+	onDeviceNodesKeyChanged: {
+		if (deviceNodesKey !== "")
+			deviceMetaTimer.restart();
+	}
+	Component.onCompleted: refreshDevices()
+
+	function refreshDevices(): void {
+		deviceMetaProc.run(["python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/audio-devices.py"]);
+	}
+
+	Timer {
+		id: deviceMetaTimer
+		interval: 150
+		onTriggered: root.refreshDevices()
+	}
+
+	CommandRunner {
+		id: deviceMetaProc
+		mode: "replace"
+		onFinished: (code, out) => {
+			if (code !== 0 || out.trim() === "")
+				return;
+			try {
+				var parsed = JSON.parse(out);
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+					root.deviceMeta = parsed;
+			} catch (e) {}
+		}
+	}
+
+	// Track MPRIS playback transitions so MRU ordering stays accurate even while Sound is closed.
+	Variants {
+		model: Mpris.players.values
+
+		QtObject {
+			required property var modelData
+			readonly property bool playing: modelData?.isPlaying ?? false
+			onPlayingChanged: {
+				if (modelData?.dbusName)
+					root.touchPlayer(modelData.dbusName);
+			}
+			Component.onCompleted: {
+				if (modelData?.isPlaying && modelData?.dbusName)
+					root.touchPlayer(modelData.dbusName);
+			}
+		}
+	}
+
+	// What can be chosen: { label, value, icon }. Hides devices whose active port is explicitly
+	// unplugged ("not available"), unless currently selected as the default sink/source.
 	function devices(sinks: bool): var {
-		return Pipewire.nodes.values.filter(n => n.audio && !n.isStream && n.isSink === sinks && n.name !== "record_mix").map(n => ({ label: n.description || n.nickname || n.name, value: n.id }));
+		var currentId = sinks ? root.sink?.id : root.source?.id;
+		return (Pipewire.nodes.values ?? [])
+			.filter(n => {
+				if (!n.audio || n.isStream || n.isSink !== sinks || n.name === "record_mix")
+					return false;
+				if (n.id === currentId)
+					return true;
+				var meta = root.deviceMeta[n.name];
+				return !meta || meta.available !== false;
+			})
+			.map(n => {
+				var meta = root.deviceMeta[n.name];
+				return {
+					label: n.description || n.nickname || n.name,
+					value: n.id,
+					icon: meta?.icon || (sinks ? "speaker" : "mic")
+				};
+			});
 	}
 
 	PwObjectTracker {
