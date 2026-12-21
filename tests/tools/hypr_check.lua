@@ -205,7 +205,11 @@ local function make_fake_hl(init)
 			end
 			return nil
 		end,
-		get_workspaces = function() return f.workspaces end,
+		get_workspaces = function()
+			local out = {}
+			for i, ws in ipairs(f.workspaces) do out[i] = ws end
+			return out
+		end,
 		get_workspace = function(id)
 			for _, ws in ipairs(f.workspaces) do
 				if ws.id == id then return ws end
@@ -262,6 +266,9 @@ local function make_fake_hl(init)
 					end
 				end
 			elseif cmd.kind == "focus" then
+				if a.direction == nil and a.monitor == nil and a.workspace == nil and a.window == nil and not a.urgent_or_last and not a.last then
+					error("hl.focus: unrecognized arguments (all selectors nil)")
+				end
 				table.insert(f.focus_calls, a)
 				if a.workspace then
 					for _, ws in ipairs(f.workspaces) do
@@ -416,6 +423,115 @@ do
 	eng.wake(false, false)
 	if eng.is_parked() ~= nil or fake.dpms["eDP-1"] ~= "on" then
 		die("wake(false, false) did not unpark eDP-1 and turn DPMS back on")
+	end
+end
+
+-- 3b. Lid close and orphan adoption survive Hyprland expiring empty workspaces mid-loop
+--     (expired HL.Workspace userdata returns nil for every field, including special/windows/id)
+--     and synchronous workspace.move_to_monitor -> compact() re-entry.
+do
+	local function wrap_ws(data)
+		return setmetatable({ _data = data, _expired = false }, {
+			__index = function(self, k)
+				if self._expired then return nil end
+				return self._data[k]
+			end,
+			__newindex = function(self, k, v)
+				if k == "_expired" then rawset(self, k, v) else self._data[k] = v end
+			end,
+		})
+	end
+	local function expire_empty(fake_hl, ws)
+		if ws and ws._data and ws._data.windows == 0 then
+			ws._expired = true
+			for i, item in ipairs(fake_hl.workspaces) do
+				if item == ws then
+					table.remove(fake_hl.workspaces, i)
+					break
+				end
+			end
+		end
+	end
+
+	-- Case A: eDP-1 has 2 occupied workspaces; DP-5 has an empty workspace that expires
+	--         when the first workspace moves onto DP-5, and move_to_monitor fires compact().
+	local ws_edp1 = wrap_ws({ id = 1, name = "1", windows = 1, special = false })
+	local ws_dp5_empty = wrap_ws({ id = 2, name = "2", windows = 0, special = false })
+	local ws_dp6 = wrap_ws({ id = 3, name = "3", windows = 1, special = false })
+	local ws_edp2 = wrap_ws({ id = 4, name = "4", windows = 1, special = false })
+	local ws_edp_ghost = wrap_ws({ id = 5, name = "5", windows = 0, special = false })
+	local edp = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = true, active_workspace = ws_edp1 }
+	local dp5 = { id = 1, name = "DP-5", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = false, active_workspace = ws_dp5_empty }
+	local dp6 = { id = 2, name = "DP-6", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = false, active_workspace = ws_dp6 }
+	ws_edp1.monitor, ws_dp5_empty.monitor, ws_dp6.monitor, ws_edp2.monitor, ws_edp_ghost.monitor = edp, dp5, dp6, edp, edp
+	local eng_a
+	local fake_a
+	local ghost_added = false
+	fake_a = make_fake_hl({
+		monitors = { edp, dp5, dp6 },
+		workspaces = { ws_edp1, ws_dp5_empty, ws_dp6, ws_edp2 },
+		active_ws = ws_edp1,
+		on_ws_move = function(moved_ws, target_m)
+			if target_m == dp5 and moved_ws ~= ws_dp5_empty then
+				expire_empty(fake_a, ws_dp5_empty)
+			end
+			if not ghost_added then
+				ghost_added = true
+				table.insert(fake_a.workspaces, ws_edp_ghost)
+			end
+			if eng_a then eng_a.compact() end
+		end,
+	})
+	eng_a = ws_mod.create({ hl = fake_a.hl, machine = { laptop = { output = "eDP-1" }, monitors = {} } })
+	eng_a.place(true)
+	if ws_edp1.monitor ~= dp5 or ws_edp2.monitor ~= dp5 then
+		die("place(true) did not move both occupied eDP-1 workspaces to DP-5 when DP-5's empty workspace expired")
+	end
+	if ws_edp_ghost.id ~= eng_a.PARKED_WS or fake_a.dpms["eDP-1"] ~= "off" then
+		die("place(true) did not finish parking eDP-1 ghost workspace and turning DPMS off")
+	end
+
+	-- Case B: DP-5 was focused on an empty workspace (`prev_ws`) that expires during lid close.
+	local ws_b_prev = wrap_ws({ id = 1, name = "1", windows = 0, special = false })
+	local ws_b_edp = wrap_ws({ id = 2, name = "2", windows = 1, special = false })
+	local edp_b = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = false, active_workspace = ws_b_edp }
+	local dp5_b = { id = 1, name = "DP-5", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = true, active_workspace = ws_b_prev }
+	ws_b_prev.monitor, ws_b_edp.monitor = dp5_b, edp_b
+	local fake_b
+	fake_b = make_fake_hl({
+		monitors = { edp_b, dp5_b },
+		workspaces = { ws_b_prev, ws_b_edp },
+		active_ws = ws_b_prev,
+		on_ws_move = function()
+			expire_empty(fake_b, ws_b_prev)
+		end,
+	})
+	local eng_b = ws_mod.create({ hl = fake_b.hl, machine = { laptop = { output = "eDP-1" }, monitors = {} } })
+	eng_b.place(true)
+	if ws_b_edp.monitor ~= dp5_b or fake_b.dpms["eDP-1"] ~= "off" then
+		die("place(true) failed when focused external empty prev_ws expired")
+	end
+
+	-- Case C: adopt_orphans() skips target's empty workspace if it expires mid-loop.
+	local ws_c_orphan = wrap_ws({ id = 3, name = "3", windows = 1, special = false })
+	local ws_c_empty = wrap_ws({ id = 1, name = "1", windows = 0, special = false })
+	local mon_c = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, focused = true, active_workspace = ws_c_empty }
+	ws_c_empty.monitor = mon_c
+	local fake_c
+	fake_c = make_fake_hl({
+		monitors = { mon_c },
+		workspaces = { ws_c_orphan, ws_c_empty },
+		active_ws = ws_c_empty,
+		on_ws_move = function()
+			expire_empty(fake_c, ws_c_empty)
+		end,
+	})
+	local eng_c = ws_mod.create({ hl = fake_c.hl })
+	eng_c.adopt_orphans()
+	for _, cmd in ipairs(fake_c.dispatches) do
+		if cmd.kind == "workspace.move" and cmd.args[1].workspace == nil then
+			die("adopt_orphans() dispatched workspace.move with nil workspace for expired empty workspace")
+		end
 	end
 end
 

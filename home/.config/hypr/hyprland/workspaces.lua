@@ -359,7 +359,7 @@ function M.create(env)
 			end
 		end
 		local first, second = own[1], own[2]
-		local by_id = current ~= nil and first ~= nil and first.id == current.id and first.windows > 0
+		local by_id = current ~= nil and first ~= nil and first.id == current.id and (first.windows or 0) > 0
 		if by_id then
 			local room = false
 			for id = 1, first.id - 1 do
@@ -408,7 +408,7 @@ function M.create(env)
 		local reserve_before = current ~= nil
 			and own_first ~= nil
 			and own_first.id == current.id
-			and own_first.windows > 0
+			and (own_first.windows or 0) > 0
 			and own_first
 			or nil
 		local next_id, moves, used = 1, {}, taken_ids()
@@ -482,13 +482,33 @@ function M.create(env)
 		if target == nil then
 			return false
 		end
-		local adopted = false
+		-- Snapshot candidates before dispatching: moving a workspace onto `target` can destroy
+		-- `target`'s previous empty workspace synchronously, expiring its userdata mid-iteration.
+		local orphans = {}
 		for _, ws in ipairs(api.get_workspaces()) do
-			if not ws.special and ws.id ~= PARKED_WS and (ws.monitor == nil or by_name[ws.monitor.name] == nil) then
-				api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = target.name }))
+			if
+				ws.id ~= nil
+				and not ws.special
+				and ws.id ~= PARKED_WS
+				and (ws.monitor == nil or by_name[ws.monitor.name] == nil)
+			then
+				table.insert(orphans, ws)
+			end
+		end
+		if orphans[1] == nil then
+			return false
+		end
+		local prev_syncing = syncing
+		syncing = true
+		local adopted = false
+		for _, ws in ipairs(orphans) do
+			local id = ws.id
+			if id ~= nil then
+				api.dispatch(api.dsp.workspace.move({ workspace = id, monitor = target.name }))
 				adopted = true
 			end
 		end
+		syncing = prev_syncing
 		return adopted
 	end
 
@@ -524,16 +544,34 @@ function M.create(env)
 			local target_ws = target.active_workspace
 			local prev_ws = not p.focused and api.get_active_workspace() or nil
 			local prev_win = not p.focused and api.get_active_window() or nil
+			-- Collect before dispatching: moving onto `target` destroys `target`'s previous empty
+			-- workspace synchronously, making its userdata expire (every field reads as nil).
+			local to_move = {}
 			for _, ws in ipairs(api.get_workspaces()) do
-				if not ws.special and ws.windows > 0 and ws.monitor ~= nil and ws.monitor.name == p.name then
-					api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = target.name }))
+				if
+					ws.id ~= nil
+					and not ws.special
+					and (ws.windows or 0) > 0
+					and ws.monitor ~= nil
+					and ws.monitor.name == p.name
+				then
+					table.insert(to_move, ws)
+				end
+			end
+			local prev_syncing = syncing
+			syncing = true
+			for _, ws in ipairs(to_move) do
+				local id = ws.id
+				if id ~= nil then
+					api.dispatch(api.dsp.workspace.move({ workspace = id, monitor = target.name }))
 					moved = true
 				end
 			end
 			-- Park the closed panel's leftover empty workspace out of the 1..N range.
 			for _, ws in ipairs(api.get_workspaces()) do
 				if
-					not ws.special
+					ws.id ~= nil
+					and not ws.special
 					and ws.windows == 0
 					and ws.monitor ~= nil
 					and ws.monitor.name == p.name
@@ -545,16 +583,17 @@ function M.create(env)
 				end
 			end
 			-- Moving workspaces onto target activates them there; restore what the user was viewing.
-			if moved and target_ws ~= nil and not target_ws.special and (target_ws.windows or 0) > 0 then
+			if moved and target_ws ~= nil and target_ws.id ~= nil and not target_ws.special and (target_ws.windows or 0) > 0 then
 				api.dispatch(api.dsp.focus({ workspace = target_ws.id }))
 			end
-			if prev_win ~= nil then
+			if prev_win ~= nil and prev_win.address ~= nil then
 				api.dispatch(api.dsp.focus({ window = prev_win }))
-			elseif prev_ws ~= nil and not prev_ws.special then
+			elseif prev_ws ~= nil and prev_ws.id ~= nil and not prev_ws.special then
 				api.dispatch(api.dsp.focus({ workspace = prev_ws.id }))
 			elseif p.focused then
 				api.dispatch(api.dsp.focus({ monitor = target.name }))
 			end
+			syncing = prev_syncing
 		end
 		dpms(closed and "off" or "on", p.name)
 		if parked ~= was_parked or moved then
@@ -671,20 +710,27 @@ function M.create(env)
 			return
 		end
 		local active = api.get_active_window()
+		local prev_syncing = syncing
+		syncing = true
 		for i, name in ipairs(empty) do
 			local shown
 			while spare[1] ~= nil and (shown == nil or i == #empty) do
 				local w = table.remove(spare, 1)
-				shown = shown or w
-				api.dispatch(api.dsp.workspace.move({ workspace = w.workspace.id, monitor = name }))
+				local ws = w.workspace
+				if ws ~= nil and ws.id ~= nil then
+					shown = shown or w
+					api.dispatch(api.dsp.workspace.move({ workspace = ws.id, monitor = name }))
+				end
 			end
-			if shown ~= nil then
-				api.dispatch(api.dsp.focus({ workspace = shown.workspace.id }))
+			local shown_ws = shown and shown.workspace or nil
+			if shown_ws ~= nil and shown_ws.id ~= nil then
+				api.dispatch(api.dsp.focus({ workspace = shown_ws.id }))
 			end
 		end
-		if active ~= nil then
+		if active ~= nil and active.address ~= nil then
 			api.dispatch(api.dsp.focus({ window = active }))
 		end
+		syncing = prev_syncing
 		S.compact()
 	end
 
@@ -1033,7 +1079,7 @@ function M.create(env)
 		end
 		local beside = own[i + (dir == "left" and -1 or 1)]
 		local id = beside and beside.id
-		if id == nil and current.windows > 1 then
+		if id == nil and (current.windows or 0) > 1 then
 			if dir == "left" then
 				id = new_first(workspaces, own[1].id)
 			else
