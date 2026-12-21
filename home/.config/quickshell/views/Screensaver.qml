@@ -103,22 +103,9 @@ PanelWindow {
 			fragmentShader: Qt.resolvedUrl("../shaders/screensaver.frag.qsb")
 		}
 
-		// Minimal borderless clock fixed in the bottom-left corner.
-		StyledText {
-			id: hud
+		// Minimal borderless date & clock shared with LockScreen.qml on the same pixel grid.
+		CornerClock {
 			visible: Prefs.values.screensaverClock
-			anchors.left: parent.left
-			anchors.bottom: parent.bottom
-			anchors.leftMargin: 56
-			anchors.bottomMargin: 44
-			text: Qt.formatTime(Panels.now, "HH:mm")
-			font.family: Theme.fontMono
-			font.pixelSize: 96
-			font.bold: true
-			tabular: true
-			color: Theme.alpha(Theme.textStrong, 0.90)
-			style: Text.Outline
-			styleColor: Theme.alpha(Theme.bgDeep, 0.72)
 		}
 
 		MouseArea {

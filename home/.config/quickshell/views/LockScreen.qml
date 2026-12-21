@@ -9,9 +9,8 @@ import QtQuick.Effects
 import QtQuick.Shapes
 
 // Asymmetric monospace Wayland ext-session-lock-v1 lock screen:
-// bottom-left monospace clock & date (paired with Screensaver.qml), quiet bottom-right
-// lock indicator, choreographed lock/unlock depth transitions, and a fixed-width frosted
-// Squircle blooming dead-center on typing with big 13 px spring-animated dots.
+// bottom-left shared CornerClock (paired with Screensaver.qml), choreographed lock/unlock
+// depth transitions, and a freely expanding frosted Squircle blooming dead-center on typing.
 Scope {
 	id: root
 
@@ -256,7 +255,7 @@ Scope {
 
 	Timer {
 		id: pruneDots
-		interval: 220
+		interval: 260
 		onTriggered: {
 			for (var i = dotModel.count - 1; i >= 0; i--) {
 				if (dotModel.get(i).leaving)
@@ -597,92 +596,53 @@ Scope {
 					onPressed: stage.forceActiveFocus()
 				}
 
-				// Bottom-left monospace clock & date (paired with Screensaver.qml's corner-pinned HUD).
-				Column {
+				// Bottom-left monospace clock & date (shared with Screensaver.qml on the same pixel grid).
+				CornerClock {
 					id: cornerClock
-					anchors.left: parent.left
-					anchors.bottom: parent.bottom
-					anchors.leftMargin: 60
-					anchors.bottomMargin: 46
-					spacing: 2
 					opacity: root.uiFade * (1.0 - 0.18 * stage.inputReveal)
 					transform: Translate {
 						y: Math.round((1 - root.uiFade) * (root.unlocking ? 18 : 24))
 					}
-
-					StyledText {
-						text: Panels.now.toLocaleDateString(Qt.locale(), "dddd, d MMMM")
-						font.family: Theme.fontMono
-						font.pixelSize: Theme.fontSize
-						color: Theme.alpha(Theme.textMain, 0.82)
-						layer.enabled: true
-						layer.effect: Halo {}
-					}
-
-					StyledText {
-						text: Qt.formatTime(Panels.now, "HH:mm")
-						font.family: Theme.fontMono
-						font.pixelSize: 88
-						font.bold: true
-						tabular: true
-						color: Theme.textStrong
-						layer.enabled: true
-						layer.effect: Halo {}
-					}
 				}
 
-				// Bottom-right quiet lock emblem (and Caps Lock notice at rest).
-				Row {
+				// Quiet bottom-right Caps Lock notice at rest (hidden unless Caps Lock is on).
+				StyledText {
 					anchors.right: parent.right
 					anchors.bottom: parent.bottom
 					anchors.rightMargin: 60
 					anchors.bottomMargin: 56
-					spacing: 10
+					visible: root.capsLock && !root.inputOpen
+					text: "Caps Lock"
+					font.family: Theme.fontMono
+					font.pixelSize: Theme.fontSizeSmall
+					color: Theme.warning
 					opacity: root.uiFade * (1.0 - 0.5 * stage.inputReveal)
+					layer.enabled: visible
+					layer.effect: Halo {}
 					transform: Translate {
 						y: Math.round((1 - root.uiFade) * 16)
 					}
-
-					StyledText {
-						anchors.verticalCenter: parent.verticalCenter
-						visible: root.capsLock && !root.inputOpen
-						text: "Caps Lock"
-						font.family: Theme.fontMono
-						font.pixelSize: Theme.fontSizeSmall
-						color: Theme.warning
-						layer.enabled: visible
-						layer.effect: Halo {}
-					}
-
-					Item {
-						width: 40
-						height: 40
-
-						Squircle {
-							anchors.fill: parent
-							radius: 20
-							color: Theme.alpha(Theme.bgMain, 0.52)
-							borderColor: root.capsLock ? Theme.tintBorder(Theme.warning) : Theme.alpha(Theme.textMain, 0.14)
-							borderWidth: 1
-						}
-
-						LineIcon {
-							anchors.centerIn: parent
-							name: "lock"
-							size: 17
-							color: root.capsLock ? Theme.warning : Theme.textStrong
-							opacity: 0.85
-						}
-					}
 				}
 
-				// Fixed-width centered frosted Squircle blooming cleanly on typing:
-				// constant inner width guarantees 100% glitch-free horizontal dot gliding.
+				// Freely expanding centered frosted Squircle blooming cleanly on typing:
+				// dots stay at a fixed size & stride, positioned relative to the pill center
+				// so width expansion and horizontal dot gliding never interfere.
 				Item {
 					id: fieldWrap
 					anchors.centerIn: parent
-					width: 336
-					height: 56
+
+					readonly property real dotSize: 16
+					readonly property real dotStride: 23
+					readonly property real padX: 28
+					readonly property real minWidth: 180
+					readonly property real maxWidth: Math.max(minWidth, surface.width - 96)
+					readonly property real dotSpan: root.activeDots > 0
+						? dotSize + (root.activeDots - 1) * dotStride
+						: 0
+					readonly property real targetWidth: Math.min(maxWidth, Math.max(minWidth, dotSpan + padX * 2))
+
+					width: targetWidth
+					height: 58
 					visible: opacity > 0.005
 					opacity: stage.inputReveal * root.uiFade
 					scale: (root.unlocking
@@ -691,6 +651,14 @@ Scope {
 					transform: Translate {
 						x: root.shakeX
 						y: Math.round((1 - stage.inputReveal) * 14)
+					}
+
+					Behavior on width {
+						NumberAnimation {
+							duration: Math.round(Theme.animNormal * 0.85)
+							easing.type: Easing.BezierSpline
+							easing.bezierCurve: Theme.easeOutQuint
+						}
 					}
 
 					RectangularShadow {
@@ -726,99 +694,100 @@ Scope {
 						endColor: stage.ringEnd
 					}
 
-					// Constant-width dot stage: big 13 px dots, smooth spring enter, glide on easeOutQuint,
-					// calm dim while checking (no wave), clean shrink on backspace/error.
+					// Center-anchored dot stage: fixed 16 px dots, 23 px stride, relaxed spring enter,
+					// easeOutQuint glide, calm dim while checking, clean shrink on backspace/error.
 					Item {
 						id: dotField
 						anchors.fill: parent
-						anchors.leftMargin: 24
-						anchors.rightMargin: 24
+						anchors.leftMargin: 8
+						anchors.rightMargin: 8
 						clip: true
 						opacity: root.checking ? 0.52 : 1.0
 
 						Behavior on opacity { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
 
-						readonly property real dotSize: root.activeDots > 18 ? 9.5 : root.activeDots > 12 ? 11 : 13
-						readonly property real stride: root.activeDots <= 1 ? 0
-							: Math.min(24, (width - dotSize) / Math.max(1, root.activeDots - 1))
-						readonly property real span: root.activeDots > 0
-							? dotSize + (root.activeDots - 1) * stride
-							: 0
+						readonly property real innerMax: Math.max(fieldWrap.dotSize, fieldWrap.maxWidth - fieldWrap.padX * 2)
+						readonly property real overflowShift: Math.max(0, fieldWrap.dotSpan - innerMax)
 
-						Repeater {
-							model: dotModel
+						Item {
+							id: dotCenter
+							anchors.centerIn: parent
 
-							delegate: Item {
-								id: dotItem
+							Repeater {
+								model: dotModel
 
-								required property int slot
-								required property bool leaving
+								delegate: Item {
+									id: dotItem
 
-								property bool placed: false
-								property real popScale: 0.2
-								property real popOpacity: 0
-								property real tintFlash: 1.0
+									required property int slot
+									required property bool leaving
 
-								readonly property real targetX: (dotField.width - dotField.span) / 2 + slot * dotField.stride
-								readonly property color baseColor: root.unlocking ? Theme.accentGreen
-									: root.errorPulse ? Theme.critical
-									: Qt.tint(Theme.textStrong, Theme.alpha(slot % 2 === 0 ? Theme.accentBlue : Theme.accentPurple, tintFlash * 0.6))
+									property bool placed: false
+									property real popScale: 0.2
+									property real popOpacity: 0
+									property real tintFlash: 1.0
 
-								width: dotField.dotSize
-								height: dotField.dotSize
-								y: (dotField.height - height) / 2
-								opacity: popOpacity
-								scale: popScale
+									readonly property real targetX: -fieldWrap.dotSpan / 2 - dotField.overflowShift / 2 + slot * fieldWrap.dotStride
+									readonly property color baseColor: root.unlocking ? Theme.accentGreen
+										: root.errorPulse ? Theme.critical
+										: Qt.tint(Theme.textStrong, Theme.alpha(slot % 2 === 0 ? Theme.accentBlue : Theme.accentPurple, tintFlash * 0.6))
 
-								Component.onCompleted: {
-									x = targetX;
-									placed = true;
-									enterAnim.start();
-								}
+									width: fieldWrap.dotSize
+									height: fieldWrap.dotSize
+									y: -height / 2
+									opacity: popOpacity
+									scale: popScale
 
-								onTargetXChanged: {
-									if (placed && !leaving)
+									Component.onCompleted: {
 										x = targetX;
-								}
-
-								onLeavingChanged: {
-									if (leaving) {
-										enterAnim.stop();
-										leaveAnim.start();
+										placed = true;
+										enterAnim.start();
 									}
-								}
 
-								Behavior on x {
-									enabled: dotItem.placed && !dotItem.leaving
-									NumberAnimation {
-										duration: Theme.animFast
-										easing.type: Easing.BezierSpline
-										easing.bezierCurve: Theme.easeOutQuint
+									onTargetXChanged: {
+										if (placed && !leaving)
+											x = targetX;
 									}
-								}
 
-								ParallelAnimation {
-									id: enterAnim
-									NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 110; easing.type: Easing.OutCubic }
-									NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 240; easing.type: Easing.OutCubic }
-									SequentialAnimation {
-										NumberAnimation { target: dotItem; property: "popScale"; to: 1.18; duration: 95; easing.type: Easing.OutCubic }
-										NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 120; easing.type: Easing.OutQuad }
+									onLeavingChanged: {
+										if (leaving) {
+											enterAnim.stop();
+											leaveAnim.start();
+										}
 									}
-								}
 
-								ParallelAnimation {
-									id: leaveAnim
-									NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 120; easing.type: Easing.InCubic }
-									NumberAnimation { target: dotItem; property: "popScale"; to: 0.2; duration: 120; easing.type: Easing.InCubic }
-								}
+									Behavior on x {
+										enabled: dotItem.placed && !dotItem.leaving
+										NumberAnimation {
+											duration: Math.round(Theme.animNormal * 0.85)
+											easing.type: Easing.BezierSpline
+											easing.bezierCurve: Theme.easeOutQuint
+										}
+									}
 
-								Rectangle {
-									anchors.fill: parent
-									radius: width / 2
-									color: dotItem.baseColor
+									ParallelAnimation {
+										id: enterAnim
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 1; duration: 200; easing.type: Easing.OutCubic }
+										NumberAnimation { target: dotItem; property: "tintFlash"; to: 0; duration: 380; easing.type: Easing.OutCubic }
+										SequentialAnimation {
+											NumberAnimation { target: dotItem; property: "popScale"; to: 1.16; duration: 175; easing.type: Easing.OutCubic }
+											NumberAnimation { target: dotItem; property: "popScale"; to: 1.0; duration: 185; easing.type: Easing.OutQuad }
+										}
+									}
 
-									Behavior on color { ColorAnimation { duration: 100 } }
+									ParallelAnimation {
+										id: leaveAnim
+										NumberAnimation { target: dotItem; property: "popOpacity"; to: 0; duration: 160; easing.type: Easing.InCubic }
+										NumberAnimation { target: dotItem; property: "popScale"; to: 0.2; duration: 160; easing.type: Easing.InCubic }
+									}
+
+									Rectangle {
+										anchors.fill: parent
+										radius: width / 2
+										color: dotItem.baseColor
+
+										Behavior on color { ColorAnimation { duration: 120 } }
+									}
 								}
 							}
 						}
@@ -829,8 +798,8 @@ Scope {
 				Item {
 					id: statusBox
 					anchors.horizontalCenter: parent.horizontalCenter
-					y: Math.round(surface.height / 2 + 42)
-					width: 336
+					y: Math.round(surface.height / 2 + 43)
+					width: Math.min(480, surface.width - 96)
 					height: 24
 					opacity: root.uiFade
 
