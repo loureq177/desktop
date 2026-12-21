@@ -168,6 +168,7 @@ while IFS= read -r unit; do
 done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket,path} 2>/dev/null | sort)
 # Shipped by their packages, configured here; the session starts them.
 systemctl --user enable hypridle.service 2>/dev/null || _log_warn "Failed to enable hypridle.service."
+systemctl --user enable hyprpolkitagent.service 2>/dev/null || _log_warn "Failed to enable hyprpolkitagent.service."
 systemctl --user enable app-com.mitchellh.ghostty.service 2>/dev/null || _log_warn "Failed to enable Ghostty's service."
 # Balanced stays balanced on battery: quicker starts, for some 0.6 W.
 powerprofilesctl configure-battery-aware --disable 2>/dev/null || true

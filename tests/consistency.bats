@@ -96,7 +96,7 @@ UNITS="home/.config/systemd/user"
 
 @test "install/user.sh enables external units that the package lists install" {
     local pkg
-    for pkg in hypridle hyprsunset; do
+    for pkg in hypridle hyprpolkitagent hyprsunset; do
         grep -q "enable $pkg.service" "$REPO/install/user.sh" || fail "install/user.sh does not enable $pkg.service"
         grep -qx "$pkg" "$REPO/packages.txt" || fail "packages.txt does not install $pkg"
     done
