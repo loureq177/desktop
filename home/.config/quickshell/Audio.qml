@@ -175,14 +175,31 @@ Singleton {
 	}
 	readonly property bool playing: playingStreams.length > 0
 
-	// Primary playing stream's resolved app icon for the bar's mini source badge.
-	readonly property string primaryStreamIcon: {
-		for (var s of playingStreams) {
-			var ic = streamIcon(s);
-			if (ic !== "")
-				return ic;
-		}
-		return "";
+	// Mini icons for every actively playing stream (up to 3) so concurrent sources show multiple icons.
+	readonly property var playingIcons: playingStreams.slice(0, 3).map(s => ({
+		id: s.id,
+		icon: streamIcon(s)
+	}))
+
+	function playerIcon(player: var): string {
+		if (!player)
+			return "";
+		var de = String(player.desktopEntry || "").toLowerCase();
+		var id = String(player.identity || "").toLowerCase();
+		var entry = (DesktopEntries.applications.values ?? []).find(e => {
+			var eid = (e.id || "").toLowerCase();
+			var name = (e.name || "").toLowerCase();
+			return (de !== "" && (eid === de || eid.endsWith("." + de)))
+				|| (id !== "" && (name === id || eid === id || eid.endsWith("." + id)));
+		});
+		if (entry?.icon)
+			return Commands.iconSource(entry.icon);
+		var sp = Prefs.specials.find(s => {
+			var p = String(s.player || "").toLowerCase();
+			var t = String(s.title || "").toLowerCase();
+			return (p !== "" && (id.includes(p) || de.includes(p))) || (t !== "" && t === id);
+		});
+		return sp?.appIcon ? Commands.iconSource(sp.appIcon) : "";
 	}
 
 	// Sibling streams belonging to the same app (handles multi-tab browsers & helper PIDs).

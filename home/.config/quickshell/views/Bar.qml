@@ -995,12 +995,12 @@ PanelWindow {
 				}
 			}
 
-			// Active non-system audio: mini source app icon + reactive green 3-bar equalizer (no text).
+			// Active non-system audio: mini source app icon(s) + wider 5-bar reactive green equalizer.
 			// Left-click opens the unified Sound & Media menu; right-click plays/pauses (or mutes).
 			Pill {
 				id: audioPill
 				readonly property bool soundOpen: Panels.active === "actions" && Panels.mode === "sound"
-				readonly property string srcIcon: Audio.primaryStreamIcon
+				readonly property int extraSources: Math.max(0, Audio.playingStreams.length - Audio.playingIcons.length)
 				property real idlePhase: 0
 
 				shown: Prefs.values.barAudio && Audio.playing
@@ -1017,7 +1017,7 @@ PanelWindow {
 					running: audioPill.shown && !Audio.muted
 					from: 0
 					to: Math.PI * 2
-					duration: 1400
+					duration: 1350
 					loops: Animation.Infinite
 				}
 
@@ -1025,20 +1025,47 @@ PanelWindow {
 					anchors.verticalCenter: parent.verticalCenter
 					spacing: 6
 
-					IconImage {
+					Row {
 						anchors.verticalCenter: parent.verticalCenter
-						visible: audioPill.srcIcon !== ""
-						implicitSize: 15
-						source: audioPill.srcIcon
-						asynchronous: true
-					}
+						spacing: 4
 
-					LineIcon {
-						anchors.verticalCenter: parent.verticalCenter
-						visible: audioPill.srcIcon === ""
-						name: "music"
-						size: 14
-						color: audioPill.textColor
+						Repeater {
+							model: Audio.playingIcons
+
+							delegate: Item {
+								id: srcBadge
+								required property var modelData
+								anchors.verticalCenter: parent.verticalCenter
+								width: 15
+								height: 15
+
+								IconImage {
+									anchors.centerIn: parent
+									visible: srcBadge.modelData.icon !== ""
+									implicitSize: 15
+									source: srcBadge.modelData.icon
+									asynchronous: true
+								}
+
+								LineIcon {
+									anchors.centerIn: parent
+									visible: srcBadge.modelData.icon === ""
+									name: "music"
+									size: 14
+									color: audioPill.textColor
+								}
+							}
+						}
+
+						StyledText {
+							anchors.verticalCenter: parent.verticalCenter
+							visible: audioPill.extraSources > 0
+							text: "+" + audioPill.extraSources
+							tabular: true
+							font.pixelSize: Theme.fontSizeTiny
+							font.bold: true
+							color: Theme.textDim
+						}
 					}
 
 					LineIcon {
@@ -1049,29 +1076,32 @@ PanelWindow {
 						color: audioPill.textColor
 					}
 
+					// Wider 5-bar reactive green equalizer.
 					Row {
 						anchors.verticalCenter: parent.verticalCenter
 						visible: !Audio.muted
-						spacing: 2.5
+						spacing: 2.2
 
 						Repeater {
-							model: 3
+							model: 5
 
 							Rectangle {
 								required property int index
-								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 1.65)
-								readonly property real baseH: index === 1 ? 6 : 4
-								readonly property real reach: index === 1 ? 8 : 6
-								readonly property real energy: Math.max(breath * 0.30, Audio.outputLevel * (index === 1 ? 1.0 : 0.78 + 0.22 * breath))
+								readonly property var shape: [0.55, 0.88, 1.0, 0.84, 0.58]
+								readonly property real env: shape[index]
+								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 1.15)
+								readonly property real baseH: 3 + env * 3
+								readonly property real reach: 4 + env * 6
+								readonly property real energy: Math.max(breath * 0.34, Audio.outputLevel * (0.68 + 0.32 * breath) * env)
 
 								anchors.verticalCenter: parent.verticalCenter
-								width: 3
+								width: 2.8
 								height: Math.round((baseH + reach * energy) * 2) / 2
-								radius: 1.5
+								radius: 1.4
 								color: audioPill.textColor
 
 								Behavior on height {
-									NumberAnimation { duration: 75 + 30 * index; easing.type: Easing.OutCubic }
+									NumberAnimation { duration: 65 + 22 * index; easing.type: Easing.OutCubic }
 								}
 								Behavior on color {
 									ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
