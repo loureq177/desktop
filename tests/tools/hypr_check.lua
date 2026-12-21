@@ -646,6 +646,43 @@ do
 	if ov_boe ~= "-1920x0" then
 		die("overlap guard did not reject overlapping layout position 0x360, got " .. tostring(ov_boe))
 	end
+
+	-- D: Gap guard rejects disconnected/gapped layouts (both displays.lua and local.lua fallback).
+	local fake_gap = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
+	local eng_gap = ws_mod.create({
+		hl = fake_gap.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return {
+				["layout:" .. boe .. "|" .. hp1] = { [boe] = "-2500x0", [hp1] = "0x0" },
+			}
+		end,
+	})
+	eng_gap.place(false)
+	local gap_boe = nil
+	for _, r in ipairs(fake_gap.monitor_rules) do
+		if r.output == boe then gap_boe = r.position end
+	end
+	if gap_boe ~= "-1920x0" then
+		die("gap guard did not reject gapped layout position -2500x0, got " .. tostring(gap_boe))
+	end
+
+	local fake_bad_local = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
+	local eng_bad_local = ws_mod.create({
+		hl = fake_bad_local.hl,
+		machine = {
+			laptop = { output = boe },
+			monitors = { { output = hp1, position = "0x0", laptop = "-3000x0" } },
+		},
+	})
+	eng_bad_local.place(false)
+	local bad_local_boe = nil
+	for _, r in ipairs(fake_bad_local.monitor_rules) do
+		if r.output == boe then bad_local_boe = r.position end
+	end
+	if bad_local_boe ~= "auto" then
+		die("gap guard did not fall back to 'auto' when local.lua had a gap, got " .. tostring(bad_local_boe))
+	end
 end
 
 -- 4. compact() breaks renumbering cycles and reserves free id 1 before focused occupied first workspace.

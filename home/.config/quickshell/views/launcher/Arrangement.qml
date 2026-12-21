@@ -192,6 +192,8 @@ Item {
 		TextButton {
 			primary: true
 			text: "Apply"
+			enabled: !root.apart
+			opacity: enabled ? 1 : 0.45
 			onClicked: root.applyRequested()
 		}
 	}

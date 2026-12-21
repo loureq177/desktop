@@ -872,8 +872,22 @@ Singleton {
 	}
 
 	function arrange(places: var): void {
-		var calls = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined)
-			.map(m => M.monitorCall(m, root.savedDisplays, { position: places[M.displayOutput(m)] }));
+		var targets = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined);
+		var rects = targets.map(m => {
+			var parts = String(places[M.displayOutput(m)]).split("x").map(Number);
+			var turned = m.transform % 2 === 1;
+			return {
+				x: parts[0],
+				y: parts[1],
+				w: Math.round((turned ? m.height : m.width) / m.scale),
+				h: Math.round((turned ? m.width : m.height) / m.scale)
+			};
+		});
+		if (rects.length > 1 && !M.layoutValid(rects)) {
+			root.lastError = "Screens must touch without overlapping";
+			return;
+		}
+		var calls = targets.map(m => M.monitorCall(m, root.savedDisplays, { position: places[M.displayOutput(m)] }));
 		Hypr.evalLua(calls.join(" "), said => {
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);

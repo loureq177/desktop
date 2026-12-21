@@ -352,7 +352,7 @@ test("SettingsModel formats, parses, clamps, steps, and describes settings entri
 	assert.equal(SettingsModel.stepped({ kind: "bool", value: false }, 1), true);
 });
 
-test("SettingsModel handles 2D monitor arrangement overlap, touching, stops, snapping, and normalization", () => {
+test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stops, magnetic snapping, and normalization", () => {
 	const a = { output: "eDP-1", x: 0, y: 0, w: 1920, h: 1080 };
 	const b = { output: "DP-1", x: 1920, y: 0, w: 2560, h: 1440 };
 	const gap = { output: "DP-1", x: 2000, y: 0, w: 2560, h: 1440 };
@@ -360,10 +360,33 @@ test("SettingsModel handles 2D monitor arrangement overlap, touching, stops, sna
 	assert.equal(SettingsModel.touching(a, b), true);
 	assert.equal(SettingsModel.apart([a, b]), false);
 	assert.equal(SettingsModel.apart([a, gap]), true);
+	assert.equal(SettingsModel.layoutValid([a, b]), true);
+	assert.equal(SettingsModel.layoutValid([a, gap]), false);
+	assert.equal(SettingsModel.layoutValid([a, { output: "DP-1", x: 100, y: 0, w: 1920, h: 1080 }]), false);
 
+	// 4 monitors forming 2 disconnected pairs must still report apart = true.
+	const p1 = { output: "M1", x: 0, y: 0, w: 1920, h: 1080 };
+	const p2 = { output: "M2", x: 1920, y: 0, w: 1920, h: 1080 };
+	const p3 = { output: "M3", x: 5000, y: 0, w: 1920, h: 1080 };
+	const p4 = { output: "M4", x: 6920, y: 0, w: 1920, h: 1080 };
+	assert.equal(SettingsModel.apart([p1, p2, p3, p4]), true);
+
+	// canPlace rejects both overlaps and gaps.
+	assert.equal(SettingsModel.canPlace([a, b], 0, 0, 360), true);
+	assert.equal(SettingsModel.canPlace([a, b], 0, 100, 0), false);
+	assert.equal(SettingsModel.canPlace([a, b], 0, -200, 0), false);
+
+	// moveStop slides along shared edges and jumps cleanly to adjacent edges across axes (never leaves a gap).
 	same(SettingsModel.moveStop([a, b], 0, 0, 1), { x: 0, y: 360 });
+	const left = { output: "DP-6", x: 0, y: 0, w: 1920, h: 1080 };
+	const right = { output: "DP-5", x: 1920, y: 0, w: 1920, h: 1080 };
+	same(SettingsModel.moveStop([left, right], 1, 0, 1), { x: 0, y: 1080 });
+	same(SettingsModel.moveStop([left, right], 1, 0, -1), { x: 0, y: -1080 });
+
+	// snapped pulls both overlapping and gapped drops flush to the nearest valid neighbor edge.
 	same(SettingsModel.snapped([a, b], 0, 10, 5, 15), { x: 0, y: 0 });
-	same(SettingsModel.snapped([a, b], 0, 30, 5, 15), { x: 30, y: 0 });
+	same(SettingsModel.snapped([a, b], 0, 30, 5, 15), { x: 0, y: 0 });
+	same(SettingsModel.snapped([a, b], 0, -300, 100, 15), { x: 0, y: 100 });
 	same(SettingsModel.normalizePlaces([{ output: "eDP-1", x: -1920, y: 360 }, { output: "DP-1", x: 0, y: 0 }]), {
 		"eDP-1": "0x360",
 		"DP-1": "1920x0",

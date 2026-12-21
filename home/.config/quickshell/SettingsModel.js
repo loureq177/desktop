@@ -240,12 +240,39 @@ function touching(a, b) {
 }
 
 function apart(draft) {
-	return draft.length > 1 && draft.some((d, i) => !draft.some((o, j) => j !== i && touching(d, o)));
+	if (draft.length < 2)
+		return false;
+	var seen = { 0: true };
+	var queue = [0];
+	var count = 1;
+	while (queue.length > 0) {
+		var cur = queue.shift();
+		for (var j = 0; j < draft.length; j++) {
+			if (!seen[j] && touching(draft[cur], draft[j])) {
+				seen[j] = true;
+				count++;
+				queue.push(j);
+			}
+		}
+	}
+	return count < draft.length;
+}
+
+function layoutValid(draft) {
+	for (var i = 0; i < draft.length; i++)
+		for (var j = i + 1; j < draft.length; j++)
+			if (overlaps(draft[i], draft[j]))
+				return false;
+	return !apart(draft);
 }
 
 function canPlace(draft, i, x, y) {
 	var moved = Object.assign({}, draft[i], { x: x, y: y });
-	return !draft.some((o, j) => j !== i && overlaps(moved, o));
+	if (draft.some((o, j) => j !== i && overlaps(moved, o)))
+		return false;
+	var next = draft.slice();
+	next[i] = moved;
+	return !apart(next);
 }
 
 function moveStop(draft, selected, dx, dy) {
@@ -269,11 +296,38 @@ function moveStop(draft, selected, dx, dy) {
 		if (canPlace(draft, selected, nx, ny))
 			return { x: nx, y: ny };
 	}
-	return null;
+	// Cross-axis fallback: slide flush onto the nearest neighbor edge in `dir` without leaving a gap.
+	var best = null, bestPrimary = Infinity, bestSecondary = Infinity;
+	for (const o of draft) {
+		if (o === s)
+			continue;
+		var target = horizontal ? (dir > 0 ? o.x + o.w : o.x - s.w) : (dir > 0 ? o.y + o.h : o.y - s.h);
+		if (dir > 0 ? target <= at : target >= at)
+			continue;
+		var pDist = Math.abs(target - at);
+		var oStart = horizontal ? o.y : o.x, oLen = horizontal ? o.h : o.w;
+		var sStart = horizontal ? s.y : s.x, sLen = horizontal ? s.h : s.w;
+		var candidates = [oStart, oStart + oLen - sLen, Math.round(oStart + (oLen - sLen) / 2)];
+		for (const sec of candidates) {
+			var cx = horizontal ? target : sec;
+			var cy = horizontal ? sec : target;
+			if (!canPlace(draft, selected, cx, cy))
+				continue;
+			var sDist = Math.abs(sec - sStart);
+			if (pDist < bestPrimary || (pDist === bestPrimary && sDist < bestSecondary)) {
+				best = { x: cx, y: cy };
+				bestPrimary = pDist;
+				bestSecondary = sDist;
+			}
+		}
+	}
+	return best;
 }
 
 function snapped(draft, i, x, y, reach) {
 	var s = draft[i], bestX = null, bestY = null;
+	if (!s || draft.length < 2)
+		return { x: Math.round(x), y: Math.round(y) };
 	for (const o of draft) {
 		if (o === s)
 			continue;
@@ -284,7 +338,45 @@ function snapped(draft, i, x, y, reach) {
 			if (Math.abs(v - y) < reach && (bestY === null || Math.abs(v - y) < Math.abs(bestY - y)))
 				bestY = v;
 	}
-	return { x: Math.round(bestX ?? x), y: Math.round(bestY ?? y) };
+	var rx = Math.round(bestX ?? x), ry = Math.round(bestY ?? y);
+	if (canPlace(draft, i, rx, ry))
+		return { x: rx, y: ry };
+	// Magnetically project onto the nearest valid edge-touching position so drags can never leave a gap or overlap.
+	var snapCoord = (val, minV, maxV, anchors) => {
+		var c = Math.max(minV, Math.min(maxV, val));
+		var chosen = c, best = reach;
+		for (const a of anchors) {
+			if (a >= minV && a <= maxV && Math.abs(a - c) < best) {
+				best = Math.abs(a - c);
+				chosen = a;
+			}
+		}
+		return Math.round(chosen);
+	};
+	var bestPos = null, bestD2 = Infinity;
+	for (const o of draft) {
+		if (o === s)
+			continue;
+		var yAnchors = [o.y, o.y + o.h - s.h, Math.round(o.y + (o.h - s.h) / 2)];
+		var xAnchors = [o.x, o.x + o.w - s.w, Math.round(o.x + (o.w - s.w) / 2)];
+		var cy = snapCoord(ry, o.y - s.h + 1, o.y + o.h - 1, yAnchors);
+		var cx = snapCoord(rx, o.x - s.w + 1, o.x + o.w - 1, xAnchors);
+		for (const p of [
+			{ x: o.x - s.w, y: cy },
+			{ x: o.x + o.w, y: cy },
+			{ x: cx, y: o.y - s.h },
+			{ x: cx, y: o.y + o.h },
+		]) {
+			if (!canPlace(draft, i, p.x, p.y))
+				continue;
+			var d2 = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+			if (d2 < bestD2) {
+				bestD2 = d2;
+				bestPos = p;
+			}
+		}
+	}
+	return bestPos ?? { x: s.x, y: s.y };
 }
 
 function normalizePlaces(draft) {

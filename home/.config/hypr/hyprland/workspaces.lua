@@ -93,6 +93,47 @@ function M.create(env)
 		return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
 	end
 
+	local function rects_touch(ax, ay, aw, ah, bx, by, bw, bh)
+		local side = (ax + aw == bx or bx + bw == ax) and ay < by + bh and by < ay + ah
+		local stacked = (ay + ah == by or by + bh == ay) and ax < bx + bw and bx < ax + aw
+		return side or stacked
+	end
+
+	-- A layout is valid iff no two monitors overlap and every monitor is reachable from every
+	-- other via positive-length shared edges (zero gaps, zero disconnected islands).
+	local function rects_valid(rects)
+		local n = #rects
+		if n < 2 then
+			return true
+		end
+		for i = 1, n - 1 do
+			local a = rects[i]
+			for j = i + 1, n do
+				local b = rects[j]
+				if rects_overlap(a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h) then
+					return false
+				end
+			end
+		end
+		local seen, queue, count = { [1] = true }, { 1 }, 1
+		local head = 1
+		while head <= #queue do
+			local cur = rects[queue[head]]
+			head = head + 1
+			for j = 1, n do
+				if not seen[j] then
+					local b = rects[j]
+					if rects_touch(cur.x, cur.y, cur.w, cur.h, b.x, b.y, b.w, b.h) then
+						seen[j] = true
+						count = count + 1
+						table.insert(queue, j)
+					end
+				end
+			end
+		end
+		return count == n
+	end
+
 	-- Returns saved positions for the exact set of active outputs (`layout:<sorted>`),
 	-- falling back to legacy flat `position` entries only when EVERY active output has one.
 	local function saved_positions_for(saved, active_outputs)
@@ -146,13 +187,27 @@ function M.create(env)
 
 	function S.init_rules()
 		local saved_at_start = load_displays()
-		local active_outputs = {}
+		local active_monitors, active_outputs = {}, {}
 		for _, m in ipairs(api.get_monitors()) do
 			if m.name ~= "FALLBACK" and m.enabled ~= false and (m.x == nil or m.x > -10000) then
+				table.insert(active_monitors, m)
 				table.insert(active_outputs, monitor_output(m))
 			end
 		end
 		local layout = saved_positions_for(saved_at_start, active_outputs)
+		if next(layout) ~= nil then
+			local rects = {}
+			for _, m in ipairs(active_monitors) do
+				local x, y = parse_pos(layout[monitor_output(m)])
+				if x ~= nil and y ~= nil then
+					local w, h = util.logical_size(m)
+					table.insert(rects, { x = x, y = y, w = w, h = h })
+				end
+			end
+			if #rects == #active_monitors and not rects_valid(rects) then
+				layout = {}
+			end
+		end
 		local listed = {}
 		if laptop then
 			listed[laptop.output] = true
@@ -602,17 +657,18 @@ function M.create(env)
 		lid_watch:set_enabled(false)
 	end
 
-	-- Checks whether placing `target_mon` at `pos` would overlap any monitor in `peers`
-	-- (using each peer's planned `planned[output]` position when moving together, else live x/y).
-	local function overlaps_peers(target_mon, pos, peers, planned)
+	-- Checks whether placing `target_mon` at `pos` alongside `peers` (using each peer's planned
+	-- `planned[output]` position when moving together, else live x/y) has zero overlaps and zero gaps.
+	local function layout_valid(target_mon, pos, peers, planned)
 		if target_mon == nil then
-			return false
+			return true
 		end
 		local tx, ty = parse_pos(pos)
 		if tx == nil then
-			return false
+			return true
 		end
 		local tw, th = util.logical_size(target_mon)
+		local rects = { { x = tx, y = ty, w = tw, h = th } }
 		for _, m in ipairs(peers) do
 			if m.name ~= target_mon.name and m.name ~= "FALLBACK" and m.enabled ~= false then
 				local out = monitor_output(m)
@@ -621,13 +677,11 @@ function M.create(env)
 				local my = py ~= nil and py or m.y
 				if mx ~= nil and my ~= nil and mx > -10000 then
 					local mw, mh = util.logical_size(m)
-					if rects_overlap(tx, ty, tw, th, mx, my, mw, mh) then
-						return true
-					end
+					table.insert(rects, { x = mx, y = my, w = mw, h = mh })
 				end
 			end
 		end
-		return false
+		return rects_valid(rects)
 	end
 
 	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
@@ -663,10 +717,10 @@ function M.create(env)
 		else
 			local saved_pos = layout[b_out] or layout[b.output]
 			local default_pos = panel_position()
-			if saved_pos ~= nil and not overlaps_peers(p, saved_pos, others, layout) then
+			if saved_pos ~= nil and layout_valid(p, saved_pos, others, layout) then
 				position = saved_pos
 				apply_layout_peers = true
-			elseif not overlaps_peers(p, default_pos, others, nil) then
+			elseif layout_valid(p, default_pos, others, nil) then
 				position = default_pos
 			else
 				position = "auto"

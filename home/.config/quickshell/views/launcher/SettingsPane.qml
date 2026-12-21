@@ -84,8 +84,11 @@ LauncherPane {
 			list.activate();
 			return;
 		}
-		if (arrangement.dirty)
+		if (arrangement.dirty) {
+			if (arrangement.apart)
+				return;
 			Settings.arrange(arrangement.places());
+		}
 		leave();
 	}
 
