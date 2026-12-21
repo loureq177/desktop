@@ -19,17 +19,18 @@ function literal(v) {
 // Formats a `return { ... }` Lua table. With `raw`, values are already Lua expressions;
 // otherwise values are plain objects formatted as `{ k = v, ... }` (skipping undefined/null).
 function formatTable(header, map, raw) {
+	var formatKey = f => /^[A-Za-z_]\w*$/.test(f) ? f : "[" + quote(f) + "]";
 	var lines = Object.keys(map).sort().map(k => {
 		var v = map[k];
 		var body = raw ? String(v) : "{ " + Object.keys(v).filter(f => v[f] !== undefined && v[f] !== null)
-			.map(f => f + " = " + literal(v[f])).join(", ") + " }";
+			.map(f => formatKey(f) + " = " + literal(v[f])).join(", ") + " }";
 		return "\t[" + quote(k) + "] = " + body + ",";
 	});
 	return header + "return {\n" + lines.join("\n") + (lines.length > 0 ? "\n" : "") + "}\n";
 }
 
 // Parses a `return { ["k"] = ... }` Lua table. With `raw`, keeps values as raw Lua strings;
-// otherwise parses `{ field = "str"|num|bool, ... }` subtables into JS objects.
+// otherwise parses `{ field = "str"|num|bool, ... }` (including `["quoted"] = ...`) into JS objects.
 function parseTable(text, raw) {
 	var found = {};
 	for (const line of String(text || "").split("\n")) {
@@ -45,10 +46,11 @@ function parseTable(text, raw) {
 		if (!body)
 			continue;
 		var entry = {};
-		var re = /(\w+)\s*=\s*("(?:[^"\\]|\\.)*"|true|false|-?\d+(?:\.\d+)?)/g, f;
+		var re = /(?:\[("(?:[^"\\]|\\.)*")\]|(\w+))\s*=\s*("(?:[^"\\]|\\.)*"|true|false|-?\d+(?:\.\d+)?)/g, f;
 		while ((f = re.exec(body[1])) !== null) {
-			var v = f[2];
-			entry[f[1]] = v.startsWith('"') ? unquote(v) : v === "true" ? true : v === "false" ? false : Number(v);
+			var k = f[1] ? unquote(f[1]) : f[2];
+			var v = f[3];
+			entry[k] = v.startsWith('"') ? unquote(v) : v === "true" ? true : v === "false" ? false : Number(v);
 		}
 		found[key] = entry;
 	}
@@ -103,6 +105,14 @@ function isActiveMonitor(m) {
 
 function displayOutput(m) {
 	return m.description ? "desc:" + m.description : m.name;
+}
+
+function layoutKey(outputs) {
+	return "layout:" + outputs.slice().sort().join("|");
+}
+
+function isLayoutKey(key) {
+	return String(key || "").startsWith("layout:");
 }
 
 // Scales Hyprland takes without a warning: whole logical pixels, in 1/120 steps (50%..300%).

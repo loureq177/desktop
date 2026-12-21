@@ -178,6 +178,8 @@ local function make_fake_hl(init)
 		active_win = init.active_win,
 		configs = init.configs or {},
 		applied_configs = {},
+		monitor_rules = {},
+		timers = {},
 		dpms = {},
 		moved_ws = {},
 		changed_ids = {},
@@ -190,18 +192,24 @@ local function make_fake_hl(init)
 	}
 	f.hl = {
 		dsp = make_dsp_proxy(nil),
-		monitor = noop,
+		monitor = function(spec)
+			table.insert(f.monitor_rules, spec)
+		end,
 		config = function(tbl)
 			table.insert(f.applied_configs, tbl)
 		end,
 		get_config = function(k)
 			return f.configs[k] ~= nil and f.configs[k] or false
 		end,
-		timer = _G.hl.timer,
+		timer = function(fn, opts)
+			local t = _G.hl.timer(fn, opts)
+			table.insert(f.timers, t)
+			return t
+		end,
 		get_monitors = function() return f.monitors end,
 		get_monitor = function(name)
 			for _, m in ipairs(f.monitors) do
-				if m.name == name then return m end
+				if m.name == name or (m.description and "desc:" .. m.description == name) then return m end
 			end
 			return nil
 		end,
@@ -538,6 +546,105 @@ do
 		if cmd.kind == "workspace.move" and cmd.args[1].workspace == nil then
 			die("adopt_orphans() dispatched workspace.move with nil workspace for expired empty workspace")
 		end
+	end
+end
+
+-- 3c. displays.lua positions are scoped per monitor set, overlapping positions are rejected,
+--     and the parked lid_watch timer wakes eDP-1 even if libinput drops switch:off:Lid Switch.
+do
+	local boe = "desc:BOE 0x0998"
+	local iiyama = "desc:iiyama PL2792Q"
+	local hp1 = "desc:HP E231 A"
+	local hp2 = "desc:HP E231 B"
+	local machine_cfg = {
+		laptop = { output = boe },
+		monitors = {
+			{ output = iiyama, position = "0x0", laptop = "320x1440" },
+			{ output = hp1, position = "0x0", laptop = "-1920x0" },
+			{ output = hp2, position = "1920x0" },
+		},
+	}
+
+	-- A: Stale legacy flat displays.lua saved on the iiyama desk must NOT override laptop position
+	--    onto DP-6 (0x0) when plugged into the two HPs.
+	local edp = { id = 0, name = "eDP-1", description = "BOE 0x0998", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = false }
+	local dp6 = { id = 2, name = "DP-6", description = "HP E231 A", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
+	local dp5 = { id = 1, name = "DP-5", description = "HP E231 B", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
+	local lid_state = true
+	local fake = make_fake_hl({ monitors = { edp, dp5, dp6 }, workspaces = {} })
+	local eng = ws_mod.create({
+		hl = fake.hl,
+		machine = machine_cfg,
+		lid_closed = function() return lid_state end,
+		load_displays = function()
+			return {
+				[boe] = { position = "0x360" },
+				[iiyama] = { position = "1920x0" },
+			}
+		end,
+	})
+	eng.init_rules()
+	eng.place(true)
+	-- Verify lid_watch armed while parked, then simulate physical lid open WITHOUT switch:off event.
+	local lid_watch = fake.timers[1]
+	if not lid_watch or not lid_watch.enabled then
+		die("lid_watch timer was not enabled while panel was parked")
+	end
+	lid_state = false
+	fake.monitor_rules = {}
+	fake.dpms = {}
+	lid_watch.fn()
+	if eng.is_parked() ~= nil or fake.dpms["eDP-1"] ~= "on" or lid_watch.enabled then
+		die("lid_watch did not wake parked panel and disarm itself when ACPI lid opened")
+	end
+	local boe_pos = nil
+	for _, r in ipairs(fake.monitor_rules) do
+		if r.output == boe then boe_pos = r.position end
+	end
+	if boe_pos ~= "-1920x0" then
+		die("stale iiyama displays.lua leaked onto 2x HP desk: expected eDP-1 at -1920x0, got " .. tostring(boe_pos))
+	end
+
+	-- B: Keyed layout matching the connected monitor set (BOE + iiyama) applies both positions cleanly.
+	local edp_i = { id = 0, name = "eDP-1", description = "BOE 0x0998", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local mon_i = { id = 1, name = "DP-3", description = "iiyama PL2792Q", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, enabled = true }
+	local fake_i = make_fake_hl({ monitors = { edp_i, mon_i }, workspaces = {} })
+	local eng_i = ws_mod.create({
+		hl = fake_i.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return {
+				["layout:" .. boe .. "|" .. iiyama] = { [boe] = "0x360", [iiyama] = "1920x0" },
+			}
+		end,
+	})
+	eng_i.place(false)
+	local pos_by_out = {}
+	for _, r in ipairs(fake_i.monitor_rules) do
+		pos_by_out[r.output] = r.position
+	end
+	if pos_by_out[boe] ~= "0x360" or pos_by_out[iiyama] ~= "1920x0" then
+		die(string.format("matching keyed layout not applied: boe=%s iiyama=%s", tostring(pos_by_out[boe]), tostring(pos_by_out[iiyama])))
+	end
+
+	-- C: Hard overlap guard rejects even a matching layout if it overlaps a peer monitor.
+	local fake_ov = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
+	local eng_ov = ws_mod.create({
+		hl = fake_ov.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return {
+				["layout:" .. boe .. "|" .. hp1] = { [boe] = "0x360", [hp1] = "0x0" },
+			}
+		end,
+	})
+	eng_ov.place(false)
+	local ov_boe = nil
+	for _, r in ipairs(fake_ov.monitor_rules) do
+		if r.output == boe then ov_boe = r.position end
+	end
+	if ov_boe ~= "-1920x0" then
+		die("overlap guard did not reject overlapping layout position 0x360, got " .. tostring(ov_boe))
 	end
 end
 

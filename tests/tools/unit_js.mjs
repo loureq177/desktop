@@ -292,7 +292,14 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 	const nested = {
 		'desc:LG "Ultra"': { mode: "2560x1440@144.00", scale: 1.25, vrr: 2, active: true },
 		"eDP-1": { mode: "1920x1080@60.00", scale: 1, transform: 0 },
+		[SettingsModel.layoutKey(["desc:iiyama", "desc:BOE 0x0998"])]: {
+			"desc:BOE 0x0998": "0x360",
+			"desc:iiyama": "1920x0",
+		},
 	};
+	assert.equal(SettingsModel.layoutKey(["desc:B", "desc:A"]), "layout:desc:A|desc:B");
+	assert.equal(SettingsModel.isLayoutKey("layout:desc:A|desc:B"), true);
+	assert.equal(SettingsModel.isLayoutKey("desc:A"), false);
 	const nestedLua = SettingsModel.formatTable("-- displays\n", nested, false);
 	same(SettingsModel.parseTable(nestedLua, false), nested);
 	// Tolerates missing trailing commas on the last field.

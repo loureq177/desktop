@@ -51,6 +51,7 @@ function M.create(env)
 	end
 
 	local applied = nil
+	local applied_layout = nil
 	local parked = nil
 	local swipes_by_id = false
 	local syncing = false
@@ -61,13 +62,82 @@ function M.create(env)
 		return parked
 	end
 
-	local function rule(m, position, saved)
-		local chosen = (saved or load_displays())[m.output] or {}
+	local function monitor_output(m)
+		if m.description ~= nil and m.description ~= "" then
+			return "desc:" .. m.description
+		end
+		return m.name
+	end
+
+	local function layout_key(outputs)
+		local copy = {}
+		for i, o in ipairs(outputs) do
+			copy[i] = o
+		end
+		table.sort(copy)
+		return "layout:" .. table.concat(copy, "|")
+	end
+
+	local function parse_pos(pos)
+		if type(pos) ~= "string" then
+			return nil, nil
+		end
+		local x, y = pos:match("^%s*(-?%d+)x(-?%d+)%s*$")
+		if x == nil then
+			return nil, nil
+		end
+		return tonumber(x), tonumber(y)
+	end
+
+	local function rects_overlap(ax, ay, aw, ah, bx, by, bw, bh)
+		return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+	end
+
+	-- Returns saved positions for the exact set of active outputs (`layout:<sorted>`),
+	-- falling back to legacy flat `position` entries only when EVERY active output has one.
+	local function saved_positions_for(saved, active_outputs)
+		if #active_outputs < 2 then
+			return {}
+		end
+		local keyed = saved[layout_key(active_outputs)]
+		if type(keyed) == "table" then
+			return keyed
+		end
+		local legacy = {}
+		for _, o in ipairs(active_outputs) do
+			local entry = saved[o]
+			if type(entry) ~= "table" or type(entry.position) ~= "string" then
+				return {}
+			end
+			legacy[o] = entry.position
+		end
+		return legacy
+	end
+
+	local function machine_spec(output)
+		if laptop ~= nil and output == laptop.output then
+			return laptop
+		end
+		for _, m in ipairs(machine.monitors or {}) do
+			if m.output == output then
+				return m
+			end
+		end
+		return { output = output }
+	end
+
+	local function rule(m, position, saved, layout_pos)
+		local all = saved or load_displays()
+		local chosen = all[m.output] or {}
+		local pos = position
+		if pos ~= PARKED and layout_pos ~= nil then
+			pos = layout_pos
+		end
 		api.monitor({
 			output = m.output,
 			mode = chosen.mode or m.mode or "preferred",
 			-- Parked stays parked: the arrangement is for a panel in use.
-			position = position ~= PARKED and chosen.position or position,
+			position = pos,
 			scale = chosen.scale or m.scale or 1,
 			transform = chosen.transform or m.transform,
 			vrr = chosen.vrr or m.vrr,
@@ -76,17 +146,24 @@ function M.create(env)
 
 	function S.init_rules()
 		local saved_at_start = load_displays()
+		local active_outputs = {}
+		for _, m in ipairs(api.get_monitors()) do
+			if m.name ~= "FALLBACK" and m.enabled ~= false and (m.x == nil or m.x > -10000) then
+				table.insert(active_outputs, monitor_output(m))
+			end
+		end
+		local layout = saved_positions_for(saved_at_start, active_outputs)
 		local listed = {}
 		if laptop then
 			listed[laptop.output] = true
 		end
 		for _, m in ipairs(machine.monitors or {}) do
 			listed[m.output] = true
-			rule(m, m.position or "auto", saved_at_start)
+			rule(m, m.position or "auto", saved_at_start, layout[m.output])
 		end
 		for output in pairs(saved_at_start) do
-			if not listed[output] then
-				rule({ output = output }, "auto", saved_at_start)
+			if not listed[output] and not output:match("^layout:") then
+				rule({ output = output }, "auto", saved_at_start, layout[output])
 			end
 		end
 		api.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
@@ -512,6 +589,47 @@ function M.create(env)
 		return adopted
 	end
 
+	local lid_watch
+	if api.timer ~= nil then
+		-- Fallback for virtual keyboards (e.g. kanata) that libinput pairs with Lid Switch:
+		-- typing while closed flips libinput's internal lid state to open so it drops the next
+		-- SW_LID=0 event. Polling ACPI state (zero-fork io.open) only while parked catches it.
+		lid_watch = api.timer(function()
+			if parked ~= nil and not lid_closed() then
+				S.wake(false, false)
+			end
+		end, { timeout = 250, type = "repeat" })
+		lid_watch:set_enabled(false)
+	end
+
+	-- Checks whether placing `target_mon` at `pos` would overlap any monitor in `peers`
+	-- (using each peer's planned `planned[output]` position when moving together, else live x/y).
+	local function overlaps_peers(target_mon, pos, peers, planned)
+		if target_mon == nil then
+			return false
+		end
+		local tx, ty = parse_pos(pos)
+		if tx == nil then
+			return false
+		end
+		local tw, th = util.logical_size(target_mon)
+		for _, m in ipairs(peers) do
+			if m.name ~= target_mon.name and m.name ~= "FALLBACK" and m.enabled ~= false then
+				local out = monitor_output(m)
+				local px, py = parse_pos(planned and planned[out])
+				local mx = px ~= nil and px or m.x
+				local my = py ~= nil and py or m.y
+				if mx ~= nil and my ~= nil and mx > -10000 then
+					local mw, mh = util.logical_size(m)
+					if rects_overlap(tx, ty, tw, th, mx, my, mw, mh) then
+						return true
+					end
+				end
+			end
+		end
+		return false
+	end
+
 	-- Applied again only when it changes: a rule for the panel is itself a monitor change.
 	function S.place(closed_override)
 		local adopted = S.adopt_orphans()
@@ -525,13 +643,55 @@ function M.create(env)
 		local p, others = panel(), externals()
 		local closed = type(closed_override) == "boolean" and closed_override or lid_closed()
 		local is_parked = closed and others[1] ~= nil
-		local position = is_parked and PARKED or panel_position()
+		local b_out = p ~= nil and monitor_output(p) or b.output
+		local active_outputs = {}
+		for _, m in ipairs(others) do
+			if m.enabled ~= false then
+				table.insert(active_outputs, monitor_output(m))
+			end
+		end
+		if not is_parked then
+			table.insert(active_outputs, b_out)
+		end
+		local saved = load_displays()
+		local layout = saved_positions_for(saved, active_outputs)
+		local lkey = #active_outputs >= 2 and layout_key(active_outputs) or nil
+		local position
+		local apply_layout_peers = false
+		if is_parked then
+			position = PARKED
+		else
+			local saved_pos = layout[b_out] or layout[b.output]
+			local default_pos = panel_position()
+			if saved_pos ~= nil and not overlaps_peers(p, saved_pos, others, layout) then
+				position = saved_pos
+				apply_layout_peers = true
+			elseif not overlaps_peers(p, default_pos, others, nil) then
+				position = default_pos
+			else
+				position = "auto"
+			end
+		end
+		local layout_sig = apply_layout_peers and lkey or nil
+		if apply_layout_peers and layout_sig ~= applied_layout then
+			for _, m in ipairs(others) do
+				local out = monitor_output(m)
+				if layout[out] ~= nil then
+					local spec = machine_spec(out)
+					rule(spec, spec.position or "auto", saved, layout[out])
+				end
+			end
+		end
+		applied_layout = layout_sig
 		if position ~= applied then
 			applied = position
-			rule(b, position)
+			rule(b, position, saved, nil)
 		end
 		local was_parked = parked
 		parked = is_parked and p and p.name or nil
+		if lid_watch ~= nil then
+			lid_watch:set_enabled(parked ~= nil)
+		end
 		if p == nil then
 			if adopted then
 				S.compact()
@@ -596,6 +756,16 @@ function M.create(env)
 			syncing = prev_syncing
 		end
 		dpms(closed and "off" or "on", p.name)
+		if not closed and was_parked ~= nil and api.timer ~= nil then
+			api.timer(function()
+				if parked == nil then
+					local cur = panel()
+					if cur ~= nil and cur.dpms_status == false then
+						dpms("on", cur.name)
+					end
+				end
+			end, { timeout = 250, type = "oneshot" })
+		end
 		if parked ~= was_parked or moved then
 			S.compact()
 		end
@@ -652,15 +822,25 @@ function M.create(env)
 
 	-- Taken out of displays.lua: a reload leaves a screen under the catch-all rule as it was.
 	function S.forget(output)
-		if laptop and output == laptop.output then
-			return rule(laptop, applied or "auto")
+		if type(output) ~= "string" or output:match("^layout:") then
+			return
 		end
-		for _, m in ipairs(machine.monitors or {}) do
-			if m.output == output then
-				return rule(m, m.position or "auto")
+		local saved = load_displays()
+		local active_outputs = {}
+		for _, m in ipairs(api.get_monitors()) do
+			if m.name ~= "FALLBACK" and m.enabled ~= false and m.name ~= parked then
+				table.insert(active_outputs, monitor_output(m))
 			end
 		end
-		rule({ output = output }, "auto")
+		local layout = saved_positions_for(saved, active_outputs)
+		applied_layout = nil
+		if laptop and output == laptop.output then
+			local pos = parked ~= nil and PARKED or (layout[output] or panel_position())
+			applied = pos
+			return rule(laptop, pos, saved, nil)
+		end
+		local spec = machine_spec(output)
+		rule(spec, spec.position or "auto", saved, layout[output])
 	end
 
 	-- Screens with nothing on them take workspaces from those holding several, left to right

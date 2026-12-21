@@ -292,12 +292,41 @@ Singleton {
 	}]
 
 	function displayChanged(output: string, fields: var): bool {
-		var list = output ? [root.savedDisplays[output] ?? {}] : Object.values(root.savedDisplays);
+		var list = output ? [root.savedDisplays[output] ?? {}] : Object.keys(root.savedDisplays)
+			.filter(k => !M.isLayoutKey(k)).map(k => root.savedDisplays[k]);
 		return list.some(d => fields.some(f => d[f] !== undefined));
 	}
 
+	function arrangementChanged(outputs: var): bool {
+		var lkey = outputs.length > 1 ? M.layoutKey(outputs) : "";
+		if (lkey !== "" && root.savedDisplays[lkey] !== undefined)
+			return true;
+		return outputs.some(o => root.savedDisplays[o]?.position !== undefined);
+	}
+
+	function resetArrangement(outputs: var): void {
+		var lkey = outputs.length > 1 ? M.layoutKey(outputs) : "";
+		var kept = Object.assign({}, root.savedDisplays);
+		if (lkey !== "")
+			delete kept[lkey];
+		for (const o of outputs) {
+			if (kept[o] && kept[o].position !== undefined) {
+				var d = Object.assign({}, kept[o]);
+				delete d.position;
+				if (Object.keys(d).length === 0)
+					delete kept[o];
+				else
+					kept[o] = d;
+			}
+		}
+		root.savedDisplays = kept;
+		root.pendingForget = root.pendingForget.concat(outputs);
+		writeDisplays();
+	}
+
 	function resetDisplayFields(output: string, fields: var): void {
-		var outputs = output ? [output] : Object.keys(root.savedDisplays).filter(k => fields.some(f => root.savedDisplays[k][f] !== undefined));
+		var outputs = output ? [output] : Object.keys(root.savedDisplays)
+			.filter(k => !M.isLayoutKey(k) && fields.some(f => root.savedDisplays[k][f] !== undefined));
 		var kept = Object.assign({}, root.savedDisplays);
 		for (const o of outputs) {
 			var d = Object.assign({}, kept[o]);
@@ -314,14 +343,15 @@ Singleton {
 
 	readonly property var displayEntries: {
 		var activeMonitors = root.monitors.filter(m => M.isActiveMonitor(m));
-		var hasSavedPos = Object.values(root.savedDisplays).some(d => d.position !== undefined);
+		var activeOutputs = activeMonitors.map(m => M.displayOutput(m));
+		var hasSavedPos = root.arrangementChanged(activeOutputs);
 		var arrangementEntry = activeMonitors.length > 1 || hasSavedPos ? [{
 			id: "display:arrangement", source: "display", name: "Arrangement", section: "displays", sub: "",
 			group: "Displays", label: "Arrangement", desc: "Where the screens stand to each other",
 			keywords: "monitors screens layout position arrange", kind: "arrange", icon: "layout-grid",
 			value: activeMonitors.slice().sort((a, b) => a.x - b.x || a.y - b.y).map(m => M.displayName(m)).join(" · "),
-			isChanged: () => root.displayChanged("", ["position"]),
-			reset: () => root.resetDisplayFields("", ["position"])
+			isChanged: () => root.arrangementChanged(activeOutputs),
+			reset: () => root.resetArrangement(activeOutputs)
 		}] : [];
 		return root.monitors.reduce((list, m) => {
 			var output = M.displayOutput(m);
@@ -682,7 +712,16 @@ Singleton {
 			reloadWhenSaved = true;
 			write();
 		}
-		var outputs = Object.keys(root.savedDisplays);
+		var outputSet = {};
+		for (const k of Object.keys(root.savedDisplays)) {
+			if (M.isLayoutKey(k)) {
+				for (const o of Object.keys(root.savedDisplays[k] ?? {}))
+					outputSet[o] = true;
+			} else {
+				outputSet[k] = true;
+			}
+		}
+		var outputs = Object.keys(outputSet);
 		if (outputs.length > 0) {
 			root.savedDisplays = {};
 			root.pendingForget = root.pendingForget.concat(outputs);
@@ -838,8 +877,20 @@ Singleton {
 		Hypr.evalLua(calls.join(" "), said => {
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
-				for (const o of Object.keys(places))
-					next[o] = Object.assign({}, next[o], { position: places[o] });
+				var keys = Object.keys(places).sort();
+				var layout = {};
+				for (const o of keys) {
+					layout[o] = places[o];
+					if (next[o] && next[o].position !== undefined) {
+						var d = Object.assign({}, next[o]);
+						delete d.position;
+						if (Object.keys(d).length === 0)
+							delete next[o];
+						else
+							next[o] = d;
+					}
+				}
+				next[M.layoutKey(keys)] = layout;
 				root.savedDisplays = next;
 				root.writeDisplays();
 			} else {
