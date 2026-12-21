@@ -32,8 +32,9 @@ Scope {
 	property string pamConfig: "hyprlock"
 	property int commitBump: 0
 	property int resumeRefocusStep: 0
+	property bool inputRevealed: false
 	readonly property var resumeRefocusDelays: [150, 450, 1200]
-	readonly property bool inputOpen: activeDots > 0 || checking || unlocking || errorText !== ""
+	readonly property bool inputOpen: inputRevealed || activeDots > 0 || checking || unlocking || errorText !== ""
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
 
 	signal refocusRequested()
@@ -94,6 +95,16 @@ Scope {
 		}
 	}
 
+	function revealInput(): void {
+		if (checking || unlocking || !lockActive)
+			return;
+		errorClearTimer.stop();
+		errorText = "";
+		errorPulse = false;
+		inputRevealed = true;
+		inputIdleTimer.restart();
+	}
+
 	function appendText(str: string): void {
 		if (checking || unlocking || !lockActive || str === "")
 			return;
@@ -101,9 +112,11 @@ Scope {
 		if (room <= 0)
 			return;
 		var chunk = str.slice(0, room);
+		inputIdleTimer.stop();
 		errorClearTimer.stop();
 		errorText = "";
 		errorPulse = false;
+		inputRevealed = true;
 		password += chunk;
 		for (var i = 0; i < chunk.length; i++) {
 			dotModel.append({ uid: nextDotId++, slot: activeDots, leaving: false });
@@ -112,8 +125,13 @@ Scope {
 	}
 
 	function backspace(): void {
-		if (checking || unlocking || !lockActive || password.length === 0)
+		if (checking || unlocking || !lockActive)
 			return;
+		if (password.length === 0) {
+			if (inputRevealed)
+				inputIdleTimer.restart();
+			return;
+		}
 		password = password.slice(0, -1);
 		for (var i = dotModel.count - 1; i >= 0; i--) {
 			if (!dotModel.get(i).leaving) {
@@ -123,12 +141,16 @@ Scope {
 				break;
 			}
 		}
+		if (activeDots === 0)
+			inputIdleTimer.restart();
 	}
 
 	function clearInput(): void {
 		if (checking || unlocking || !lockActive)
 			return;
+		inputIdleTimer.stop();
 		errorClearTimer.stop();
+		inputRevealed = false;
 		password = "";
 		errorText = "";
 		errorPulse = false;
@@ -136,6 +158,8 @@ Scope {
 	}
 
 	function showError(msg: string): void {
+		inputIdleTimer.stop();
+		inputRevealed = false;
 		errorText = msg;
 		errorPulse = true;
 		clearDots();
@@ -146,7 +170,9 @@ Scope {
 	function submit(): void {
 		if (checking || unlocking || !lockActive || password === "")
 			return;
+		inputIdleTimer.stop();
 		errorClearTimer.stop();
+		inputRevealed = false;
 		checking = true;
 		errorText = "";
 		errorPulse = false;
@@ -163,8 +189,10 @@ Scope {
 
 	function unlockSuccess(): void {
 		pamTimeout.stop();
+		inputIdleTimer.stop();
 		errorClearTimer.stop();
 		resumeRefocusTimer.stop();
+		inputRevealed = false;
 		checking = false;
 		unlocking = true;
 		pendingSecret = "";
@@ -185,8 +213,10 @@ Scope {
 				unlockOutAnim.stop();
 				lockInAnim.stop();
 				pamTimeout.stop();
+				inputIdleTimer.stop();
 				errorClearTimer.stop();
 				resumeRefocusTimer.stop();
+				root.inputRevealed = false;
 				root.password = "";
 				root.pendingSecret = "";
 				root.checking = false;
@@ -285,6 +315,15 @@ Scope {
 				interval = root.resumeRefocusDelays[root.resumeRefocusStep];
 				restart();
 			}
+		}
+	}
+
+	Timer {
+		id: inputIdleTimer
+		interval: 6000
+		onTriggered: {
+			if (root.activeDots === 0 && !root.checking && !root.unlocking && root.errorText === "")
+				root.inputRevealed = false;
 		}
 	}
 
@@ -597,7 +636,17 @@ Scope {
 				Keys.onPressed: event => {
 					var key = event.key;
 					if (key === Qt.Key_Return || key === Qt.Key_Enter) {
-						event.isAutoRepeat || root.submit();
+						if (!event.isAutoRepeat) {
+							if (!root.inputOpen)
+								root.revealInput();
+							else if (root.password !== "")
+								root.submit();
+							else
+								inputIdleTimer.restart();
+						}
+					} else if (key === Qt.Key_Space && !root.inputOpen && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))) {
+						if (!event.isAutoRepeat)
+							root.revealInput();
 					} else if (key === Qt.Key_Escape) {
 						root.clearInput();
 					} else if (key === Qt.Key_Backspace) {
@@ -696,7 +745,11 @@ Scope {
 					anchors.fill: parent
 					hoverEnabled: true
 					cursorShape: Qt.BlankCursor
-					onPressed: surface.ensureFocus()
+					onPressed: {
+						surface.ensureFocus();
+						if (!root.inputOpen)
+							root.revealInput();
+					}
 					onPositionChanged: {
 						if (!stage.activeFocus)
 							surface.ensureFocus();
@@ -798,6 +851,26 @@ Scope {
 						borderWidth: 2
 						startColor: stage.ringStart
 						endColor: stage.ringEnd
+					}
+
+					// Quiet breathing caret when summoned empty (Space/Enter/click or cleared by Backspace).
+					Rectangle {
+						id: readyCaret
+						readonly property bool shown: root.inputRevealed && root.activeDots === 0 && !root.checking && !root.unlocking && root.errorText === ""
+						anchors.centerIn: parent
+						width: 2
+						height: 22
+						radius: 1
+						color: root.capsLock ? Theme.warning : Theme.textDim
+						visible: shown
+						opacity: 0.78
+
+						SequentialAnimation on opacity {
+							running: readyCaret.shown && root.lockActive
+							loops: Animation.Infinite
+							NumberAnimation { to: 0.22; duration: 700; easing.type: Easing.InOutSine }
+							NumberAnimation { to: 0.82; duration: 700; easing.type: Easing.InOutSine }
+						}
 					}
 
 					// Center-anchored dot stage: fixed 16 px dots, 23 px stride, relaxed spring enter,

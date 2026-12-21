@@ -20,6 +20,16 @@ end
 local hypr_dir = repo .. "/home/.config/hypr"
 package.path = hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
 
+-- Isolate XDG_RUNTIME_DIR so invoking hypr_check.lua directly never writes
+-- quickshell-lock-on-start into the live desktop session.
+local orig_getenv = os.getenv
+os.getenv = function(name)
+	if name == "XDG_RUNTIME_DIR" then
+		return nil
+	end
+	return orig_getenv(name)
+end
+
 local state = { binds = {}, window_rules = {}, configs = {}, events = {}, dispatches = {} }
 
 local function make_dsp_proxy(prefix)

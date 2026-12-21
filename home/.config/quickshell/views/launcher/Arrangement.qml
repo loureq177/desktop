@@ -156,8 +156,8 @@ Item {
 					}
 					var p = root.snapped(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
 					screen.dragging = false;
-					root.place(screen.index, p.x, p.y);
-					screen.follow();
+					if (!root.place(screen.index, p.x, p.y))
+						screen.follow();
 				}
 			}
 		}
