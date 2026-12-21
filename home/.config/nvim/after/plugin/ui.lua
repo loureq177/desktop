@@ -216,7 +216,7 @@ local function apply_palette()
 
 	-- Terminal ANSI palette
 	local term = {
-		c.bg_main, c.critical, c.green, c.warning, c.accent, c.accent2, c.teal, c.dim,
+		c.muted, c.critical, c.green, c.warning, c.accent, c.accent2, c.teal, c.dim,
 		c.dim, c.critical, c.green, c.warning, c.accent, c.accent2, c.teal, c.text,
 	}
 	for i, hex in ipairs(term) do
