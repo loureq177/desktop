@@ -98,7 +98,7 @@ def serve() -> None:
                 conn.settimeout(10)
                 try:
                     path = conn.makefile("r", encoding="utf-8").readline().strip()
-                except (OSError, TimeoutError):
+                except (OSError, TimeoutError, UnicodeDecodeError):
                     continue
                 # An empty line is another `serve` checking that one runs.
                 if not path:
@@ -309,6 +309,14 @@ def watch(wav: str, pidfile: str, pid: str, quiet: float, me: str) -> None:
         except OSError:
             return False
 
+    def rec_alive() -> bool:
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except (OSError, ValueError):
+            return False
+
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     pos: int | None = None
     frame_bytes = 1600  # 800 s16 samples = 50 ms at 16 kHz
     vad = _make_vad()
@@ -317,6 +325,10 @@ def watch(wav: str, pidfile: str, pid: str, quiet: float, me: str) -> None:
     spoke, still = False, 0.0
     try:
         while ours():
+            if not rec_alive():
+                with contextlib.suppress(OSError):
+                    os.unlink(BANDS_FILE)
+                os.execv(me, [me, "stop" if spoke else "cancel"])
             try:
                 with open(wav, "rb") as f:
                     if pos is None:

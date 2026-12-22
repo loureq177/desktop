@@ -17,6 +17,7 @@ if [[ -e "$FILE" ]]; then
 fi
 
 trap stop_picker EXIT
+trap 'exit 143' INT TERM
 
 # PNG at compression level 1: a 1440p screen in 0.2 s instead of the 1 s the
 # default 6 takes, for a file a fifth larger.

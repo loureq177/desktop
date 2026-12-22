@@ -81,7 +81,7 @@ StandbyWindow {
 	readonly property int pillH: Theme.barHeight
 	readonly property int pillBottomMargin: Theme.panelMargin + 6
 
-	open: shown || progress > 0
+	open: !Panels.locked && (shown || progress > 0)
 	backdropOpacity: 0
 	backdropEnabled: shown
 	onBackdropPressed: closeOrBack()
@@ -282,6 +282,12 @@ StandbyWindow {
 
 	Connections {
 		target: Panels
+		function onLockedChanged() {
+			if (Panels.locked && root.progress > 0) {
+				openAnim.stop();
+				root.progress = 0;
+			}
+		}
 		function onOpened(name, newMode) {
 			if (name !== "look")
 				return;

@@ -231,7 +231,7 @@ LauncherPane {
 		editing = null;
 		pane.queryRequested(browseQuery);
 		var index = browseIndex;
-		Qt.callLater(() => list.currentIndex = index);
+		Qt.callLater(() => list.currentIndex = list.count > 0 ? Math.max(0, Math.min(index, list.count - 1)) : 0);
 	}
 
 	function page(label: string, icon: string, run: var): var {

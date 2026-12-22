@@ -52,8 +52,8 @@ _task_spawn() {
         _TASK_STATUS=$TASKS_DIR/$i.status
         _TASK_DETAILS=$TASKS_DIR/$i.details
         "${_TASK_FUNCS[i]}" >"$TASKS_DIR/$i.out" 2>&1 </dev/null || rc=$?
-        printf '%s' "${EPOCHREALTIME/[.,]/}" >"$TASKS_DIR/$i.end"
-        printf '%s\n' "$rc" >"$TASKS_DIR/$i.rc"
+        printf '%s' "${EPOCHREALTIME/[.,]/}" >"$TASKS_DIR/$i.end.tmp" && mv -f "$TASKS_DIR/$i.end.tmp" "$TASKS_DIR/$i.end"
+        printf '%s\n' "$rc" >"$TASKS_DIR/$i.rc.tmp" && mv -f "$TASKS_DIR/$i.rc.tmp" "$TASKS_DIR/$i.rc"
     ) &
     _TASK_PIDS[i]=$!
 }

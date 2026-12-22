@@ -705,7 +705,6 @@ if [[ "$MODE" == custom ]]; then
 
     printf '%s\nportal\n' "$FILE" >"$STATUS_FILE"
     echo "$PORTAL_PID" >"$REC_PID_FILE"
-    exec 200>&-
 
     kill -USR1 "$PORTAL_PID" 2>/dev/null || true
     portal_err=""
@@ -733,6 +732,7 @@ if [[ "$MODE" == custom ]]; then
 
     write_state
     STARTED=true
+    exec 200>&-
     # Clean up state and notify if the portal stream ends on its own (e.g. recorded window closed).
     (
         trap - EXIT INT TERM
@@ -775,8 +775,6 @@ fi
 FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
 printf '%s\n%s\n%d %d %d %d\n' "$FILE" "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_H" >"$STATUS_FILE"
 
-exec 200>&-
-
 # Always mix through a dedicated null sink so computer audio and microphone can be
 # toggled live mid-recording without restarting wf-recorder.
 AUDIO_ARGS=()
@@ -791,8 +789,9 @@ write_state
 
 read -ra ENCODER_ARGS <<<"$(encoder_args)"
 
-wf-recorder "${ENCODER_ARGS[@]}" "${AUDIO_ARGS[@]}" -g "$GEOM" -f "$FILE" >/dev/null 2>&1 &
+wf-recorder "${ENCODER_ARGS[@]}" "${AUDIO_ARGS[@]}" -g "$GEOM" -f "$FILE" 200>&- >/dev/null 2>&1 &
 REC_PID=$!
+echo "$REC_PID" >"$REC_PID_FILE"
 disown
 
 sleep 0.5
@@ -802,3 +801,22 @@ if ! kill -0 "$REC_PID" 2>/dev/null; then
     exit 1
 fi
 STARTED=true
+exec 200>&-
+# Clean up state and notify if wf-recorder exits on its own (e.g. monitor unplugged).
+(
+    trap - EXIT INT TERM
+    while kill -0 "$REC_PID" 2>/dev/null; do
+        sleep 0.5
+    done
+    if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$REC_PID" ]]; then
+        rm -f "$REC_PID_FILE" "$STATUS_FILE"
+        cleanup_extras
+        if [[ -s "$FILE" ]]; then
+            notify_saved "$FILE"
+        else
+            play_sound dialog-warning
+            notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "wf-recorder exited before saving" 2>/dev/null || true
+        fi
+    fi
+) 200>&- >/dev/null 2>&1 &
+disown

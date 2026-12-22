@@ -89,6 +89,14 @@ PanelWindow {
 
 	screen: Panels.screen
 
+	Connections {
+		target: Panels
+		function onScreenChanged() {
+			if (!win.shown || !Panels.hasScreen(win.screen))
+				win.screen = Panels.screen;
+		}
+	}
+
 	readonly property bool barBottom: Prefs.values.barPosition === "bottom"
 
 	anchors {

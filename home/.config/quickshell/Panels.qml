@@ -34,6 +34,7 @@ Singleton {
 	property bool locked: false
 	property bool instantLock: false
 	signal lockRefocus()
+	signal relock(bool instant)
 
 	onScreensaverChanged: {
 		if (!screensaver && !locked)
@@ -64,6 +65,7 @@ Singleton {
 		if (root.locked) {
 			root.screensaver = false;
 			root.close();
+			root.relock(!!instant);
 			return;
 		}
 		var fromScreensaver = root.screensaver;
@@ -107,6 +109,18 @@ Singleton {
 
 	// Where the panels, the OSD and the toasts show: the focused monitor.
 	readonly property var screen: Quickshell.screens.find(s => s.name === Hyprland.focusedMonitor?.name) ?? Quickshell.screens[0] ?? null
+
+	function hasScreen(s): bool {
+		return !!s && Quickshell.screens.some(x => x === s);
+	}
+
+	Connections {
+		target: Quickshell
+		function onScreensChanged() {
+			if (root.peekScreen !== "" && !Quickshell.screens.some(s => s.name === root.peekScreen))
+				root.peekScreen = "";
+		}
+	}
 
 	// Also emitted for the panel already open, when it is opened on a new mode.
 	signal opened(string name, string mode, var params)

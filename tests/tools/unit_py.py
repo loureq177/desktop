@@ -90,11 +90,37 @@ class TestDictationModel(unittest.TestCase):
                     pid_path.unlink(missing_ok=True)
 
             with mock.patch.object(self.dm, "BANDS_FILE", str(bands_path)), \
+                 mock.patch.object(self.dm.os, "kill", return_value=None), \
                  mock.patch.object(self.dm.os, "execv", side_effect=fake_execv), \
                  mock.patch.object(self.dm.time, "sleep", side_effect=fast_sleep), \
                  contextlib.suppress(ExecStop):
                 self.dm.watch(str(wav_path), str(pid_path), "99999", quiet, "/fake/dictation")
             return triggered
+
+    def test_watch_cancels_when_recorder_pid_dies(self):
+        with tempfile.TemporaryDirectory(prefix="test-dict-dead-") as td:
+            wav_path = Path(td) / "rec.wav"
+            pid_path = Path(td) / "pid"
+            bands_path = Path(td) / "bands"
+            pid_path.write_text("99999", encoding="utf-8")
+            bands_path.write_text("1 0.1\n", encoding="utf-8")
+            triggered: list[str] = []
+
+            class ExecStop(BaseException):
+                pass
+
+            def fake_execv(_me, argv):
+                triggered.extend(argv)
+                raise ExecStop()
+
+            with mock.patch.object(self.dm, "BANDS_FILE", str(bands_path)), \
+                 mock.patch.object(self.dm.os, "kill", side_effect=ProcessLookupError), \
+                 mock.patch.object(self.dm.os, "execv", side_effect=fake_execv), \
+                 contextlib.suppress(ExecStop):
+                self.dm.watch(str(wav_path), str(pid_path), "99999", 4.0, "/fake/dictation")
+
+            self.assertEqual(triggered, ["/fake/dictation", "cancel"])
+            self.assertFalse(bands_path.exists())
 
     def test_watch_does_not_stop_during_continuous_speech_without_silent_prelude(self):
         import math
@@ -1157,6 +1183,92 @@ class TestDictationWave(unittest.TestCase):
         self.assertGreater(n_lvl, s_lvl)
         self.assertGreater(l_lvl, n_lvl)
         self.assertLessEqual(l_lvl, 1.0)
+
+
+class TestHalRegressions(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.hal = load_module("hal_cli", BIN_DIR / "hal")
+
+    def test_window_float_accepts_mode_before_or_after_selector(self):
+        dispatched: list[str] = []
+        with mock.patch.object(self.hal, "_resolve_window_address", side_effect=lambda s: f"address:{s or 'active'}"), \
+             mock.patch.object(self.hal, "hypr_dispatch", side_effect=dispatched.append):
+            self.assertEqual(self.hal.op_window("float", "on", "firefox")["float"], "enable")
+            self.assertEqual(self.hal.op_window("float", "on", "firefox")["window"], "address:firefox")
+            self.assertEqual(self.hal.op_window("float", "firefox", "off")["float"], "disable")
+            self.assertEqual(self.hal.op_window("float", "firefox", "off")["window"], "address:firefox")
+            self.assertEqual(self.hal.op_window("float", "firefox")["float"], "toggle")
+            self.assertEqual(self.hal.op_window("float", "on")["window"], "address:active")
+            with self.assertRaises(self.hal.HalError):
+                self.hal.op_window("float", "bogus", "firefox")
+
+    def test_mcp_handle_message_catches_unexpected_tool_exceptions(self):
+        with mock.patch.object(self.hal, "_mcp_dispatch_tool", side_effect=ValueError("bad int")):
+            reply = self.hal._mcp_handle_message({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "hal_window", "arguments": {}},
+            })
+        assert reply is not None
+        self.assertTrue(reply["result"]["isError"])
+        self.assertIn("bad int", reply["result"]["content"][0]["text"])
+
+    def test_mcp_stdio_handles_multi_header_framing_and_non_dict_json(self):
+        import io
+
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8")
+        batch = b"[]\n"
+        payload = b"Content-Type: application/json\r\nContent-Length: " + str(len(ping)).encode() + b"\r\n\r\n" + ping + batch
+        fake_stdin = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")
+        out_buf = io.BytesIO()
+        fake_stdout = io.TextIOWrapper(out_buf, encoding="utf-8")
+        with mock.patch.object(self.hal.sys, "stdin", fake_stdin), \
+             mock.patch.object(self.hal.sys, "stdout", fake_stdout):
+            self.hal.run_mcp_stdio()
+        raw = out_buf.getvalue()
+        self.assertIn(b"Content-Length:", raw)
+        self.assertIn(b'"id": 1', raw)
+
+    def test_op_sys_updates_queries_checkupdates_and_pacdiff(self):
+        def fake_run(argv, **_kw):
+            if argv == ["checkupdates"]:
+                return subprocess.CompletedProcess(argv, 0, stdout=b"linux 6.12-1 -> 6.12-2\n", stderr=b"")
+            if argv == ["pacdiff", "-o"]:
+                return subprocess.CompletedProcess(argv, 0, stdout=b"/etc/foo.conf.pacnew\n", stderr=b"")
+            raise AssertionError(f"unexpected call {argv}")
+
+        with mock.patch.object(self.hal.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
+             mock.patch.object(self.hal, "_run", side_effect=fake_run):
+            res = self.hal.op_sys("updates")
+        self.assertEqual(res["count"], 1)
+        self.assertEqual(res["pacnew"], 1)
+        self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
+
+
+class TestClipboardRegressions(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cb = load_module("clipboard_cli", BIN_DIR / "clipboard")
+
+    def test_paste_active_handles_null_activewindow(self):
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **_kw):
+            calls.append(argv)
+            if argv[:2] == ["hyprctl", "activewindow"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="null", stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with mock.patch.object(self.cb.subprocess, "run", side_effect=fake_run):
+            self.cb._paste_active()
+        self.assertEqual(len(calls), 2)
+        self.assertIn('mods = "CTRL"', calls[1][2])
+
+    def test_insert_propagates_decode_failure(self):
+        with mock.patch.object(self.cb.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
+            self.assertEqual(self.cb.insert("42"), 3)
 
 
 if __name__ == "__main__":

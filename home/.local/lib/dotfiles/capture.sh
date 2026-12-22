@@ -1,7 +1,11 @@
 # shellcheck shell=bash
 # Shared helpers for screenshot, record-screen, ocr, and dictation. Source, don't execute.
 
-source "${XDG_CONFIG_HOME:-$HOME/.config}/ui/ui.sh"  # SLURP_ARGS
+SLURP_ARGS=()
+_ui_sh="${XDG_CONFIG_HOME:-$HOME/.config}/ui/ui.sh"
+# shellcheck disable=SC1090
+[[ -r "$_ui_sh" ]] && source "$_ui_sh"  # SLURP_ARGS
+unset _ui_sh
 
 # In the background: canberra-gtk-play lasts as long as the sound, and the
 # notification should not wait for it. Off the lock, which it would hold.

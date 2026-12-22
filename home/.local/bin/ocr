@@ -11,6 +11,7 @@ source "$HOME/.local/lib/dotfiles/capture.sh"
 single_instance ocr_slurp
 
 trap stop_picker EXIT
+trap 'exit 143' INT TERM
 
 pick_region --freeze || exit 0
 is_click "$GEOM" && exit 0

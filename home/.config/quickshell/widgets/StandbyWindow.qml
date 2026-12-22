@@ -104,7 +104,7 @@ PanelWindow {
 	Connections {
 		target: Panels
 		function onScreenChanged() {
-			if (!root.open)
+			if (!root.open || !Panels.hasScreen(root.screen))
 				root.screen = Panels.screen;
 		}
 	}

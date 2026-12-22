@@ -14,6 +14,7 @@ if is_active; then
     systemctl --user stop "$UNIT"
     rm -f "$PID_FILE"
 else
+    systemctl --user reset-failed "$UNIT" >/dev/null 2>&1 || true
     systemd-run --user --unit="${UNIT%.service}" --collect \
         systemd-inhibit --what=idle:handle-lid-switch --who=awake \
         --why="Awake mode" --mode=block \

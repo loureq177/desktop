@@ -115,7 +115,7 @@ LauncherPane {
 		usage: "cmd:" + c.id,
 		desc: c.desc ?? "",
 		argument: c.argument ?? "",
-		keywords: [c.desc, c.keywords].filter(k => k).join(" "),
+		keywords: [typeof c.desc === "string" ? c.desc : "", c.keywords].filter(k => k).join(" "),
 		confirm: c.confirm,
 		chord: c.bind ? Keybinds.chordFor(c.bind) : "",
 		run: c.query ? () => {

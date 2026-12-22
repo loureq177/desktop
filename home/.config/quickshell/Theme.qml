@@ -9,11 +9,29 @@ import "widgets"
 Singleton {
 	id: theme
 
-	// Keep the last valid snapshot so a transient partial read never breaks Theme bindings.
-	property var lastUi: null
+	// Keep a minimal valid snapshot so a missing/empty/partial ui.json never breaks Theme bindings.
+	readonly property var fallbackUi: ({
+		rounding: { window: 12, power: 2.0 },
+		border: { size: 2 },
+		spacing: { gaps_in: 6, gaps_out: 12, fill_single: false },
+		opacity: { active: 1.0, inactive: 1.0, dim_special: 0.55 },
+		animation: { duration: 360 },
+		font: { family: "sans-serif", mono: "monospace", size: 16 },
+		theme: { name: "" },
+		colors: {
+			bg_main: "#0d1117", bg_card: "#161b22", bg_hover: "#21262d", border: "#30363d",
+			accent_blue: "#58a6ff", accent_purple: "#bc8cff", accent_green: "#3fb950",
+			warning: "#d29922", critical: "#f85149",
+			text_main: "#c9d1d9", text_dim: "#8b949e", text_muted: "#484f58",
+			shadow: "#010409", bg_deep: "#010409"
+		},
+		derived: {}
+	})
+	property var lastUi: fallbackUi
 	readonly property var ui: {
 		try {
-			return JSON.parse(uiFile.text());
+			var parsed = JSON.parse(uiFile.text());
+			return parsed && typeof parsed === "object" && parsed.colors ? parsed : theme.lastUi;
 		} catch (e) {
 			return theme.lastUi;
 		}
@@ -52,7 +70,7 @@ Singleton {
 	property bool desktopPreviewActive: false
 	// Normalized 0..1 origin for the radial wallpaper reveal shader.
 	property point wallpaperRevealOrigin: Qt.point(0.5, 0.5)
-	readonly property var activeColors: previewColors ?? ui.colors
+	readonly property var activeColors: previewColors ?? ui?.colors ?? fallbackUi.colors
 
 	CommandRunner {
 		id: desktopPreview
@@ -141,14 +159,14 @@ Singleton {
 	readonly property string bgDeep: activeColors.bg_deep ?? activeColors.shadow
 
 	readonly property color scrimColor: "#000000"
-	readonly property color backdropColor: alpha(scrimColor, ui.opacity.dim_special)
+	readonly property color backdropColor: alpha(scrimColor, ui.opacity?.dim_special ?? 0.55)
 
-	readonly property int borderSize: ui.border.size
+	readonly property int borderSize: ui.border?.size ?? 2
 	// The tiles' hairlines go with the windows' border.
 	readonly property int hairline: borderSize > 0 ? 1 : 0
-	readonly property int roundingWindow: ui.rounding.window
+	readonly property int roundingWindow: ui.rounding?.window ?? 12
 	// The corner a window shows: Hyprland grows the radius by power / 2, the border adds its own.
-	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui.rounding.power ?? 2) / 2 + borderSize : 0
+	readonly property real roundingShown: roundingWindow > 0 ? roundingWindow * (ui.rounding?.power ?? 2) / 2 + borderSize : 0
 	// Derived by apply-ui from rounding.window (two thirds, then 0.6 of that).
 	readonly property int roundingElement: ui.derived?.rounding_element ?? Math.max(6, Math.round(roundingWindow * 2 / 3))
 	readonly property int roundingSubtle: ui.derived?.rounding_subtle ?? Math.max(3, Math.round(roundingElement * 0.6))
@@ -165,8 +183,8 @@ Singleton {
 	// The icon at the start of a launcher row.
 	readonly property int rowIcon: 32
 
-	readonly property string fontFamily: ui.font.family
-	readonly property string fontMono: ui.font.mono
+	readonly property string fontFamily: ui.font?.family ?? "sans-serif"
+	readonly property string fontMono: ui.font?.mono ?? "monospace"
 	// Pixels, like every font size in the shell. Only the big numbers and
 	// glyphs (clock, temperature, emoji) have sizes of their own.
 	readonly property int fontSize: Math.max(10, Math.min(22, ui.font?.size ?? 16))
@@ -177,7 +195,7 @@ Singleton {
 	readonly property int fontSizeLarge: fontSize + 2
 
 	// Effective outer window gap (0 when spacing.edge_gaps is disabled).
-	readonly property int gapsOut: ui.derived?.gaps_out ?? ui.spacing.gaps_out
+	readonly property int gapsOut: ui.derived?.gaps_out ?? ui.spacing?.gaps_out ?? 12
 	// Bar geometry: shared with Hyprland (look.lua) via apply-ui.
 	readonly property int barHeight: ui.derived?.bar_height ?? 30
 	// Tracks outer window gaps, keeping a tight 6 px margin when windows sit flush to the edges.
@@ -195,7 +213,7 @@ Singleton {
 	readonly property int panelMargin: Math.max(10, gapsOut)
 	readonly property int panelTop: barMarginY * 2 + barHeight + panelMargin
 	// One tiled window alone fills the screen below the bar (look.lua).
-	readonly property bool fillSingle: ui.spacing.fill_single ?? false
+	readonly property bool fillSingle: ui.spacing?.fill_single ?? false
 	// Inside a notification card.
 	readonly property int notifPadV: 14
 	readonly property int notifPadH: 16

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 from collections import OrderedDict
+import contextlib
 from datetime import datetime
 import hashlib
 import json
@@ -997,6 +998,11 @@ def cmd_watch(no_notify: bool) -> int:
                 except OSError:
                     chunk = ""
                 if not chunk:
+                    # Child stdout hit EOF; unregister so select() cannot busy-spin at 100% CPU.
+                    with contextlib.suppress(KeyError, ValueError):
+                        sel.unregister(key.fileobj)
+                    with contextlib.suppress(OSError):
+                        key.fileobj.close()  # type: ignore[union-attr]
                     continue
                 buffers[tag] += chunk
                 while "\n" in buffers[tag]:

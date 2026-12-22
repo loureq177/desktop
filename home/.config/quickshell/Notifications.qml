@@ -22,15 +22,23 @@ Singleton {
 	property bool restored: false
 	// The saved id of a row -> the id it has until its notification comes back.
 	property var restoredIds: ({})
+	// Skip images that vanish with the sender (in-memory qsimage and Chromium scoped_dir temp icons).
+	function persistableImage(raw): string {
+		var img = String(raw || "");
+		var check = img.startsWith("image://icon/") ? img.slice("image://icon/".length) : img;
+		if (img.startsWith("image://qsimage/") || /^(?:file:\/\/)?\/tmp\/org\.chromium\.Chromium\.scoped_dir\./.test(check))
+			return "";
+		return img;
+	}
+
 	function saveHistory(): void {
 		var rows = [];
 		for (var i = 0; i < root.history.count; i++) {
 			var r = root.history.get(i);
 			rows.push({
 				nid: r.nid, appName: r.appName, rawApp: r.rawApp, desktopEntry: r.desktopEntry,
-				summary: r.summary, body: r.body, urgency: r.urgency, appIcon: r.appIcon, time: r.time,
-				// A picture sent with the notification is gone with its app.
-				image: r.image.startsWith("image://qsimage/") ? "" : r.image
+				summary: r.summary, body: r.body, urgency: r.urgency, appIcon: root.persistableImage(r.appIcon), time: r.time,
+				image: root.persistableImage(r.image)
 			});
 		}
 		historyFile.setText(JSON.stringify(rows));
@@ -48,7 +56,7 @@ Singleton {
 		for (var i = 0; i < Math.min(saved.length, root.historyLimit); i++) {
 			var r = saved[i];
 			var row = root.row({ id: -(i + 1), appName: r.rawApp, desktopEntry: r.desktopEntry, summary: r.summary, body: r.body,
-				urgency: r.urgency, image: r.image, appIcon: r.appIcon, actions: [], expireTimeout: 0 }, r.time);
+				urgency: r.urgency, image: root.persistableImage(r.image), appIcon: root.persistableImage(r.appIcon), actions: [], expireTimeout: 0 }, r.time);
 			// Named as the app showed it when it was saved: no lookup of a name that may have changed.
 			row.appName = r.appName;
 			root.history.append(root.withoutAppTitle(row));

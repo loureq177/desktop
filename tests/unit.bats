@@ -531,3 +531,59 @@ EOF
     assert_status 0
     [[ "$(cat "$rundir/battery_care")" == "off" ]] || fail "expected off marker"
 }
+
+@test "capture.sh sources cleanly without ui.sh" {
+    local cfg="$BATS_TEST_TMPDIR/empty-cfg"
+    mkdir -p "$cfg"
+    run env XDG_CONFIG_HOME="$cfg" bash -c 'set -euo pipefail; source "$1/home/.local/lib/dotfiles/capture.sh"; echo "LEN=${#SLURP_ARGS[@]}"' _ "$REPO"
+    assert_status 0
+    [[ "$output" == "LEN=0" ]] || fail "expected empty SLURP_ARGS fallback:" "$output"
+}
+
+@test "timer stop closes notification even when unit deletes RING on SIGTERM" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local calls="$BATS_TEST_TMPDIR/gdbus.log"
+    mkdir -p "$fakebin" "$rundir"
+    printf '42\n' >"$rundir/timer-ring"
+
+    cat >"$fakebin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+# Simulate stop_loop deleting timer-ring upon SIGTERM.
+rm -f "$XDG_RUNTIME_DIR/timer-ring"
+EOF
+    cat >"$fakebin/gdbus" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$CALLS_FILE"
+EOF
+    chmod +x "$fakebin"/*
+
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" CALLS_FILE="$calls" \
+        "$REPO/home/.local/bin/timer" stop
+    assert_status 0
+    grep -q "CloseNotification 42" "$calls" || fail "timer stop missed CloseNotification 42:" "$(cat "$calls" 2>/dev/null || echo empty)"
+}
+
+@test "awake-toggle resets failed unit before starting" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local log="$BATS_TEST_TMPDIR/cmds.log"
+    mkdir -p "$fakebin" "$rundir"
+
+    cat >"$fakebin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >>"$LOG_FILE"
+[[ "$2" == "is-active" ]] && exit 3
+exit 0
+EOF
+    cat >"$fakebin/systemd-run" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemd-run %s\n' "$*" >>"$LOG_FILE"
+EOF
+    chmod +x "$fakebin"/*
+
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" LOG_FILE="$log" \
+        "$REPO/home/.local/bin/awake-toggle"
+    assert_status 0
+    grep -q "systemctl --user reset-failed awake-inhibit.service" "$log" || fail "missing reset-failed:" "$(cat "$log")"
+}

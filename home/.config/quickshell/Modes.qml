@@ -96,12 +96,14 @@ Singleton {
 	readonly property int debugCount: debugErrors + debugWarnings
 	readonly property bool recording: recordingMarker.loaded
 	readonly property var recordingState: {
-		if (!recordingStateMarker.loaded)
-			return ({ audio: false, mic: false, cam: false });
+		var empty = { audio: false, mic: false, cam: false };
+		if (!recordingStateMarker.loaded || recordingStateMarker.state === "")
+			return empty;
 		try {
-			return JSON.parse(recordingStateMarker.state);
+			var parsed = JSON.parse(recordingStateMarker.state);
+			return parsed && typeof parsed === "object" ? parsed : empty;
 		} catch (e) {
-			return ({ audio: false, mic: false, cam: false });
+			return empty;
 		}
 	}
 	readonly property bool recordingAudio: recording ? !!recordingState.audio : Prefs.values.recordAudio
@@ -210,7 +212,8 @@ Singleton {
 			timerMoment();
 		timerLeft = left;
 		if (left > 0) {
-			timerTick.interval = ms % 1000 || 1000;
+			// Round up sub-millisecond remainders so Timer.interval (int) never truncates to 0 ms.
+			timerTick.interval = Math.ceil(ms % 1000) || 1000;
 			timerTick.restart();
 		}
 	}
@@ -246,8 +249,14 @@ Singleton {
 	property string lastScheduleTrigger: ""
 
 	function padClock(hhmm: string): string {
-		var [h, m] = hhmm.split(":").map(Number);
-		return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+		var m = String(hhmm ?? "").trim().match(/^(\d{1,2}):(\d{1,2})$/);
+		if (!m)
+			return "";
+		var h = parseInt(m[1], 10);
+		var min = parseInt(m[2], 10);
+		if (h < 0 || h > 23 || min < 0 || min > 59)
+			return "";
+		return String(h).padStart(2, "0") + ":" + String(min).padStart(2, "0");
 	}
 
 	function kelvinFor(percent: real): int {
@@ -265,10 +274,15 @@ Singleton {
 		reloadIfNeutral();
 	}
 
-	function setSchedule(on: string, off: string): void {
-		nightStart = padClock(on);
-		dayStart = padClock(off);
+	function setSchedule(on: string, off: string): bool {
+		var start = padClock(on);
+		var end = padClock(off);
+		if (start === "" || end === "")
+			return false;
+		nightStart = start;
+		dayStart = end;
 		writeNightLightConfig();
+		return true;
 	}
 
 	function readNightLight(): void {

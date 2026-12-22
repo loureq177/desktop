@@ -13,11 +13,13 @@ SOUND="/usr/share/sounds/gnome/default/alarms/boudoir.oga"
 
 # The countdown and the alarm, if it rings: its notification closed ends it.
 stop() {
+    # Read RING before stopping the unit because stop_loop removes it on SIGTERM.
+    local id=""
+    id=$(cat "$RING" 2>/dev/null || true)
     systemctl --user stop "$UNIT.timer" "$UNIT.service" 2>/dev/null || true
-    rm -f "$STATE"
-    local id
-    id=$(cat "$RING" 2>/dev/null) || return 0
-    rm -f "$RING"
+    [[ -n "$id" ]] || id=$(cat "$RING" 2>/dev/null || true)
+    rm -f "$STATE" "$RING"
+    [[ -n "$id" ]] || return 0
     gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
         --method org.freedesktop.Notifications.CloseNotification "$id" >/dev/null 2>&1 || true
 }

@@ -51,6 +51,14 @@ PanelWindow {
 
 	screen: Panels.screen
 
+	Connections {
+		target: Panels
+		function onScreenChanged() {
+			if (!win.shown || !Panels.hasScreen(win.screen))
+				win.screen = Panels.screen;
+		}
+	}
+
 	anchors {
 		top: true
 		bottom: true

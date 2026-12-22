@@ -63,18 +63,17 @@ Singleton {
 		onTriggered: statusFile.reload()
 	}
 
-	// Power supply uevents, as they come.
+	// Power supply uevents, as they come. Die with Quickshell so KillMode=process never orphans udevadm.
 	Process {
 		id: uevents
 		running: root.present
-		command: ["udevadm", "monitor", "--kernel", "--subsystem-match=power_supply"]
+		command: ["setpriv", "--pdeathsig", "TERM", "udevadm", "monitor", "--kernel", "--subsystem-match=power_supply"]
 		stdout: SplitParser {
 			onRead: line => {
 				if (!line.includes("/power_supply/"))
 					return;
 				var m = line.match(/\/power_supply\/([^ \/]+) /);
 				if (m && m[1] !== root.device?.nativePath) {
-					chargerTypeFile.supply = m[1];
 					chargerTypeFile.path = "/sys/class/power_supply/" + m[1] + "/type";
 					chargerTypeFile.reload();
 				}
@@ -99,11 +98,11 @@ Singleton {
 
 	FileView {
 		id: chargerTypeFile
-		property string supply: ""
 		printErrors: false
 		onLoaded: {
-			if (this.text().trim() === "Mains" && supply !== "") {
-				chargerFile.path = "/sys/class/power_supply/" + supply + "/online";
+			var m = String(this.path).match(/\/power_supply\/([^\/]+)\/type$/);
+			if (this.text().trim() === "Mains" && m) {
+				chargerFile.path = "/sys/class/power_supply/" + m[1] + "/online";
 				chargerFile.reload();
 			}
 		}
@@ -163,7 +162,6 @@ Singleton {
 
 	CommandRunner {
 		id: carePrompt
-		mode: "drop"
 		onFinished: (code, out) => {
 			if (code === 0 && out.trim() === "enable")
 				Quickshell.execDetached([Commands.bin + "battery-care", "on"]);
@@ -204,5 +202,11 @@ Singleton {
 				"Battery low", root.percent + "% left" + (critical ? ": plug in the charger" : "")]);
 			return;
 		}
+	}
+
+	// KillMode=process keeps child processes alive across quickshell restarts; stop udevadm cleanly.
+	Component.onDestruction: {
+		uRestart.stop();
+		uevents.running = false;
 	}
 }

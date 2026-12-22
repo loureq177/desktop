@@ -206,39 +206,47 @@ Scope {
 		unlockOutAnim.restart();
 	}
 
+	function engageLock(instant: bool): void {
+		unlockOutAnim.stop();
+		lockInAnim.stop();
+		pamTimeout.stop();
+		inputIdleTimer.stop();
+		errorClearTimer.stop();
+		resumeRefocusTimer.stop();
+		root.inputRevealed = false;
+		root.password = "";
+		root.pendingSecret = "";
+		root.checking = false;
+		root.unlocking = false;
+		root.errorText = "";
+		root.errorPulse = false;
+		root.shakeX = 0;
+		root.bgFade = instant ? 1 : 0;
+		root.uiFade = instant ? 1 : 0;
+		root.screensaverMode = Panels.lockFromScreensaver;
+		root.lockedAt = Date.now();
+		root.resetDotsNow();
+		root.lockActive = true;
+		root.refreshCapsLock();
+		Quickshell.execDetached(["sh", "-c", 'printf "1\\n" > "$1"', "sh", root.runtimeDir + "/quickshell-locked"]);
+		if (!instant)
+			lockInAnim.restart();
+	}
+
 	Connections {
 		target: Panels
 		function onLockedChanged() {
 			if (Panels.locked) {
 				var instant = Panels.instantLock;
 				Panels.instantLock = false;
-				unlockOutAnim.stop();
-				lockInAnim.stop();
-				pamTimeout.stop();
-				inputIdleTimer.stop();
-				errorClearTimer.stop();
-				resumeRefocusTimer.stop();
-				root.inputRevealed = false;
-				root.password = "";
-				root.pendingSecret = "";
-				root.checking = false;
-				root.unlocking = false;
-				root.errorText = "";
-				root.errorPulse = false;
-				root.shakeX = 0;
-				root.bgFade = instant ? 1 : 0;
-				root.uiFade = instant ? 1 : 0;
-				root.screensaverMode = Panels.lockFromScreensaver;
-				root.lockedAt = Date.now();
-				root.resetDotsNow();
-				root.lockActive = true;
-				root.refreshCapsLock();
-				Quickshell.execDetached(["sh", "-c", 'printf "1\\n" > "$1"', "sh", root.runtimeDir + "/quickshell-locked"]);
-				if (!instant)
-					lockInAnim.restart();
+				root.engageLock(instant);
 			} else if (root.lockActive && !unlockOutAnim.running) {
 				root.unlockSuccess();
 			}
+		}
+		function onRelock(instant) {
+			if (root.unlocking || !root.lockActive)
+				root.engageLock(!!instant);
 		}
 		function onLockRefocus() {
 			root.requestRefocus(true);

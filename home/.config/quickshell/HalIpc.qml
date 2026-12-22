@@ -302,9 +302,8 @@ Scope {
 					Modes.setNightLightKelvin(k);
 				} else if (act === "schedule") {
 					var parts = String(value || "").split(",");
-					if (parts.length !== 2)
-						return root.err("schedule expects HH:MM,HH:MM");
-					Modes.setSchedule(parts[0].trim(), parts[1].trim());
+					if (parts.length !== 2 || !Modes.setSchedule(parts[0].trim(), parts[1].trim()))
+						return root.err("schedule expects HH:MM,HH:MM (24-hour)");
 				} else {
 					return root.err("unknown nightlight action: " + act);
 				}

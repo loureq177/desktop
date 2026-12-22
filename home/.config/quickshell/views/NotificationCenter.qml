@@ -291,6 +291,8 @@ Drawer {
 			groupsModel.remove(removeGroups[rg]);
 
 		// 2. Insert, reorder, and update live groups.
+		if (order.length > 0 && win.closeWhenCleared)
+			win.closeWhenCleared = false;
 		animateNewGroups = animate;
 		var targetPos = 0;
 		for (var k = 0; k < order.length; k++) {
@@ -345,6 +347,8 @@ Drawer {
 	}
 
 	function finishGroupLeave(appName: string): void {
+		if (Notifications.history.count > 0 && win.closeWhenCleared)
+			win.closeWhenCleared = false;
 		if (win.closeWhenCleared && Notifications.history.count === 0) {
 			// Hold all groups in place while Clear all staggers out so lower groups never jump up mid-fade.
 			for (var i = 0; i < groupRepeater.count; i++) {
@@ -960,8 +964,13 @@ Drawer {
 										Component.onDestruction: groupDelegate.recalcCardsTarget()
 
 										onLeavingChanged: {
-											if (!leaving)
+											if (!leaving) {
+												leaveAnim.stop();
+												collapsedAfterLeave = false;
+												card.opacity = 1;
+												card.x = 0;
 												return;
+											}
 											leavingTopGap = lastLiveIndex > 0 ? win.cardSpacing : 0;
 											enterAnim.stop();
 											leaveAnim.start();
