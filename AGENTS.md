@@ -1,12 +1,12 @@
-# `desktop` Agent Guide
+# `hal` Agent Guide
 
 ## 3-Repo Boundary & Portability
 
-- **`desktop`** (this repo): public, standalone Arch Linux shell (Hyprland + Quickshell). Must work safely on any Arch laptop or desktop with zero machine-, locale-, or hardware-specific assumptions.
+- **`hal`** (this repo): public, standalone Arch Linux shell (Hyprland + Quickshell). Must work safely on any Arch laptop or desktop with zero machine-, locale-, or hardware-specific assumptions.
 - **`.files`**: private cross-machine terminal/dev environment (`zsh`, `nvim`, `yazi`, agent config; Linux + macOS), optional via `--no-dotfiles`.
 - **`FreshArchLinux`**: private Legion S7 hardware/boot provisioner (UKI, `kexec`, `legion-backlight`, `lofree`, `bedtime`, `hypr/local.lua`, personal audio/OCR quirks).
 
-Gate any hardware-specific behavior in `desktop` on runtime detection so it degrades cleanly to a no-op elsewhere. Keep `home/.config/ui/` (`apply-ui --no-reload`) and `home/.config/apps/catalog.toml` (`apply-apps`) as single sources of truth rather than hand-editing rendered outputs.
+Gate any hardware-specific behavior in `hal` on runtime detection so it degrades cleanly to a no-op elsewhere. Keep `home/.config/ui/` (`apply-ui --no-reload`) and `home/.config/apps/catalog.toml` (`apply-apps`) as single sources of truth rather than hand-editing rendered outputs.
 
 ## Shell UX Invariants
 

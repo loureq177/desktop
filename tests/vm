@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs this desktop in a virtual machine, installed from the working tree.
 #
-#   tests/vm                  open the VM "desktop", made on first use
+#   tests/vm                  open the VM "hal", made on first use
 #   tests/vm NAME             another VM, e.g. one per experiment
 #   tests/vm --new [NAME]     throw the VM away and make it again
 #   tests/vm --no-install     make it, but leave install.sh to be run by hand
@@ -9,7 +9,7 @@
 #
 # A fresh Arch cloud image boots, logs in as "test" (password "test") on tty1,
 # runs install.sh and reboots into the desktop. The repo is mounted in the VM
-# at ~/Projects/desktop, live: edits here show up there. Snapshots, memory,
+# at ~/Projects/hal, live: edits here show up there. Snapshots, memory,
 # CPUs, VMs of other distros: virt-manager, which this opens. Everything runs
 # as you (qemu:///session), with no daemon, group or root; only the missing
 # packages are installed with sudo.
@@ -20,11 +20,11 @@ source "$REPO/home/.local/lib/dotfiles/common.sh"
 
 CONNECT=qemu:///session
 IMAGE_URL=https://geo.mirror.pkgbuild.com/images/latest/Arch-Linux-x86_64-cloudimg.qcow2
-CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/desktop-vm"
+CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/hal-vm"
 # The session's default storage pool: virt-manager lists the disks there.
 DISKS="${XDG_DATA_HOME:-$HOME/.local/share}/libvirt/images"
 
-name=desktop
+name=hal
 new=0
 install=1
 remove=0
@@ -99,9 +99,9 @@ render_node() {
 write_cloud_init() {
     local dir="$1" first_login
     if ((install)); then
-        first_login='"$HOME/Projects/desktop/install.sh" && sudo reboot'
+        first_login='"$HOME/Projects/hal/install.sh" && sudo reboot'
     else
-        first_login="echo 'Install the desktop: ~/Projects/desktop/install.sh'"
+        first_login="echo 'Install hal: ~/Projects/hal/install.sh'"
     fi
     cat >"$dir/user-data" <<EOF
 #cloud-config
@@ -124,13 +124,13 @@ write_files:
     content: |
       [[ -f ~/.bashrc ]] && . ~/.bashrc
       if [[ "\$(tty)" == /dev/tty1 ]]; then
-          until mountpoint -q ~/Projects/desktop; do sleep 1; done
+          until mountpoint -q ~/Projects/hal; do sleep 1; done
           $first_login
       fi
 runcmd:
-  - install -d -o test -g test /home/test/Projects /home/test/Projects/desktop
-  - echo 'desktop /home/test/Projects/desktop 9p trans=virtio,version=9p2000.L,msize=1048576 0 0' >>/etc/fstab
-  - mount /home/test/Projects/desktop
+  - install -d -o test -g test /home/test/Projects /home/test/Projects/hal
+  - echo 'hal /home/test/Projects/hal 9p trans=virtio,version=9p2000.L,msize=1048576 0 0' >>/etc/fstab
+  - mount /home/test/Projects/hal
   - systemctl daemon-reload
   - systemctl restart getty@tty1
 EOF
@@ -157,7 +157,7 @@ create_vm() {
             --memballoon virtio,freePageReporting=on \
             --disk "path=$disk,bus=virtio" \
             --network passt,model=virtio \
-            --filesystem "source.dir=$REPO,target.dir=desktop,accessmode=squash" \
+            --filesystem "source.dir=$REPO,target.dir=hal,accessmode=squash" \
             --video virtio,accel3d=yes \
             --graphics spice,listen=none \
             --graphics "egl-headless${node:+,gl.rendernode=$node}" \

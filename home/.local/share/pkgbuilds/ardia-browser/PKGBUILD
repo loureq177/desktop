@@ -1,0 +1,27 @@
+# Ardia's Linux build from its makers' releases (the tarball: no FUSE, nothing mounted at
+# each start). Built only when apply-apps picks it.
+
+pkgname=ardia-browser
+pkgver=0.2.52
+pkgrel=1
+pkgdesc="Chromium-based browser with vertical sidebar, spaces, and built-in uBlock Origin"
+arch=('x86_64' 'aarch64')
+url="https://github.com/ardia-browser/ardia"
+license=('LicenseRef-Ardia')
+depends=('alsa-lib' 'gtk3' 'hicolor-icon-theme' 'libcups' 'libxkbcommon' 'mesa' 'nss' 'xdg-utils')
+optdepends=('qt6-base: the Qt theme')
+# Prebuilt Chromium: stripping breaks it.
+options=('!strip' '!debug')
+source_x86_64=("$url/releases/download/v$pkgver/Ardia-$pkgver-linux-x64.tar.xz")
+source_aarch64=("$url/releases/download/v$pkgver/Ardia-$pkgver-linux-arm64.tar.xz")
+sha256sums_x86_64=('e0cd7236df2c0fb97c758a1a8fb88cbef0be6418cd801cb9b13492346a9b4414')
+sha256sums_aarch64=('e83c88092b63328663644018cdcba3995158f919de41d9908394c5fceb95ff13')
+
+# The newest release (sysupdate asks).
+_latest() {
+    curl -fsSI --max-time 15 -o /dev/null -w '%{redirect_url}' "$url/releases/latest" | sed -nE 's#.*/tag/v?##p'
+}
+
+package() {
+    bash "$srcdir/ardia/install.sh" --prefix /usr --destdir "$pkgdir"
+}

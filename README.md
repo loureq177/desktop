@@ -1,6 +1,6 @@
-# desktop
+# hal
 
-I created this desktop because I wanted full control over user space, a perfect
+I created **hal** because I wanted full control over user space, a perfect
 UI and UX, and sane defaults.
 
 I focused on:
@@ -87,7 +87,7 @@ dependencies and symlinks.
 ## Install
 
 ```sh
-git clone https://github.com/loureq177/desktop.git ~/Projects/desktop && ~/Projects/desktop/install.sh
+git clone https://github.com/loureq177/hal.git ~/Projects/hal && ~/Projects/hal/install.sh
 ```
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
