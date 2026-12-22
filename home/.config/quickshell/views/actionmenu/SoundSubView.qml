@@ -1162,6 +1162,7 @@ SubViewPage {
 				ready: Audio.source?.ready ?? false
 				muted: Audio.inputMuted
 				value: Audio.inputVolume
+				showMeter: true
 				level: root.visible && !Audio.inputMuted ? Audio.micLevel : 0
 				iconInteractive: true
 				wheelStep: 2

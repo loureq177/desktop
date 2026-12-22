@@ -40,7 +40,7 @@ Singleton {
 
 	function syncMicLevel(): void {
 		var p = micPeak && micPeak.enabled ? micPeak.peak : NaN;
-		micLevel = isFinite(p) ? Math.max(0, Math.min(1, (p - 0.32) / 0.48)) : 0;
+		micLevel = isFinite(p) ? Math.max(0, Math.min(1, (p - 0.28) / 0.52)) : 0;
 	}
 
 	function syncOutputLevel(): void {

@@ -12,9 +12,32 @@ Rectangle {
 	property bool ready: false
 	property bool muted: false
 	property real value: 0
+	property bool showMeter: false
 	property real level: 0
+	property real displayLevel: 0
 	property color tone: Theme.accentBlue
 	property color levelTone: Theme.accentGreen
+
+	onLevelChanged: {
+		var target = muted ? 0 : Math.max(0, Math.min(1, level));
+		meterAnim.stop();
+		meterAnim.duration = target > displayLevel ? 70 : 240;
+		meterAnim.to = target;
+		meterAnim.start();
+	}
+	onMutedChanged: {
+		if (muted) {
+			meterAnim.stop();
+			displayLevel = 0;
+		}
+	}
+
+	NumberAnimation {
+		id: meterAnim
+		target: row
+		property: "displayLevel"
+		easing.type: Easing.OutCubic
+	}
 	property bool iconInteractive: false
 	property int wheelStep: 5
 	property string pageName: ""
@@ -26,7 +49,7 @@ Rectangle {
 	signal pageRequested()
 
 	Layout.fillWidth: true
-	Layout.preferredHeight: 48
+	Layout.preferredHeight: row.showMeter ? 52 : 48
 	radius: Theme.roundingElement
 	color: "transparent"
 
@@ -59,7 +82,7 @@ Rectangle {
 
 		Item {
 			Layout.fillWidth: true
-			Layout.preferredHeight: 48
+			Layout.preferredHeight: row.showMeter ? 52 : 48
 			Layout.alignment: Qt.AlignVCenter
 			enabled: row.ready
 			opacity: row.ready ? 1.0 : 0.4
@@ -68,7 +91,9 @@ Rectangle {
 				id: track
 				anchors.left: parent.left
 				anchors.right: parent.right
-				anchors.verticalCenter: parent.verticalCenter
+				y: row.showMeter
+					? Math.round((parent.height - height - 8) / 2)
+					: Math.round((parent.height - height) / 2)
 				height: slideArea.pressed ? 16 : 14
 				radius: height / 2
 				color: Theme.track
@@ -94,20 +119,6 @@ Rectangle {
 					Behavior on color { ColorAnimation { duration: Theme.animFast } }
 				}
 
-				Rectangle {
-					visible: !row.muted && row.level > 0.005
-					anchors.left: parent.left
-					anchors.top: parent.top
-					anchors.bottom: parent.bottom
-					width: parent.width * Math.max(0, Math.min(1, row.level))
-					radius: parent.radius
-					color: Theme.alpha(row.levelTone, 0.35)
-
-					Behavior on width {
-						NumberAnimation { duration: 60; easing.type: Easing.OutQuad }
-					}
-				}
-
 				MouseArea {
 					id: slideArea
 					anchors.fill: parent
@@ -119,6 +130,27 @@ Rectangle {
 						if (pressed)
 							row.scrubbed(Math.max(0, Math.min(100, mouse.x / track.width * 100)));
 					}
+				}
+			}
+
+			Rectangle {
+				visible: row.showMeter
+				anchors.left: track.left
+				anchors.right: track.right
+				anchors.top: track.bottom
+				anchors.topMargin: 4
+				height: 4
+				radius: 2
+				color: Theme.track
+				clip: true
+
+				Rectangle {
+					anchors.left: parent.left
+					anchors.top: parent.top
+					anchors.bottom: parent.bottom
+					width: parent.width * row.displayLevel
+					radius: parent.radius
+					color: row.muted ? "transparent" : (row.displayLevel > 0.88 ? Theme.warning : row.levelTone)
 				}
 			}
 		}
