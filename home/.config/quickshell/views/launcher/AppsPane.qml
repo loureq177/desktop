@@ -354,12 +354,14 @@ LauncherPane {
 		var pageScore = it => Search.matchScore([[it.label, 0], [it.keywords, 6]], pane.q);
 		var apps = Search.rank(pane.apps, appScore, byUse);
 		var commands = Search.rank(pane.commands, it => Search.itemScore(it, pane.q), byUse);
+		var cmdLabels = new Set(commands.map(c => c.label.toLowerCase()));
+		var dedupSettingRows = pane.settingRows.filter(r => !cmdLabels.has(r.label.toLowerCase()));
 		var settingPages = Search.rank(pages, pageScore);
-		var settingsRows = settingPages.concat(pane.settingRows);
+		var settingsRows = settingPages.concat(dedupSettingRows);
 		var appsScore = apps.length ? appScore(apps[0]) : 99;
 		var commandsScore = commands.length ? Search.itemScore(commands[0], pane.q) : 99;
 		var settingsScore = Math.min(settingPages.length ? pageScore(settingPages[0]) : 99,
-			pane.settingRows.length ? pane.settingRows[0].score : 99);
+			dedupSettingRows.length ? dedupSettingRows[0].score : 99);
 		var groups = [
 			{ heading: "apps", rows: apps, score: appsScore },
 			{ heading: "commands", rows: commands, score: commandsScore },

@@ -285,9 +285,12 @@ StandbyWindow {
 		function onOpened(name, newMode) {
 			if (name !== "look")
 				return;
-			Settings.refresh();
+			var mode = newMode === "wallpaper" || newMode === "accent" || newMode === "accent2" ? newMode : "theme";
+			Settings.refreshUi(Object.keys(Settings.uiChoices).length === 0);
+			if (mode === "wallpaper" || Theme.wallpapers.length === 0)
+				Theme.refreshWallpapers();
 			root.editingHex = false;
-			root.mode = newMode === "wallpaper" || newMode === "accent" || newMode === "accent2" ? newMode : "theme";
+			root.mode = mode;
 			Qt.callLater(() => {
 				root.jumpToCommitted();
 				if (!root.isAccent)

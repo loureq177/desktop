@@ -106,8 +106,8 @@ for _, animation in ipairs({
 	{ leaf = "workspacesIn", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "workspacesOut", speed = 3, bezier = "easeOutQuint" },
 	{ leaf = "zoomFactor", speed = 7, bezier = "quick" },
-	{ leaf = "specialWorkspaceIn", speed = 4, bezier = "default", style = "slide bottom" },
-	{ leaf = "specialWorkspaceOut", speed = 4, bezier = "default", style = "slide top" },
+	{ leaf = "specialWorkspaceIn", speed = 3, bezier = "easeOutQuint", style = "slide bottom" },
+	{ leaf = "specialWorkspaceOut", speed = 3, bezier = "easeOutQuint", style = "slide top" },
 }) do
 	animation.speed = anim_speed(animation.speed)
 	animation.enabled = true

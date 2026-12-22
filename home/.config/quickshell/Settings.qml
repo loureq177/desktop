@@ -148,10 +148,10 @@ Singleton {
 	readonly property var accentPresets: uiChoices.accents ?? []
 
 	function refresh(): void {
-		if (!describe.running)
+		if (!describe.running && hyprOptions.length === 0)
 			describe.running = true;
 		Hyprland.refreshMonitors();
-		refreshUi(true);
+		refreshUi(Object.keys(root.uiChoices).length === 0);
 		Theme.refreshWallpapers();
 		if (!bedtimeGet.running)
 			bedtimeGet.running = true;
