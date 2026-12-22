@@ -113,9 +113,9 @@ class TestClipboard(unittest.TestCase):
                 self.assertIn((["wl-copy"], b"pasted"), calls)
 
     def test_type_text_copies_and_pastes_by_window_class(self):
-        for cls, expected_paste in (
-            ("chrome-web.whatsapp.com__-Default", ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]),
-            ("com.mitchellh.ghostty", ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]),
+        for cls, expected_mods in (
+            ("chrome-web.whatsapp.com__-Default", "CTRL"),
+            ("com.mitchellh.ghostty", "CTRL SHIFT"),
         ):
             calls: list[tuple[list[str], object]] = []
 
@@ -131,8 +131,14 @@ class TestClipboard(unittest.TestCase):
                 self.assertEqual(self.ch.type_text("🔥"), 0)
 
             self.assertIn((["wl-copy"], "🔥".encode()), calls)
-            self.assertIn((expected_paste, None), calls)
-            self.assertNotIn((["wtype", "--", "🔥"], None), calls)
+            self.assertIn(
+                (
+                    ["hyprctl", "eval", f'hl.dispatch(hl.dsp.send_shortcut({{ mods = "{expected_mods}", key = "V" }}))'],
+                    None,
+                ),
+                calls,
+            )
+            self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
 
 
 class TestApplyUi(unittest.TestCase):

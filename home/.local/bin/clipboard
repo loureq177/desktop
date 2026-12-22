@@ -55,17 +55,20 @@ def replace_id(entry_id: str, data: bytes) -> int:
 
 
 def _paste_active() -> None:
-    # Terminals paste the primary selection on Shift+Insert, the clipboard on Ctrl+Shift+V.
+    # Paste via Hyprland's compositor shortcut (real XKB keymap) rather than wtype:
+    # wtype's synthetic virtual-keyboard keymap assigns keycode 1 (KEY_ESC) to its
+    # first key, which Chromium/Wayland misreads as Shift+Esc (Task Manager).
     win = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True)
     cls = ""
     with contextlib.suppress(ValueError):
         cls = json.loads(win.stdout).get("class", "")
-    paste = (
-        ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
-        if any(t in cls for t in TERMINALS)
-        else ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
+    mods = "CTRL SHIFT" if any(t in cls for t in TERMINALS) else "CTRL"
+    subprocess.run(
+        ["hyprctl", "eval", f'hl.dispatch(hl.dsp.send_shortcut({{ mods = "{mods}", key = "V" }}))'],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
     )
-    subprocess.run(paste, stderr=subprocess.DEVNULL, check=False)
 
 
 def insert(entry_id: str, mime: str = "") -> int:
