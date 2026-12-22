@@ -29,6 +29,10 @@ UNIT_NAME = "shell-debug.service"
 MAX_LOG_LINES = 500
 TRIM_THRESHOLD = 600
 DEFAULT_COOLDOWN_SEC = 60.0
+DEFAULT_BATCH_MS = 500
+MAX_BATCH_WAIT_SEC = 1.5
+CAUSED_BY_FLUSH_SEC = 0.15
+RELOAD_TEARDOWN_GRACE_SEC = 2.0
 
 # --- Noise filters & parsers -------------------------------------------------
 
@@ -66,6 +70,9 @@ QS_WARN_PATTERNS = (
 )
 
 QS_LOC_RE = re.compile(r"@([^\s\[]+)\[(\d+):(?:-?\d+)\]")
+QS_ANY_FILE_RE = re.compile(r"@([^\s\[]+)\[(?:-?\d+):(?:-?\d+)\]")
+QS_CAUSED_BY_RE = re.compile(r"^\s*ERROR:\s+caused by\s+(.*)$")
+QS_CONFIG_LOADED_RE = re.compile(r"\bINFO:\s+Configuration Loaded\b")
 HYPR_LUA_LOC_RE = re.compile(r"([A-Za-z0-9_./-]+\.lua:\d+)")
 
 HYPR_NOISE_PATTERNS = (
@@ -156,6 +163,139 @@ def parse_quickshell_line(line: str) -> dict[str, Any] | None:
     }
 
 
+def is_quickshell_reload_ok(line: str) -> bool:
+    return bool(QS_CONFIG_LOADED_RE.search(strip_ansi(line)))
+
+
+def is_reload_error_event(ev: dict[str, Any]) -> bool:
+    if ev.get("reload_error"):
+        return True
+    if ev.get("source") != "quickshell":
+        return False
+    msg = str(ev.get("message") or "")
+    return msg.startswith(("Failed to load configuration", "caused by "))
+
+
+class QuickshellLogAssembler:
+    """Coalesces Quickshell multi-line `ERROR: Failed to load configuration` +
+    `ERROR:   caused by ...` chains into a single deduplicated root-cause error."""
+
+    def __init__(
+        self,
+        flush_sec: float = CAUSED_BY_FLUSH_SEC,
+        teardown_grace_sec: float = RELOAD_TEARDOWN_GRACE_SEC,
+    ) -> None:
+        self.flush_sec = flush_sec
+        self.teardown_grace_sec = teardown_grace_sec
+        self._pending: dict[str, Any] | None = None
+        self._pending_causes: list[str] = []
+        self._pending_raw: list[str] = []
+        self._pending_at: float = 0.0
+        self._last_reload_ok_at: float | None = None
+
+    @property
+    def has_pending(self) -> bool:
+        return self._pending is not None
+
+    def _finalize(self) -> dict[str, Any] | None:
+        if self._pending is None:
+            return None
+        ev = self._pending
+        causes = self._pending_causes
+        raw_lines = self._pending_raw
+        self._pending = None
+        self._pending_causes = []
+        self._pending_raw = []
+        self._pending_at = 0.0
+
+        if not causes:
+            return ev
+
+        # Pick the deepest cause as the root cause; prefer deepest valid file:line, else file name.
+        location = ev["location"]
+        for cause in causes:
+            m_loc = QS_LOC_RE.search(cause)
+            if m_loc:
+                location = f"{m_loc.group(1)}:{m_loc.group(2)}"
+            else:
+                m_file = QS_ANY_FILE_RE.search(cause)
+                if m_file:
+                    location = m_file.group(1)
+
+        root_cause = re.sub(r"^@[^\s\[]+\[(?:-?\d+):(?:-?\d+)\]:\s*", "", causes[-1]).strip()
+        base_msg = ev["message"]
+        message = f"{base_msg}: {root_cause}" if root_cause else base_msg
+        return {
+            "ts": ev["ts"],
+            "source": "quickshell",
+            "severity": "error",
+            "location": location,
+            "message": message,
+            "fingerprint": make_fingerprint("quickshell", location, message),
+            "raw": "\n".join(raw_lines),
+            "reload_error": True,
+        }
+
+    def feed(self, line: str, now_mono: float | None = None) -> tuple[list[dict[str, Any]], bool]:
+        """Process one Quickshell log line. Returns `(emitted_events, reload_succeeded)`."""
+        t = time.monotonic() if now_mono is None else now_mono
+        stripped = strip_ansi(line).strip()
+        if not stripped:
+            return [], False
+
+        emitted: list[dict[str, Any]] = []
+
+        if self._pending is not None:
+            m_cause = QS_CAUSED_BY_RE.match(stripped)
+            if m_cause:
+                self._pending_causes.append(m_cause.group(1).strip())
+                self._pending_raw.append(stripped)
+                self._pending_at = t
+                return [], False
+            fin = self._finalize()
+            if fin:
+                emitted.append(fin)
+
+        if is_quickshell_reload_ok(stripped):
+            self._last_reload_ok_at = t
+            return emitted, True
+
+        ev = parse_quickshell_line(stripped)
+        if not ev:
+            return emitted, False
+
+        # Qt6 evaluates bindings on signals emitted while tearing down the old QML engine right
+        # after `INFO: Configuration Loaded`, logging bogus `Unable to assign [undefined]` from
+        # the dead QQmlContext. Suppress only those during the short teardown window.
+        if (
+            ev["severity"] == "warn"
+            and "Unable to assign [undefined]" in ev["message"]
+            and self._last_reload_ok_at is not None
+            and (t - self._last_reload_ok_at) <= self.teardown_grace_sec
+        ):
+            return emitted, False
+
+        if ev["message"].startswith("Failed to load configuration"):
+            ev["reload_error"] = True
+            self._pending = ev
+            self._pending_causes = []
+            self._pending_raw = [stripped]
+            self._pending_at = t
+            return emitted, False
+
+        emitted.append(ev)
+        return emitted, False
+
+    def flush(self, now_mono: float | None = None, force: bool = False) -> list[dict[str, Any]]:
+        if self._pending is None:
+            return []
+        t = time.monotonic() if now_mono is None else now_mono
+        if not force and (t - self._pending_at) < self.flush_sec:
+            return []
+        fin = self._finalize()
+        return [fin] if fin else []
+
+
 def parse_hyprland_line(line: str) -> dict[str, Any] | None:
     stripped = strip_ansi(line).strip()
     if not stripped:
@@ -236,10 +376,31 @@ class EventStore:
         self._total = 0
         self._errors = 0
         self._warnings = 0
+        self._last_log_size = 0
         self._load_existing()
+
+    def _current_log_size(self) -> int:
+        try:
+            return self.log_path.stat().st_size
+        except OSError:
+            return 0
+
+    def _sync_if_cleared(self) -> None:
+        """Reset in-memory counters if another process (e.g. `shell-debug clear`) truncated the log."""
+        size = self._current_log_size()
+        if size < self._last_log_size:
+            self._by_fp.clear()
+            self._last_notified.clear()
+            self._total = 0
+            self._errors = 0
+            self._warnings = 0
+            self._last_log_size = 0
+            if size > 0:
+                self._load_existing()
 
     def _load_existing(self) -> None:
         if not self.log_path.is_file():
+            self._last_log_size = 0
             return
         try:
             for line in self.log_path.read_text(encoding="utf-8").splitlines():
@@ -247,6 +408,7 @@ class EventStore:
                     continue
                 ev = json.loads(line)
                 self._ingest_memory(ev)
+            self._last_log_size = self._current_log_size()
         except (OSError, json.JSONDecodeError):
             pass
 
@@ -306,10 +468,12 @@ class EventStore:
 
     def record(self, ev: dict[str, Any], now_mono: float | None = None) -> tuple[bool, int]:
         self.dir.mkdir(parents=True, exist_ok=True)
+        self._sync_if_cleared()
         count = self._ingest_memory(ev)
         with self.log_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
         self._trim_log_if_needed()
+        self._last_log_size = self._current_log_size()
         self.write_summary()
 
         t = time.monotonic() if now_mono is None else now_mono
@@ -332,6 +496,50 @@ class EventStore:
         tmp.write_text("\n".join(kept) + "\n", encoding="utf-8")
         os.replace(tmp, self.log_path)
 
+    def resolve_reload_errors(self) -> int:
+        """Clear superseded Quickshell config-load errors once configuration loads cleanly."""
+        self._sync_if_cleared()
+        if not self.log_path.is_file():
+            return 0
+        try:
+            raw_lines = self.log_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return 0
+
+        kept_events: list[dict[str, Any]] = []
+        removed = 0
+        for line in raw_lines:
+            if not line.strip():
+                continue
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if is_reload_error_event(ev):
+                removed += 1
+            else:
+                kept_events.append(ev)
+
+        if removed == 0:
+            return 0
+
+        self._by_fp.clear()
+        self._total = 0
+        self._errors = 0
+        self._warnings = 0
+        for ev in kept_events:
+            self._ingest_memory(ev)
+        # Drop cooldown entries for cleared reload errors so a future failure notifies immediately.
+        self._last_notified = {fp: ts for fp, ts in self._last_notified.items() if fp in self._by_fp}
+
+        tmp = self.log_path.with_suffix(".jsonl.tmp")
+        content = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in kept_events)
+        tmp.write_text((content + "\n") if content else "", encoding="utf-8")
+        os.replace(tmp, self.log_path)
+        self._last_log_size = self._current_log_size()
+        self.write_summary()
+        return removed
+
     def clear(self) -> None:
         self.dir.mkdir(parents=True, exist_ok=True)
         self._by_fp.clear()
@@ -340,10 +548,55 @@ class EventStore:
         self._errors = 0
         self._warnings = 0
         self.log_path.write_text("", encoding="utf-8")
+        self._last_log_size = 0
         self.write_summary()
 
 
 # --- Notifications -----------------------------------------------------------
+
+
+class NotificationBatcher:
+    """Coalesces bursts of errors/warnings within a short debounce window into a single toast."""
+
+    def __init__(self, batch_sec: float = DEFAULT_BATCH_MS / 1000.0, max_wait_sec: float = MAX_BATCH_WAIT_SEC) -> None:
+        self.batch_sec = max(0.0, batch_sec)
+        self.max_wait_sec = max(self.batch_sec, max_wait_sec)
+        self._items: OrderedDict[str, tuple[dict[str, Any], int]] = OrderedDict()
+        self._first_at: float = 0.0
+        self._last_at: float = 0.0
+
+    @property
+    def has_pending(self) -> bool:
+        return bool(self._items)
+
+    def add(self, ev: dict[str, Any], count: int, now_mono: float | None = None) -> None:
+        t = time.monotonic() if now_mono is None else now_mono
+        if not self._items:
+            self._first_at = t
+        self._last_at = t
+        fp = str(ev.get("fingerprint") or "")
+        self._items[fp] = (ev, count)
+
+    def drop_reload_errors(self) -> None:
+        for fp in [k for k, (ev, _) in self._items.items() if is_reload_error_event(ev)]:
+            del self._items[fp]
+        if not self._items:
+            self._first_at = 0.0
+            self._last_at = 0.0
+
+    def pop_ready(self, now_mono: float | None = None, force: bool = False) -> list[tuple[dict[str, Any], int]]:
+        if not self._items:
+            return []
+        t = time.monotonic() if now_mono is None else now_mono
+        quiet_done = (t - self._last_at) >= self.batch_sec
+        capped = (t - self._first_at) >= self.max_wait_sec
+        if not force and not quiet_done and not capped:
+            return []
+        out = list(self._items.values())
+        self._items.clear()
+        self._first_at = 0.0
+        self._last_at = 0.0
+        return out
 
 
 def format_agent_snippet(ev: dict[str, Any], log_path: Path) -> str:
@@ -354,14 +607,44 @@ def format_agent_snippet(ev: dict[str, Any], log_path: Path) -> str:
     )
 
 
-def send_notification(ev: dict[str, Any], count: int, log_path: Path) -> None:
+def format_batch_notification(items: list[tuple[dict[str, Any], int]], log_path: Path) -> tuple[str, str, str, str]:
+    """Return `(urgency, title, body, agent_snippet)` for a 1+ item notification batch."""
+    if len(items) == 1:
+        ev, count = items[0]
+        urgency = "critical" if ev.get("severity") == "error" else "normal"
+        suffix = f" (×{count})" if count > 1 else ""
+        title = f"Debug · {ev['source']}: {ev['location']}{suffix}"
+        body = str(ev.get("message", ""))[:260]
+        return urgency, title, body, format_agent_snippet(ev, log_path)
+
+    errors = sum(1 for ev, _ in items if ev.get("severity") == "error")
+    warnings = len(items) - errors
+    urgency = "critical" if errors > 0 else "normal"
+    parts: list[str] = []
+    if errors:
+        parts.append(f"{errors} error" + ("s" if errors != 1 else ""))
+    if warnings:
+        parts.append(f"{warnings} warning" + ("s" if warnings != 1 else ""))
+    sources = sorted({str(ev.get("source", "")) for ev, _ in items if ev.get("source")})
+    src_label = f" ({sources[0]})" if len(sources) == 1 else ""
+    title = f"Debug · {', '.join(parts)}{src_label}"
+
+    lines: list[str] = []
+    for ev, count in items[:4]:
+        cnt = f" ×{count}" if count > 1 else ""
+        msg = str(ev.get("message", "")).splitlines()[0][:90]
+        lines.append(f"• {ev['location']}{cnt} — {msg}")
+    if len(items) > 4:
+        lines.append(f"… +{len(items) - 4} more")
+    body = "\n".join(lines)[:380]
+
+    snippet = "\n\n".join(format_agent_snippet(ev, log_path) for ev, _ in items)
+    return urgency, title, body, snippet
+
+
+def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) -> None:
     if not shutil.which("notify-send"):
         return
-    urgency = "critical" if ev.get("severity") == "error" else "normal"
-    suffix = f" (×{count})" if count > 1 else ""
-    title = f"Debug · {ev['source']}: {ev['location']}{suffix}"
-    body = str(ev.get("message", ""))[:260]
-    snippet = format_agent_snippet(ev, log_path)
     self_bin = str(Path.home() / ".local/bin/shell-debug")
 
     def _dispatch() -> None:
@@ -396,6 +679,18 @@ def send_notification(ev: dict[str, Any], count: int, log_path: Path) -> None:
             pass
 
     threading.Thread(target=_dispatch, daemon=True).start()
+
+
+def send_notification(ev: dict[str, Any], count: int, log_path: Path) -> None:
+    urgency, title, body, snippet = format_batch_notification([(ev, count)], log_path)
+    _dispatch_notification(urgency, title, body, snippet)
+
+
+def send_batch_notification(items: list[tuple[dict[str, Any], int]], log_path: Path) -> None:
+    if not items:
+        return
+    urgency, title, body, snippet = format_batch_notification(items, log_path)
+    _dispatch_notification(urgency, title, body, snippet)
 
 
 # --- Hyprland log & configerrors helpers -------------------------------------
@@ -538,10 +833,11 @@ def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> in
             text=True,
             check=False,
         )
+        qs_assembler = QuickshellLogAssembler()
         for line in qs.stdout.splitlines():
-            ev = parse_quickshell_line(line)
-            if ev:
-                events.append(ev)
+            emitted, _ = qs_assembler.feed(line)
+            events.extend(emitted)
+        events.extend(qs_assembler.flush(force=True))
 
         sys_res = subprocess.run(
             ["journalctl", "--user", "-p", "err", "--since", since, "--no-pager", "-o", "json"],
@@ -627,8 +923,11 @@ def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> in
 
 def cmd_watch(no_notify: bool) -> int:
     cooldown = float(os.environ.get("SHELL_DEBUG_COOLDOWN", DEFAULT_COOLDOWN_SEC))
+    batch_ms = float(os.environ.get("SHELL_DEBUG_BATCH_MS", DEFAULT_BATCH_MS))
     store = EventStore(state_dir(), cooldown_sec=cooldown)
     store.write_summary()
+    qs_assembler = QuickshellLogAssembler()
+    batcher = NotificationBatcher(batch_sec=batch_ms / 1000.0)
 
     marker = runtime_marker()
     marker.write_text(f"{os.getpid()}\n", encoding="utf-8")
@@ -679,17 +978,19 @@ def cmd_watch(no_notify: bool) -> int:
             return
         should_notify, count = store.record(ev)
         if should_notify and not no_notify:
-            send_notification(ev, count, store.log_path)
+            batcher.add(ev, count)
 
     for ev in check_hypr_configerrors():
         _handle(ev)
 
     buffers: dict[str, str] = {"quickshell": "", "systemd": ""}
     last_cfg_check = time.monotonic()
+    last_hypr_poll = time.monotonic()
 
     try:
         while not stop:
-            for key, _ in sel.select(timeout=1.0):
+            wait = 0.15 if (qs_assembler.has_pending or batcher.has_pending) else 1.0
+            for key, _ in sel.select(timeout=wait):
                 tag = str(key.data)
                 try:
                     chunk = key.fileobj.read()  # type: ignore[union-attr]
@@ -701,7 +1002,12 @@ def cmd_watch(no_notify: bool) -> int:
                 while "\n" in buffers[tag]:
                     line, buffers[tag] = buffers[tag].split("\n", 1)
                     if tag == "quickshell":
-                        _handle(parse_quickshell_line(line))
+                        emitted, reloaded = qs_assembler.feed(line)
+                        for ev in emitted:
+                            _handle(ev)
+                        if reloaded:
+                            batcher.drop_reload_errors()
+                            store.resolve_reload_errors()
                     elif tag == "systemd":
                         try:
                             entry = json.loads(line)
@@ -709,37 +1015,52 @@ def cmd_watch(no_notify: bool) -> int:
                             continue
                         _handle(parse_systemd_journal_entry(entry))
 
+            for ev in qs_assembler.flush():
+                _handle(ev)
+
+            ready_batch = batcher.pop_ready()
+            if ready_batch and not no_notify:
+                send_batch_notification(ready_batch, store.log_path)
+
+            now_m = time.monotonic()
             # Poll Hyprland log tail gently (1 Hz) and handle log rotation/restart.
-            latest_hlog = find_hyprland_log()
-            if latest_hlog != hlog:
-                if hfile:
-                    hfile.close()
-                hlog = latest_hlog
-                hfile = None
-                hpos = 0
-                if hlog:
+            if now_m - last_hypr_poll >= 1.0:
+                last_hypr_poll = now_m
+                latest_hlog = find_hyprland_log()
+                if latest_hlog != hlog:
+                    if hfile:
+                        hfile.close()
+                    hlog = latest_hlog
+                    hfile = None
+                    hpos = 0
+                    if hlog:
+                        try:
+                            hfile = hlog.open("r", encoding="utf-8", errors="replace")
+                            hfile.seek(0, os.SEEK_END)
+                            hpos = hfile.tell()
+                        except OSError:
+                            hfile = None
+                if hfile and hlog:
                     try:
-                        hfile = hlog.open("r", encoding="utf-8", errors="replace")
-                        hfile.seek(0, os.SEEK_END)
+                        size = hlog.stat().st_size
+                        if size < hpos:
+                            hfile.seek(0)
+                        for line in hfile:
+                            _handle(parse_hyprland_line(line))
                         hpos = hfile.tell()
                     except OSError:
-                        hfile = None
-            if hfile and hlog:
-                try:
-                    size = hlog.stat().st_size
-                    if size < hpos:
-                        hfile.seek(0)
-                    for line in hfile:
-                        _handle(parse_hyprland_line(line))
-                    hpos = hfile.tell()
-                except OSError:
-                    pass
+                        pass
 
-            if time.monotonic() - last_cfg_check >= 15.0:
-                last_cfg_check = time.monotonic()
+            if now_m - last_cfg_check >= 15.0:
+                last_cfg_check = now_m
                 for ev in check_hypr_configerrors():
                     _handle(ev)
     finally:
+        for ev in qs_assembler.flush(force=True):
+            _handle(ev)
+        final_batch = batcher.pop_ready(force=True)
+        if final_batch and not no_notify:
+            send_batch_notification(final_batch, store.log_path)
         if hfile:
             hfile.close()
         sel.close()

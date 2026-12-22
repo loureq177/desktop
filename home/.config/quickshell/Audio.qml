@@ -29,12 +29,27 @@ Singleton {
 	readonly property string icon: muted ? "volume-x" : volume <= 1 ? "volume" : volume <= 50 ? "volume-1" : "volume-2"
 	// How loud the microphone is while dictating, 0..1: from a quiet room (-30 dB) to -6 dB.
 	// Quickshell's peak is the sample's cube root, 0.32 and 0.8 here.
-	readonly property real micLevel: micPeak && isFinite(micPeak.peak) ? Math.max(0, Math.min(1, (micPeak.peak - 0.32) / 0.48)) : 0
+	// Updated imperatively (not a declarative binding) so hot-reload teardown of PwNodePeakMonitor
+	// never triggers Qt6's dead-context "Unable to assign [undefined] to double" warning.
+	property real micLevel: 0
 	// Live output level while non-system audio plays, 0..1.
-	readonly property real outputLevel: playing && !muted && sinkPeak && isFinite(sinkPeak.peak) ? Math.max(0, Math.min(1, (sinkPeak.peak - 0.08) / 0.72)) : 0
+	property real outputLevel: 0
 	// Tracks whether non-silent audio is actively reaching the sink (clears ~280 ms after pause
 	// instead of waiting 4-5 s for browsers/Spotify to cork their PipeWire stream).
 	property bool sinkAudible: false
+
+	function syncMicLevel(): void {
+		var p = micPeak ? micPeak.peak : NaN;
+		micLevel = isFinite(p) ? Math.max(0, Math.min(1, (p - 0.32) / 0.48)) : 0;
+	}
+
+	function syncOutputLevel(): void {
+		var p = sinkPeak ? sinkPeak.peak : NaN;
+		outputLevel = playing && !muted && isFinite(p) ? Math.max(0, Math.min(1, (p - 0.08) / 0.72)) : 0;
+	}
+
+	onPlayingChanged: syncOutputLevel()
+	onMutedChanged: syncOutputLevel()
 
 	// A key pressed past 0 or 100: the OSD bounces that way.
 	signal atLimit(int direction)
@@ -127,7 +142,7 @@ Singleton {
 	// Links from non-ignored playback streams to real output sinks (excludes record_mix & peak monitors).
 	readonly property var rawStreamLinks: {
 		var ids = {};
-		for (var s of root.rawStreams)
+		for (var s of (root.rawStreams ?? []))
 			ids[s.id] = true;
 		return (Pipewire.links.values ?? []).filter(l => AudioModel.isRealSinkLink(l, ids));
 	}
@@ -152,7 +167,7 @@ Singleton {
 
 	// Qualified playback client streams: explicit media/game/call roles, active MPRIS players,
 	// voice-call apps capturing the mic, or unlabeled streams that proved sustained audible output.
-	readonly property var streams: root.rawStreams.filter(n =>
+	readonly property var streams: (root.rawStreams ?? []).filter(n =>
 		AudioModel.isQualifiedStream(n, root.mprisFor(n) !== null, root.micAppKeys, root.qualifiedStreamIds)
 	).sort((a, b) => streamTitle(a).localeCompare(streamTitle(b)) || a.id - b.id)
 
@@ -160,11 +175,11 @@ Singleton {
 	// real media/games qualify after sustained audio while short notification chimes are dropped.
 	readonly property var candidateStreams: {
 		var activeIds = {};
-		for (var l of root.rawStreamLinks) {
+		for (var l of (root.rawStreamLinks ?? [])) {
 			if (l.state === PwLinkState.Active && l.source)
 				activeIds[l.source.id] = true;
 		}
-		return root.rawStreams.filter(n =>
+		return (root.rawStreams ?? []).filter(n =>
 			n.ready
 			&& activeIds[n.id]
 			&& !(n.audio?.muted ?? false)
@@ -175,19 +190,19 @@ Singleton {
 	// Links from qualified playback streams to real output sinks.
 	readonly property var streamLinks: {
 		var ids = {};
-		for (var s of root.streams)
+		for (var s of (root.streams ?? []))
 			ids[s.id] = true;
-		return root.rawStreamLinks.filter(l => l.source && ids[l.source.id]);
+		return (root.rawStreamLinks ?? []).filter(l => l.source && ids[l.source.id]);
 	}
 
 	// Non-system playback streams with an Active PipeWire link and not per-app muted.
 	readonly property var linkActiveStreams: {
 		var activeIds = {};
-		for (var l of root.streamLinks) {
+		for (var l of (root.streamLinks ?? [])) {
 			if (l.state === PwLinkState.Active && l.source)
 				activeIds[l.source.id] = true;
 		}
-		return root.streams.filter(n => activeIds[n.id] && !(n.audio?.muted ?? false));
+		return (root.streams ?? []).filter(n => activeIds[n.id] && !(n.audio?.muted ?? false));
 	}
 
 	// Recency counter per MPRIS dbusName so pausing a player preserves MRU order instead of
@@ -230,7 +245,7 @@ Singleton {
 			return p ? p.isPlaying : false;
 		});
 	}
-	readonly property bool playing: playingStreams.length > 0
+	readonly property bool playing: (playingStreams ?? []).length > 0
 
 	// Mini icons for every actively playing stream (up to 3) so concurrent sources show multiple icons.
 	readonly property var playingIcons: playingStreams.slice(0, 3).map(s => ({
@@ -478,7 +493,7 @@ Singleton {
 	}
 
 	PwObjectTracker {
-		objects: [root.sink, root.source].concat(root.rawStreams, root.rawStreamLinks, root.micCaptureNodes).filter(n => n)
+		objects: [root.sink, root.source].concat(root.rawStreams ?? [], root.rawStreamLinks ?? [], root.micCaptureNodes ?? []).filter(n => n)
 	}
 
 	// Monitor only unqualified active-link streams until they either sustain audible audio for
@@ -528,6 +543,8 @@ Singleton {
 		id: micPeak
 		node: root.source
 		enabled: Modes.dictation === "recording"
+		onPeakChanged: root.syncMicLevel()
+		onEnabledChanged: root.syncMicLevel()
 	}
 
 	// Sink monitor: enabled while any non-system link is Active and unmuted.
@@ -535,8 +552,10 @@ Singleton {
 	PwNodePeakMonitor {
 		id: sinkPeak
 		node: root.sink
-		enabled: root.linkActiveStreams.length > 0 && !root.muted
+		enabled: (root.linkActiveStreams ?? []).length > 0 && !root.muted
+		onEnabledChanged: root.syncOutputLevel()
 		onPeakChanged: {
+			root.syncOutputLevel();
 			if (peak > 0.002) {
 				root.sinkAudible = true;
 				silenceHold.restart();

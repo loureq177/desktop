@@ -745,6 +745,95 @@ class TestShellDebug(unittest.TestCase):
             self.assertEqual(cleared["total"], 0)
             self.assertEqual(cleared["unique"], 0)
 
+    def test_quickshell_assembler_coalesces_caused_by_and_resolves_on_reload(self):
+        asm = self.sd.QuickshellLogAssembler(flush_sec=0.15)
+        lines = [
+            " ERROR: Failed to load configuration",
+            " ERROR:   caused by @shell.qml[10:2]: Type WallpaperView unavailable",
+            " ERROR:   caused by @views/WallpaperView.qml[-1:-1]: Type Audio unavailable",
+            " ERROR:   caused by @Audio.qml[7:1]: Script qs:@/qs/AudioModel.js unavailable",
+            " ERROR:   caused by @AudioModel.js[-1:-1]: File not found",
+        ]
+        emitted: list[dict] = []
+        for idx, line in enumerate(lines):
+            evs, reloaded = asm.feed(line, now_mono=10.0 + idx * 0.01)
+            emitted.extend(evs)
+            self.assertFalse(reloaded)
+        self.assertEqual(emitted, [])
+        self.assertEqual(asm.flush(now_mono=10.10), [])
+        emitted.extend(asm.flush(now_mono=10.25))
+        self.assertEqual(len(emitted), 1)
+        self.assertEqual(emitted[0]["location"], "AudioModel.js")
+        self.assertEqual(emitted[0]["message"], "Failed to load configuration: File not found")
+        self.assertTrue(emitted[0]["reload_error"])
+
+        # Clean reload signal is detected and resolves only reload errors, preserving runtime warnings.
+        with tempfile.TemporaryDirectory(prefix="test-shell-debug-reload-") as td:
+            store = self.sd.EventStore(Path(td), cooldown_sec=60.0)
+            store.record(emitted[0], now_mono=10.25)
+            runtime_warn = self.sd.parse_quickshell_line(
+                "  WARN scene: @Bar.qml[42:2]: Binding loop detected for property \"width\""
+            )
+            store.record(runtime_warn, now_mono=10.30)
+
+            evs2, reloaded = asm.feed("  INFO: Configuration Loaded", now_mono=11.0)
+            self.assertEqual(evs2, [])
+            self.assertTrue(reloaded)
+            removed = store.resolve_reload_errors()
+            self.assertEqual(removed, 1)
+            summary = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["errors"], 0)
+            self.assertEqual(summary["warnings"], 1)
+            self.assertEqual(summary["unique"], 1)
+
+    def test_notification_batcher_coalesces_bursts_and_formats_summary(self):
+        batcher = self.sd.NotificationBatcher(batch_sec=0.5, max_wait_sec=1.5)
+        e1 = self.sd.parse_quickshell_line("  WARN scene: @Audio.qml[34:2]: Unable to assign [undefined] to double")
+        e2 = self.sd.parse_quickshell_line("  ERROR: @Bar.qml[12:2]: TypeError: Cannot read property 'x' of null")
+        batcher.add(e1, 1, now_mono=100.0)
+        batcher.add(e2, 2, now_mono=100.2)
+        self.assertEqual(batcher.pop_ready(now_mono=100.5), [])
+
+        ready = batcher.pop_ready(now_mono=100.75)
+        self.assertEqual(len(ready), 2)
+        urgency, title, body, snippet = self.sd.format_batch_notification(ready, Path("/tmp/errors.jsonl"))
+        self.assertEqual(urgency, "critical")
+        self.assertIn("1 error, 1 warning", title)
+        self.assertIn("Audio.qml:34", body)
+        self.assertIn("Bar.qml:12 ×2", body)
+        self.assertIn("[quickshell:warn] Audio.qml:34", snippet)
+        self.assertIn("[quickshell:error] Bar.qml:12", snippet)
+
+        # Single-item batch keeps the concise single-event title format.
+        u1, t1, b1, _ = self.sd.format_batch_notification([(e1, 3)], Path("/tmp/errors.jsonl"))
+        self.assertEqual(u1, "normal")
+        self.assertEqual(t1, "Debug · quickshell: Audio.qml:34 (×3)")
+        self.assertIn("Unable to assign", b1)
+
+    def test_teardown_undefined_grace_and_external_clear_sync(self):
+        asm = self.sd.QuickshellLogAssembler(flush_sec=0.15, teardown_grace_sec=2.0)
+        _, reloaded = asm.feed("  INFO: Configuration Loaded", now_mono=50.0)
+        self.assertTrue(reloaded)
+        # Dead-context `Unable to assign [undefined]` right after reload is suppressed...
+        evs_teardown, _ = asm.feed("  WARN scene: @System.qml[89:2]: Unable to assign [undefined] to int", now_mono=50.8)
+        self.assertEqual(evs_teardown, [])
+        # ...while real errors at reload time and runtime undefined warnings after the window are kept.
+        evs_err, _ = asm.feed("  WARN scene: @Bar.qml[12:2]: TypeError: Cannot read property 'x' of null", now_mono=50.9)
+        self.assertEqual(len(evs_err), 1)
+        evs_late, _ = asm.feed("  WARN scene: @System.qml[89:2]: Unable to assign [undefined] to int", now_mono=53.0)
+        self.assertEqual(len(evs_late), 1)
+
+        # External `shell-debug clear` resets a long-running watcher's in-memory EventStore.
+        with tempfile.TemporaryDirectory(prefix="test-shell-debug-sync-") as td:
+            watcher = self.sd.EventStore(Path(td), cooldown_sec=60.0)
+            watcher.record(evs_err[0], now_mono=100.0)
+            self.sd.EventStore(Path(td)).clear()
+            watcher.record(evs_late[0], now_mono=105.0)
+            summary = json.loads((Path(td) / "summary.json").read_text(encoding="utf-8"))
+            self.assertEqual(summary["total"], 1)
+            self.assertEqual(summary["errors"], 0)
+            self.assertEqual(summary["warnings"], 1)
+
 
 class TestAudioDevices(unittest.TestCase):
     @classmethod
