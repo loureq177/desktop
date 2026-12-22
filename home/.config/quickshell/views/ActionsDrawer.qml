@@ -3,6 +3,7 @@ import "../widgets"
 import "../widgets/Input.js" as ListNav
 import "./actionmenu"
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 // Volume, brightness and the switches of the desktop, with a page of their
@@ -354,6 +355,8 @@ Drawer {
 		MouseArea {
 			id: statusArea
 			anchors.fill: parent
+			anchors.topMargin: -5
+			anchors.bottomMargin: -5
 			enabled: status.run !== null
 			hoverEnabled: true
 			cursorShape: Qt.PointingHandCursor
@@ -626,12 +629,17 @@ Drawer {
 		anchors.fill: parent
 		transform: Translate { id: pageShift }
 
-	ColumnLayout {
+	FocusScope {
 		id: mainPage
 		anchors.fill: parent
-		spacing: 10
+		implicitHeight: mainCol.implicitHeight
 		focus: true
 		visible: win.subView === "main"
+
+		onVisibleChanged: {
+			if (visible)
+				mainFlick.contentY = 0;
+		}
 
 		// Normal mode: Enter clicks the tile, Space its badge, O opens its page, E enters live edit.
 		// Edit mode: HJKL/Arrows navigate grid + shelf, Shift+HJKL/Arrows reorder live, Space/Enter toggle, R resets, Esc/E done.
@@ -807,6 +815,27 @@ Drawer {
 		}
 
 		// Normal header: memory, optional Record/Keep awake chips, and Edit (E).
+		Flickable {
+			id: mainFlick
+			anchors.fill: parent
+			contentWidth: width
+			contentHeight: mainCol.implicitHeight
+			interactive: contentHeight > height + 1 && win.dragId === ""
+			clip: true
+			boundsBehavior: Flickable.StopAtBounds
+			ScrollBar.vertical: ThinScrollBar {}
+
+			WheelScroll {
+				flickable: mainFlick
+				visible: mainFlick.interactive
+				enabled: mainFlick.interactive
+			}
+
+			ColumnLayout {
+				id: mainCol
+				width: mainFlick.width
+				spacing: 10
+
 		RowLayout {
 			visible: !win.editing
 			Layout.fillWidth: true
@@ -1254,6 +1283,8 @@ Drawer {
 						onClicked: win.addAvailableTile(availTile.modelData.id)
 					}
 				}
+			}
+		}
 			}
 		}
 	}

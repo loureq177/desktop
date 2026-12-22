@@ -322,6 +322,7 @@ FocusScope {
 					TextButton {
 						visible: row.connected
 						implicitHeight: Theme.controlHeightSmall
+						hitPadding: 5
 						text: "Disconnect"
 						onClicked: root.disconnectRequested(row.modelData)
 					}
@@ -330,6 +331,7 @@ FocusScope {
 						visible: !!root.extraAction && root.extraAction.canShow(row.modelData)
 						implicitWidth: Theme.controlHeightSmall
 						implicitHeight: Theme.controlHeightSmall
+						hitPadding: 4
 						icon: root.extraAction?.icon ?? ""
 						iconSize: 14
 						outlined: false
@@ -339,6 +341,7 @@ FocusScope {
 					TextButton {
 						visible: forgetConfirm.armed === row.modelData.key
 						implicitHeight: Theme.controlHeightSmall
+						hitPadding: 5
 						danger: true
 						text: forgetConfirm.byPointer ? "Click to forget" : "X to forget"
 						onClicked: root.forget(row.modelData, true)
@@ -348,6 +351,7 @@ FocusScope {
 						visible: (row.modelData.saved || row.connected) && forgetConfirm.armed !== row.modelData.key
 						implicitWidth: Theme.controlHeightSmall
 						implicitHeight: Theme.controlHeightSmall
+						hitPadding: 4
 						icon: "trash"
 						iconSize: 14
 						outlined: false

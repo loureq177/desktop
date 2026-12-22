@@ -24,16 +24,24 @@ LauncherPane {
 		"Windows: Move window to workspace": "move", "Windows: Close window": "x", "Windows: Kill window": "circle-x",
 		"Windows: Toggle fullscreen": "maximize", "Windows: Toggle window split": "columns-2", "Windows: Toggle floating": "copy",
 		"Terminal: Scroll": "terminal", "Capture: Screenshot of the screen": "monitor",
-		"Notifications: Open latest notification": "message-square", "Notifications: Close latest notification": "x"
+		"Notifications: Open latest notification": "message-square", "Notifications: Close latest notification": "x",
+		"Media: Volume up": "volume-2", "Media: Volume down": "volume-1",
+		"Media: Volume up, fine": "volume-2", "Media: Volume down, fine": "volume-1",
+		"Media: Volume mute": "volume-x", "Media: Microphone mute": "mic-off",
+		"Media: Brightness up": "sun", "Media: Brightness down": "sun",
+		"Media: Brightness up, fine": "sun", "Media: Brightness down, fine": "sun",
+		"Media: Next track": "skip-forward", "Media: Pause track": "play", "Media: Previous track": "skip-back"
 	})
 
 	function keyIcon(e: var): string {
+		if (e.icon)
+			return e.icon;
 		if (e.category === "Mouse")
 			return "mouse";
 		if (e.category === "Gestures")
 			return "hand";
 		if (e.category === "In the launcher")
-			return "eye-off";
+			return "search";
 		if (e.category === "Special workspaces")
 			return Prefs.specials.find(sp => sp.title === e.action)?.icon || "app-window";
 		return actionIcons[e.id] ?? Commands.all.find(c => c.bind === e.id)?.icon ?? "keyboard";

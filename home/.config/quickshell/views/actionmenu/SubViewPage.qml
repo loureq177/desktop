@@ -1,10 +1,11 @@
 import "../.."
 import "../../widgets"
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 
 // Shared shell for ActionsDrawer subviews: optional header with back button, title/subtitle,
-// toggle switch, hairline divider, and a ColumnLayout body.
+// toggle switch, hairline divider, and a ColumnLayout body (scrolling automatically on compact screens).
 FocusScope {
 	id: page
 
@@ -20,13 +21,14 @@ FocusScope {
 	property bool fillHeight: false
 	property int minHeight: 0
 	property int maxHeight: 0
-	default property alias body: column.data
+	default property alias body: bodyCol.data
 
 	signal backRequested()
 	signal toggleRequested()
 
 	implicitHeight: {
-		var h = column.implicitHeight;
+		var head = page.showHeader ? headerRow.implicitHeight + headerRule.implicitHeight + 24 : 0;
+		var h = head + bodyCol.implicitHeight;
 		if (minHeight > 0)
 			h = Math.max(minHeight, h);
 		if (maxHeight > 0)
@@ -35,23 +37,21 @@ FocusScope {
 	}
 
 	ColumnLayout {
-		id: column
-		anchors.left: parent.left
-		anchors.right: parent.right
-		anchors.top: parent.top
-		anchors.bottom: page.fillHeight ? parent.bottom : undefined
-		spacing: page.spacing
+		anchors.fill: parent
+		spacing: 0
 
 		RowLayout {
+			id: headerRow
 			visible: page.showHeader
 			Layout.fillWidth: true
 			Layout.preferredHeight: 40
-			Layout.bottomMargin: Math.max(0, 12 - page.spacing)
+			Layout.bottomMargin: 12
 			spacing: 10
 
 			IconButton {
 				icon: "arrow-left"
 				iconSize: 18
+				hitPadding: 5
 				onClicked: page.backRequested()
 			}
 
@@ -92,11 +92,37 @@ FocusScope {
 		}
 
 		Rectangle {
+			id: headerRule
 			visible: page.showHeader
 			Layout.fillWidth: true
 			Layout.preferredHeight: 1
-			Layout.bottomMargin: Math.max(0, 12 - page.spacing)
+			Layout.bottomMargin: 12
 			color: Theme.border
+		}
+
+		Flickable {
+			id: bodyFlick
+			Layout.fillWidth: true
+			Layout.fillHeight: true
+			contentWidth: width
+			contentHeight: page.fillHeight ? height : bodyCol.implicitHeight
+			interactive: !page.fillHeight && contentHeight > height + 1
+			clip: true
+			boundsBehavior: Flickable.StopAtBounds
+			ScrollBar.vertical: ThinScrollBar {}
+
+			WheelScroll {
+				flickable: bodyFlick
+				visible: bodyFlick.interactive
+				enabled: bodyFlick.interactive
+			}
+
+			ColumnLayout {
+				id: bodyCol
+				width: bodyFlick.width
+				height: page.fillHeight ? bodyFlick.height : implicitHeight
+				spacing: page.spacing
+			}
 		}
 	}
 }

@@ -499,9 +499,12 @@ SubViewPage {
 				}
 
 				Item {
+					id: appSliderHit
 					Layout.fillWidth: true
-					Layout.preferredHeight: 20
+					Layout.preferredHeight: 30
 					enabled: appRow.ready
+
+					readonly property real fraction: Math.max(0, Math.min(100, appRow.vol)) / 100
 
 					Rectangle {
 						id: appTrack
@@ -522,7 +525,7 @@ SubViewPage {
 							anchors.left: parent.left
 							anchors.top: parent.top
 							anchors.bottom: parent.bottom
-							width: parent.width * Math.max(0, Math.min(100, appRow.vol)) / 100
+							width: parent.width * appSliderHit.fraction
 							radius: parent.radius
 							color: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
 
@@ -532,23 +535,42 @@ SubViewPage {
 							}
 							Behavior on color { ColorAnimation { duration: Theme.animFast } }
 						}
+					}
 
-						MouseArea {
-							id: appSlideArea
-							anchors.fill: parent
-							anchors.topMargin: -6
-							anchors.bottomMargin: -6
-							hoverEnabled: true
-							cursorShape: Qt.PointingHandCursor
-							preventStealing: true
-							onPressed: mouse => {
-								root.navRow = appRow.rowIdx;
-								Audio.setStreamVolume(appRow.modelData, Math.max(0, Math.min(100, mouse.x / appTrack.width * 100)));
-							}
-							onPositionChanged: mouse => {
-								if (pressed)
-									Audio.setStreamVolume(appRow.modelData, Math.max(0, Math.min(100, mouse.x / appTrack.width * 100)));
-							}
+					Rectangle {
+						anchors.verticalCenter: appTrack.verticalCenter
+						x: Math.max(0, Math.min(appSliderHit.width - width, appSliderHit.width * appSliderHit.fraction - width / 2))
+						width: 15
+						height: 15
+						radius: 7.5
+						scale: appSlideArea.pressed ? 1.18 : appSlideArea.containsMouse ? 1.08 : 1.0
+						color: Theme.textStrong
+						border.color: appRow.muted ? Theme.textDim : appRow.live ? Theme.accentGreen : Theme.accentBlue
+						border.width: 2
+
+						Behavior on x {
+							enabled: !appSlideArea.pressed
+							NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+						}
+						Behavior on scale { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+						Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+					}
+
+					MouseArea {
+						id: appSlideArea
+						anchors.fill: parent
+						anchors.topMargin: -6
+						anchors.bottomMargin: -6
+						hoverEnabled: true
+						cursorShape: Qt.PointingHandCursor
+						preventStealing: true
+						onPressed: mouse => {
+							root.navRow = appRow.rowIdx;
+							Audio.setStreamVolume(appRow.modelData, Math.max(0, Math.min(100, mouse.x / appSliderHit.width * 100)));
+						}
+						onPositionChanged: mouse => {
+							if (pressed)
+								Audio.setStreamVolume(appRow.modelData, Math.max(0, Math.min(100, mouse.x / appSliderHit.width * 100)));
 						}
 					}
 				}
@@ -558,9 +580,9 @@ SubViewPage {
 			Rectangle {
 				id: rowPlayBtn
 				visible: appRow.player !== null && (appRow.player?.canTogglePlaying ?? false)
-				Layout.preferredWidth: 34
-				Layout.preferredHeight: 34
-				radius: 17
+				Layout.preferredWidth: 40
+				Layout.preferredHeight: 40
+				radius: 20
 				color: rowPlayArea.containsMouse ? Theme.hoverBg : "transparent"
 				border.color: rowPlayArea.containsMouse ? Theme.tileBorderHover : Theme.tileBorder
 				border.width: Theme.hairline
@@ -856,6 +878,8 @@ SubViewPage {
 											MouseArea {
 												id: chipArea
 												anchors.fill: parent
+												anchors.topMargin: -6
+												anchors.bottomMargin: -6
 												hoverEnabled: true
 												cursorShape: Qt.PointingHandCursor
 												onClicked: {
@@ -950,7 +974,7 @@ SubViewPage {
 							Item {
 								id: seekBox
 								Layout.fillWidth: true
-								Layout.preferredHeight: 28
+								Layout.preferredHeight: 40
 
 								Rectangle {
 									id: seekTrack

@@ -291,6 +291,8 @@ SelectList {
 			MouseArea {
 				id: levelArea
 				anchors.fill: parent
+				anchors.topMargin: -8
+				anchors.bottomMargin: -8
 				hoverEnabled: true
 				preventStealing: true
 				cursorShape: Qt.PointingHandCursor

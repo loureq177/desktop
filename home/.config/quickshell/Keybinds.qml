@@ -19,11 +19,19 @@ Singleton {
 		"minus": "-", "equal": "=", "semicolon": ";", "apostrophe": "'",
 		"bracketleft": "[", "bracketright": "]", "backslash": "\\", "grave": "`",
 		"mouse:272": "LEFT DRAG", "mouse:273": "RIGHT DRAG",
-		"mouse_down": "SCROLL ↓", "mouse_up": "SCROLL ↑"
+		"mouse_down": "SCROLL ↓", "mouse_up": "SCROLL ↑",
+		"xf86audioraisevolume": "VOL ↑", "xf86audiolowervolume": "VOL ↓",
+		"xf86audiomute": "MUTE", "xf86audiomicmute": "MIC MUTE",
+		"xf86monbrightnessup": "BRIGHT ↑", "xf86monbrightnessdown": "BRIGHT ↓",
+		"xf86audionext": "NEXT", "xf86audiopause": "PLAY/PAUSE",
+		"xf86audioplay": "PLAY/PAUSE", "xf86audioprev": "PREV", "xf86audiostop": "STOP"
 	})
 
 	readonly property var shellEntries: [
-		{ category: "In the launcher", chord: "DELETE × 2", action: "Hide the app picked (Settings › Desktop shows it again)" },
+		{ category: "In the launcher", chord: "/", action: "Filter commands", icon: "terminal" },
+		{ category: "In the launcher", chord: "=", action: "Calculate an expression", icon: "calculator" },
+		{ category: "In the launcher", chord: "CTRL + R", action: "Reset the selected setting", icon: "rotate-ccw" },
+		{ category: "In the launcher", chord: "DELETE × 2", action: "Hide the app picked (Settings › Desktop shows it again)", icon: "eye-off" },
 		{ category: "Mouse", chord: "RIGHT-CLICK BAR ICON", action: "Close a special workspace", special: true },
 		{ category: "Gestures", chord: "3 FINGERS ↔", action: "Switch workspace" },
 		{ category: "Gestures", chord: "3 FINGERS ↑", action: "Open the last special workspace", special: true },
@@ -61,7 +69,7 @@ Singleton {
 			var desc = (b.description || "").trim();
 			var key = (b.key || "").trim();
 			var cut = desc.indexOf(": ");
-			if (cut < 0 || !key || key.toLowerCase().startsWith("xf86") || b.submap || desc === "Capture: Cancel dictation")
+			if (cut < 0 || !key || b.submap || desc === "Capture: Cancel dictation")
 				continue;
 			var name = (b.modmask || 0) + desc;
 			if (!byName[name]) {

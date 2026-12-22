@@ -432,7 +432,7 @@ StandbyWindow {
 				width: 30
 				height: 30
 				radius: Theme.roundingSubtle
-				color: chipArea.containsMouse ? Theme.tint(Theme.accentBlue) : Theme.alpha(Theme.surface, 0.72)
+				color: chipArea.containsMouse ? Theme.tint(Theme.accentBlue) : Theme.surface
 				border.color: chipArea.containsMouse ? Theme.accentBlue : Theme.tileBorderHover
 				border.width: 1
 
@@ -450,6 +450,7 @@ StandbyWindow {
 				MouseArea {
 					id: chipArea
 					anchors.fill: parent
+					anchors.margins: -6
 					hoverEnabled: true
 					cursorShape: Qt.PointingHandCursor
 					onClicked: root.setCorner(cornerChip.modelData.px, cornerChip.modelData.py)

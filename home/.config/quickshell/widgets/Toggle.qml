@@ -35,6 +35,7 @@ Rectangle {
 
 	MouseArea {
 		anchors.fill: parent
+		anchors.margins: -10
 		enabled: root.interactive
 		cursorShape: Qt.PointingHandCursor
 		onClicked: root.toggled()

@@ -239,7 +239,7 @@ Rectangle {
 					MouseArea {
 						id: expandArea
 						anchors.fill: parent
-						anchors.margins: -4
+						anchors.margins: -8
 						hoverEnabled: true
 						cursorShape: Qt.PointingHandCursor
 						onClicked: root.expanded = !root.expanded
@@ -273,6 +273,7 @@ Rectangle {
 
 					Layout.fillWidth: true
 					subtle: true
+					hitPadding: 5
 					radius: root.isToast ? Theme.roundingElement : Theme.roundingSubtle
 					onClicked: Notifications.invoke(root.nid, identifier)
 				}
@@ -317,6 +318,7 @@ Rectangle {
 		anchors.rightMargin: Theme.notifPadH - 5
 		implicitWidth: Theme.controlHeightSmall
 		implicitHeight: Theme.controlHeightSmall
+		hitPadding: 8
 		icon: "x"
 		iconSize: 14
 		outlined: false

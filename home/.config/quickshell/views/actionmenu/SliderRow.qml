@@ -81,11 +81,14 @@ Rectangle {
 		}
 
 		Item {
+			id: sliderHit
 			Layout.fillWidth: true
 			Layout.preferredHeight: row.showMeter ? 52 : 48
 			Layout.alignment: Qt.AlignVCenter
 			enabled: row.ready
 			opacity: row.ready ? 1.0 : 0.4
+
+			readonly property real fraction: Math.max(0, Math.min(100, row.value)) / 100
 
 			Rectangle {
 				id: track
@@ -108,7 +111,7 @@ Rectangle {
 					anchors.left: parent.left
 					anchors.top: parent.top
 					anchors.bottom: parent.bottom
-					width: parent.width * Math.max(0, Math.min(100, row.value)) / 100
+					width: parent.width * sliderHit.fraction
 					radius: parent.radius
 					color: row.muted ? Theme.textDim : row.tone
 
@@ -118,18 +121,41 @@ Rectangle {
 					}
 					Behavior on color { ColorAnimation { duration: Theme.animFast } }
 				}
+			}
 
-				MouseArea {
-					id: slideArea
-					anchors.fill: parent
-					hoverEnabled: true
-					cursorShape: Qt.PointingHandCursor
-					preventStealing: true
-					onPressed: mouse => row.scrubbed(Math.max(0, Math.min(100, mouse.x / track.width * 100)))
-					onPositionChanged: mouse => {
-						if (pressed)
-							row.scrubbed(Math.max(0, Math.min(100, mouse.x / track.width * 100)));
-					}
+			Rectangle {
+				id: sliderThumb
+				anchors.verticalCenter: track.verticalCenter
+				x: Math.max(0, Math.min(sliderHit.width - width, sliderHit.width * sliderHit.fraction - width / 2))
+				width: 18
+				height: 18
+				radius: 9
+				scale: slideArea.pressed ? 1.18 : (slideArea.containsMouse || row.current) ? 1.08 : 1.0
+				color: Theme.textStrong
+				border.color: row.muted ? Theme.textDim : row.tone
+				border.width: 2
+
+				Behavior on x {
+					enabled: !slideArea.pressed
+					NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
+				}
+				Behavior on scale { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
+				Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+			}
+
+			MouseArea {
+				id: slideArea
+				anchors.fill: parent
+				hoverEnabled: true
+				cursorShape: Qt.PointingHandCursor
+				preventStealing: true
+				onPressed: mouse => {
+					row.selectRequested();
+					row.scrubbed(Math.max(0, Math.min(100, mouse.x / sliderHit.width * 100)));
+				}
+				onPositionChanged: mouse => {
+					if (pressed)
+						row.scrubbed(Math.max(0, Math.min(100, mouse.x / sliderHit.width * 100)));
 				}
 			}
 
@@ -138,7 +164,7 @@ Rectangle {
 				anchors.left: track.left
 				anchors.right: track.right
 				anchors.top: track.bottom
-				anchors.topMargin: 4
+				anchors.topMargin: 5
 				height: 4
 				radius: 2
 				color: Theme.track
@@ -174,6 +200,7 @@ Rectangle {
 			id: pageButton
 			Layout.preferredWidth: 24
 			Layout.preferredHeight: 40
+			hitPadding: 8
 			icon: "chevron-right"
 			iconSize: 16
 			iconColor: hovered || row.current ? Theme.textMain : Theme.textDim

@@ -23,8 +23,8 @@ compromise on functionality.
 - **Hyprland:** Tiling windows on dynamic workspace rows per monitor (`SUPER + 1..9`,
   `SUPER + H/L` to step across workspaces), plus your apps on special workspaces under
   `SUPER + SHIFT + key` (quickly respond to a message, save a task, check the
-  calendar, change music…): configured in `~/.config/apps/apps.toml` and
-  rendered with `apply-apps` (browser too)
+  calendar, change music…): configured in `~/.config/apps/apps.toml` (from the catalog
+  in `home/.config/apps/catalog.toml`) and rendered with `apply-apps` (browser too)
 - **Quickshell**:
     - Launcher (apps, `/commands`, clipboard, emoji, keys, settings): the
       most used first; typing also finds every command, settings and files in
@@ -48,9 +48,11 @@ compromise on functionality.
   with matching wallpapers via `apply-ui`: the shell, Hyprland, the lock
   screen, Ghostty, Neovim, GTK and Qt programs (qt6ct)
 - Screenshots with edits, screen recording with mic and camera (hardware NVENC/VA-API
-  when available), OCR (`OCR_LANG=eng` by default)
-- **Dictation** with Parakeet under `SUPER + D`, Polish and English mixed, with live
-  waveform on the bar and automatic media pause
+  when available), OCR (`OCR_LANG=eng` by default; install extra `tesseract-data-*`
+  packages for other languages)
+- **Dictation** with Parakeet v3 under `SUPER + D` (multilingual across 25 European
+  languages, including English and Polish), with live waveform on the bar and
+  automatic media pause
 - Battery care, power profiles, awake-mode, night-light, Focus: notifications held for
   a time you pick (counted down on the bar), the wallpaper off and other windows dimmed
   (both can be toggled in Actions › Focus); notifications also held while the screen

@@ -13,7 +13,8 @@ Rectangle {
 	property bool subtle: false
 	property bool danger: false
 	property bool outlined: true
-	readonly property bool hovered: area.containsMouse
+	property int hitPadding: 0
+	readonly property bool hovered: root.enabled && area.containsMouse
 
 	signal clicked()
 
@@ -76,8 +77,10 @@ Rectangle {
 	MouseArea {
 		id: area
 		anchors.fill: parent
+		anchors.margins: -root.hitPadding
+		enabled: root.enabled
 		hoverEnabled: true
-		cursorShape: Qt.PointingHandCursor
+		cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
 		onPressed: press.restart()
 		onClicked: root.clicked()
 	}

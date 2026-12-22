@@ -2,6 +2,7 @@ import ".."
 import "../widgets"
 import "../WeatherModel.js" as WeatherModel
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 
@@ -15,6 +16,7 @@ Drawer {
 	onOpened: {
 		Weather.refresh();
 		chartCanvas.requestPaint();
+		weatherFlick.contentY = 0;
 		hourlyFlick.contentX = 0;
 		root.forceActiveFocus();
 	}
@@ -33,11 +35,26 @@ Drawer {
 		}
 	}
 
-	Column {
-		id: weatherCol
-		anchors.left: parent.left
-		anchors.right: parent.right
-		spacing: 16
+	Flickable {
+		id: weatherFlick
+		anchors.fill: parent
+		contentWidth: width
+		contentHeight: weatherCol.implicitHeight
+		interactive: contentHeight > height + 1
+		clip: true
+		boundsBehavior: Flickable.StopAtBounds
+		ScrollBar.vertical: ThinScrollBar {}
+
+		WheelScroll {
+			flickable: weatherFlick
+			visible: weatherFlick.interactive
+			enabled: weatherFlick.interactive
+		}
+
+		Column {
+			id: weatherCol
+			width: weatherFlick.width
+			spacing: 16
 
 		Item {
 			visible: !!Weather.current
@@ -110,6 +127,7 @@ Drawer {
 					anchors.right: parent.right
 					visible: Weather.location !== ""
 					outlined: false
+					hitPadding: 5
 					icon: "map-pin"
 					text: Weather.location
 					onClicked: Panels.open("launcher", "settings", { section: "desktop", back: { panel: "weather" } })
@@ -391,6 +409,7 @@ Drawer {
 					y: 86
 					implicitWidth: Theme.controlHeightSmall
 					implicitHeight: Theme.controlHeightSmall
+					hitPadding: 8
 					icon: modelData.icon
 					outlined: true
 					opacity: more ? 1 : 0
@@ -463,6 +482,7 @@ Drawer {
 					}
 				}
 			}
+		}
 		}
 	}
 }

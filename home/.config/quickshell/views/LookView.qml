@@ -635,6 +635,7 @@ StandbyWindow {
 				IconButton {
 					implicitWidth: 24
 					implicitHeight: 24
+					hitPadding: 6
 					icon: "chevron-left"
 					iconSize: 14
 					outlined: false
@@ -677,6 +678,8 @@ StandbyWindow {
 					MouseArea {
 						id: statusArea
 						anchors.fill: parent
+						anchors.topMargin: -6
+						anchors.bottomMargin: -6
 						hoverEnabled: true
 						cursorShape: Qt.PointingHandCursor
 						onClicked: root.closeOrBack()
@@ -686,6 +689,7 @@ StandbyWindow {
 				IconButton {
 					implicitWidth: 24
 					implicitHeight: 24
+					hitPadding: 6
 					icon: "chevron-right"
 					iconSize: 14
 					outlined: false
@@ -696,6 +700,7 @@ StandbyWindow {
 				IconButton {
 					implicitWidth: 24
 					implicitHeight: 24
+					hitPadding: 6
 					icon: Panels.returnTo ? "arrow-left" : "x"
 					iconSize: 13
 					outlined: false
@@ -742,6 +747,7 @@ StandbyWindow {
 				IconButton {
 					implicitWidth: 32
 					implicitHeight: 32
+					hitPadding: 4
 					icon: "chevron-left"
 					iconSize: 16
 					outlined: false
@@ -856,6 +862,7 @@ StandbyWindow {
 							MouseArea {
 								id: jewelArea
 								anchors.fill: parent
+								anchors.margins: -3
 								hoverEnabled: true
 								cursorShape: Qt.PointingHandCursor
 								onClicked: {
@@ -920,6 +927,7 @@ StandbyWindow {
 				IconButton {
 					implicitWidth: 32
 					implicitHeight: 32
+					hitPadding: 4
 					icon: "chevron-right"
 					iconSize: 16
 					outlined: false
@@ -930,6 +938,7 @@ StandbyWindow {
 				IconButton {
 					implicitWidth: 32
 					implicitHeight: 32
+					hitPadding: 4
 					icon: root.editingHex ? "check" : "pencil"
 					iconSize: 14
 					outlined: false
@@ -947,6 +956,7 @@ StandbyWindow {
 				IconButton {
 					implicitWidth: 32
 					implicitHeight: 32
+					hitPadding: 4
 					icon: Panels.returnTo ? "arrow-left" : "x"
 					iconSize: 15
 					outlined: false

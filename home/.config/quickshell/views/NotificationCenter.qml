@@ -866,6 +866,7 @@ Drawer {
 										visible: groupDelegate.isFirstLive || (win.closeWhenCleared && groupDelegate.index === 0)
 										Layout.rightMargin: 12
 										implicitHeight: Theme.controlHeightSmall
+										hitPadding: 6
 										icon: "list-x"
 										text: "Clear all"
 										key: "C"
@@ -883,6 +884,7 @@ Drawer {
 									IconButton {
 										implicitWidth: Theme.controlHeightSmall
 										implicitHeight: Theme.controlHeightSmall
+										hitPadding: 6
 										icon: "x"
 										iconSize: 14
 										outlined: false
@@ -1077,6 +1079,7 @@ Drawer {
 									anchors.horizontalCenter: parent.horizontalCenter
 									y: win.moreGap
 									implicitHeight: Theme.controlHeightSmall
+									hitPadding: 6
 									subtle: true
 									outlined: false
 									key: groupDelegate.appName === win.selectedApp ? "Tab" : ""
