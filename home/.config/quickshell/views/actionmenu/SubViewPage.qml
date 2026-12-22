@@ -3,8 +3,8 @@ import "../../widgets"
 import QtQuick
 import QtQuick.Layouts
 
-// Shared shell for ActionsDrawer subviews: header with back button, title/subtitle, optional toggle switch,
-// hairline divider, and a ColumnLayout body.
+// Shared shell for ActionsDrawer subviews: optional header with back button, title/subtitle,
+// toggle switch, hairline divider, and a ColumnLayout body.
 FocusScope {
 	id: page
 
@@ -14,6 +14,7 @@ FocusScope {
 	property bool isScanning: false
 	property color tone: Theme.accentBlue
 	property string toggleKey: ""
+	property bool showHeader: true
 	property bool showToggle: true
 	property int spacing: 12
 	property bool fillHeight: false
@@ -42,6 +43,7 @@ FocusScope {
 		spacing: page.spacing
 
 		RowLayout {
+			visible: page.showHeader
 			Layout.fillWidth: true
 			Layout.preferredHeight: 40
 			Layout.bottomMargin: Math.max(0, 12 - page.spacing)
@@ -90,6 +92,7 @@ FocusScope {
 		}
 
 		Rectangle {
+			visible: page.showHeader
 			Layout.fillWidth: true
 			Layout.preferredHeight: 1
 			Layout.bottomMargin: Math.max(0, 12 - page.spacing)
