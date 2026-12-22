@@ -940,6 +940,48 @@ end
 if #state.window_rules < 3 then
 	die("expected >= 3 window rules loaded from hyprland.lua, got " .. tostring(#state.window_rules))
 end
+
+-- Regression test (DES-88): toggling a special workspace whose app window was moved onto a
+-- regular workspace focuses that window instead of opening an empty special overlay.
+do
+	local specials_mod = require("hyprland.specials")
+	local orig_get_windows = _G.hl.get_windows
+	local orig_get_special = _G.hl.get_active_special_workspace
+	local orig_get_layers = _G.hl.get_layers
+	local orig_dispatch = _G.hl.dispatch
+	local orig_list_ai = specials_mod.list.ai
+
+	specials_mod.list.ai = { id = "ai", key = "A", desc = "AI", exe = "t3code", class = "com\\.t3tools\\.T3Code" }
+	local regular_ws = { id = 2, name = "2", special = false }
+	local moved_win = { address = "0xdead", class = "com.t3tools.T3Code", title = "T3 Code", mapped = true, workspace = regular_ws }
+	local recorded = {}
+
+	_G.hl.get_windows = function(opts)
+		if type(opts) == "table" and opts.workspace == "special:ai" then
+			return {}
+		end
+		return { moved_win }
+	end
+	_G.hl.get_active_special_workspace = function()
+		return { name = "special:music", special = true }
+	end
+	_G.hl.get_layers = function() return {} end
+	_G.hl.dispatch = function(cmd) table.insert(recorded, cmd) end
+
+	specials_mod.toggle("ai")
+
+	specials_mod.list.ai = orig_list_ai
+	_G.hl.get_windows = orig_get_windows
+	_G.hl.get_active_special_workspace = orig_get_special
+	_G.hl.get_layers = orig_get_layers
+	_G.hl.dispatch = orig_dispatch
+
+	if #recorded ~= 2 or recorded[1].kind ~= "workspace.toggle_special" or recorded[1].args[1] ~= "music"
+		or recorded[2].kind ~= "focus" or recorded[2].args[1].window ~= moved_win then
+		die("specials.toggle did not hide open special and focus moved regular window")
+	end
+end
+
 for _, msg in ipairs(findings) do
 	die(msg)
 end

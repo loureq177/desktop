@@ -41,6 +41,7 @@ _hal() {
     'weather:Show or refresh local weather forecast'
     'cloud:List, mount, or remove rclone cloud drives'
     'sys:System info, pending updates, battery details & reloads'
+    'reload:Reload HAL (Quickshell), Hyprland, or both'
     'power:Lock, screensaver, suspend, logout, reboot, or poweroff'
     'events:Stream live Hyprland socket2 events as NDJSON'
     'eval:Evaluate a Lua expression inside running Hyprland'
@@ -87,7 +88,7 @@ _hal() {
     s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
     n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;;
+    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
   esac
 
   case "$cmd" in
@@ -303,8 +304,11 @@ _hal() {
     sys)
       case ${#pos} in
         1) compadd info battery updates reload ;;
-        2) [[ "$sub" == "reload" ]] && compadd hyprland quickshell ;;
+        2) [[ "$sub" == "reload" ]] && compadd hyprland quickshell all ;;
       esac
+      ;;
+    reload)
+      (( ${#pos} == 1 )) && compadd quickshell hyprland all
       ;;
     power)
       if [[ "${words[CURRENT]}" == -* ]]; then

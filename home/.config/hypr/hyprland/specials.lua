@@ -28,6 +28,76 @@ local function name_of(ws)
 	return (ws.name:gsub("^special:", ""))
 end
 
+-- Convert common Hyprland regexes from apps.lua (`com\.t3tools\.T3Code`, `.*-foo\.bar_.*`)
+-- into a Lua pattern so we can recognize an app window moved onto a regular workspace.
+local function pcre_to_lua(pat)
+	local out = {}
+	local i, n = 1, #pat
+	while i <= n do
+		local c = pat:sub(i, i)
+		if c == "\\" and i < n then
+			local nxt = pat:sub(i + 1, i + 1)
+			table.insert(out, (nxt:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")))
+			i = i + 2
+		elseif c == "." then
+			local nxt = pat:sub(i + 1, i + 1)
+			if nxt == "*" or nxt == "+" or nxt == "?" then
+				table.insert(out, "." .. nxt)
+				i = i + 2
+			else
+				table.insert(out, ".")
+				i = i + 1
+			end
+		elseif c == "^" or c == "$" then
+			table.insert(out, c)
+			i = i + 1
+		else
+			table.insert(out, (c:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")))
+			i = i + 1
+		end
+	end
+	return table.concat(out)
+end
+
+local function matches_app(w, app)
+	if w == nil or not w.mapped or app == nil or type(app.class) ~= "string" or app.class == "" then
+		return false
+	end
+	local wclass = type(w.class) == "string" and w.class or ""
+	if wclass == "" or wclass:find(pcre_to_lua(app.class)) == nil then
+		return false
+	end
+	if type(app.title) == "string" and app.title ~= "" then
+		local wtitle = type(w.title) == "string" and w.title or ""
+		if wtitle:find(pcre_to_lua(app.title)) == nil then
+			return false
+		end
+	end
+	return true
+end
+
+local function has_special_window(name)
+	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
+		if w.mapped then
+			return true
+		end
+	end
+	return false
+end
+
+local function find_regular_window(name)
+	local app = specials[name]
+	if app == nil or type(app.class) ~= "string" or app.class == "" then
+		return nil
+	end
+	for _, w in ipairs(hl.get_windows() or {}) do
+		if w.workspace ~= nil and not w.workspace.special and matches_app(w, app) then
+			return w
+		end
+	end
+	return nil
+end
+
 local function has_exclusive_layer()
 	for _, l in ipairs(hl.get_layers() or {}) do
 		if l.keyboard_interactivity == 1 then
@@ -82,6 +152,16 @@ local function toggle(name, monitor_name)
 	local showing = hl.get_active_special_workspace()
 	local ws = hl.get_active_workspace()
 	local opening = showing == nil or name_of(showing) ~= name
+	if opening and not has_special_window(name) then
+		local existing = find_regular_window(name)
+		if existing ~= nil then
+			if showing ~= nil then
+				hl.dispatch(hl.dsp.workspace.toggle_special(name_of(showing)))
+			end
+			hl.dispatch(hl.dsp.focus({ window = existing }))
+			return
+		end
+	end
 	local exclusive = opening and has_exclusive_layer()
 	if opening or ws == nil or ws.windows > 0 then
 		hl.dispatch(hl.dsp.workspace.toggle_special(name))
@@ -148,8 +228,9 @@ end)
 -- A special workspace opened empty starts its app. The event comes once the
 -- workspace is set up, so one that a window was sent to is not empty.
 hl.on("workspace.created", function(ws)
-	local app = ws.special and ws.is_empty and specials[name_of(ws)]
-	if app then
+	local name = ws.special and ws.is_empty and name_of(ws) or nil
+	local app = name and specials[name]
+	if app and find_regular_window(name) == nil then
 		hl.exec_cmd(app.exe)
 	end
 end)

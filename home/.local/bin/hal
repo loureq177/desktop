@@ -14,6 +14,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any
 
 VERSION = "0.2.0"
@@ -818,6 +819,34 @@ def op_cloud(action: str = "list", name: str = "", extra: str = "") -> Any:
     raise HalError(f"unknown cloud action: {action} (expected list|add|remove)")
 
 
+def _wait_hal_ipc(timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            qs_hal("panel", "status", "", "", timeout=1.0)
+            return True
+        except HalError:
+            time.sleep(0.15)
+    return False
+
+
+def op_reload(target: str = "quickshell") -> dict[str, Any]:
+    what = (target or "quickshell").lower()
+    if what in {"hypr", "hyprland"}:
+        _run([_bin("hyprctl"), "reload"], check=True)
+        return {"reloaded": ["hyprland"]}
+    if what in {"qs", "quickshell", "shell", "hal"}:
+        _run(["systemctl", "--user", "reset-failed", "quickshell.service"], check=False)
+        _run(["systemctl", "--user", "restart", "quickshell.service"], check=True)
+        return {"reloaded": ["quickshell"], "ipcReady": _wait_hal_ipc()}
+    if what == "all":
+        _run([_bin("hyprctl"), "reload"], check=True)
+        _run(["systemctl", "--user", "reset-failed", "quickshell.service"], check=False)
+        _run(["systemctl", "--user", "restart", "quickshell.service"], check=True)
+        return {"reloaded": ["hyprland", "quickshell"], "ipcReady": _wait_hal_ipc()}
+    raise HalError(f"unknown reload target: {what} (expected quickshell|hyprland|all)")
+
+
 def op_sys(action: str = "info", target: str = "") -> Any:
     act = action.lower()
     if act == "info":
@@ -836,14 +865,7 @@ def op_sys(action: str = "info", target: str = "") -> Any:
         lines = [ln.strip() for ln in p.stdout.decode(errors="replace").splitlines() if ln.strip()]
         return {"count": len(lines), "lines": lines}
     if act == "reload":
-        what = (target or "hyprland").lower()
-        if what in {"hypr", "hyprland"}:
-            _run([_bin("hyprctl"), "reload"], check=True)
-            return {"reloaded": "hyprland"}
-        if what in {"qs", "quickshell", "shell"}:
-            _run(["systemctl", "--user", "restart", "quickshell.service"], check=True)
-            return {"reloaded": "quickshell"}
-        raise HalError(f"unknown reload target: {what} (expected hyprland|quickshell)")
+        return op_reload(target or "hyprland")
     raise HalError(f"unknown sys action: {action} (expected info|battery|updates|reload)")
 
 
@@ -1513,13 +1535,29 @@ COMMANDS: list[dict[str, Any]] = [
         "name": "sys",
         "aliases": [],
         "summary": "System info, pending updates, battery details & reloads",
-        "usage": "hal sys [info|battery|updates|reload [hyprland|quickshell]]",
+        "usage": "hal sys [info|battery|updates|reload [hyprland|quickshell|all]]",
         "actions": [
             ("info | battery", "Show battery, RAM, network, and display summary"),
             ("updates", "Check pending Arch/AUR/Flatpak updates"),
-            ("reload [hyprland|quickshell]", "Reload Hyprland or restart Quickshell"),
+            ("reload [hyprland|quickshell|all]", "Reload Hyprland, restart Quickshell, or both"),
         ],
         "examples": [("hal sys updates", "Check available updates"), ("hal sys reload quickshell", "Restart Quickshell")],
+    },
+    {
+        "name": "reload",
+        "aliases": ["r"],
+        "summary": "Reload HAL (Quickshell), Hyprland, or both",
+        "usage": "hal reload [quickshell|hyprland|all]",
+        "actions": [
+            ("quickshell | hal | shell", "Restart Quickshell and wait for HAL IPC (default)"),
+            ("hyprland | hypr", "Reload Hyprland configuration"),
+            ("all", "Reload Hyprland and restart Quickshell"),
+        ],
+        "examples": [
+            ("hal reload", "Restart Quickshell and wait for HAL IPC"),
+            ("hal reload hyprland", "Reload Hyprland config"),
+            ("hal reload all", "Reload both Hyprland and Quickshell"),
+        ],
     },
     {
         "name": "power",
@@ -2011,7 +2049,18 @@ def _fmt_debug(data: dict[str, Any], s: Style) -> str:
     return _fmt_kv(data, s)
 
 
+def _fmt_reload(data: dict[str, Any], s: Style) -> str:
+    reloaded = data.get("reloaded")
+    targets = ", ".join(reloaded) if isinstance(reloaded, list) else str(reloaded or "")
+    suffix = ""
+    if "ipcReady" in data:
+        suffix = f" {s.d}(IPC ready){s.z}" if data["ipcReady"] else f" {s.y}(IPC not ready yet){s.z}"
+    return f"{s.ok}✓{s.z} reloaded {s.lit}{targets}{s.z}{suffix}"
+
+
 def _fmt_sys(data: dict[str, Any], s: Style) -> str:
+    if "reloaded" in data:
+        return _fmt_reload(data, s)
     if "lines" in data and "count" in data:
         cnt = data["count"]
         if cnt == 0:
@@ -2129,6 +2178,8 @@ def _print_result(cmd: str, data: Any, as_json: bool, color_mode: str = "auto") 
         print(_fmt_debug(data, s))
     elif cmd == "sys" and isinstance(data, dict):
         print(_fmt_sys(data, s))
+    elif cmd == "reload" and isinstance(data, dict):
+        print(_fmt_reload(data, s))
     else:
         print(_fmt_kv(data, s))
 
@@ -2280,6 +2331,7 @@ _hal() {
     'weather:Show or refresh local weather forecast'
     'cloud:List, mount, or remove rclone cloud drives'
     'sys:System info, pending updates, battery details & reloads'
+    'reload:Reload HAL (Quickshell), Hyprland, or both'
     'power:Lock, screensaver, suspend, logout, reboot, or poweroff'
     'events:Stream live Hyprland socket2 events as NDJSON'
     'eval:Evaluate a Lua expression inside running Hyprland'
@@ -2326,7 +2378,7 @@ _hal() {
     s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
     n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;;
+    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
   esac
 
   case "$cmd" in
@@ -2542,8 +2594,11 @@ _hal() {
     sys)
       case ${#pos} in
         1) compadd info battery updates reload ;;
-        2) [[ "$sub" == "reload" ]] && compadd hyprland quickshell ;;
+        2) [[ "$sub" == "reload" ]] && compadd hyprland quickshell all ;;
       esac
+      ;;
+    reload)
+      (( ${#pos} == 1 )) && compadd quickshell hyprland all
       ;;
     power)
       if [[ "${words[CURRENT]}" == -* ]]; then
@@ -2752,6 +2807,8 @@ def main(argv: list[str]) -> int:
             res = op_cloud(arg(0, "list"), arg(1), arg(2))
         elif cmd == "sys":
             res = op_sys(arg(0, "info"), arg(1))
+        elif cmd == "reload":
+            res = op_reload(arg(0, "quickshell"))
         elif cmd == "power":
             if not rest:
                 raise HalError(
