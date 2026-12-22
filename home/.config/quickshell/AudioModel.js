@@ -24,7 +24,7 @@ var MEDIA_ROLES = {
 
 var IGNORED_NAME_RE = /^(pw-play|canberra|libcanberra|quickshell|record_mix|paplay|aplay|speech-dispatcher|spd-say|espeak|orca)|loopback/i;
 var IGNORED_MEDIA_NAME_RE = /^(notification|alert|event|bell|chime|ding|ring|sound[- ]?effect|ui[- ]?sound|system[- ]?sound)\b/i;
-var MIC_IGNORED_RE = /^pw-record$|^quickshell|loopback/i;
+var MIC_IGNORED_RE = /^pw-record$|^quickshell|^echo[-_]cancel|^effect_input\.|loopback/i;
 
 // Per-stream cube-root peak threshold (~-78 dB linear) to ignore silent WebAudio contexts and
 // faint chime decay tails, continuous audible hold before admitting unlabeled non-MPRIS streams,

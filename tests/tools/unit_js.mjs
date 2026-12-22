@@ -578,6 +578,8 @@ test("AudioModel rejects unlabeled transient app chimes while admitting media ro
 	// Apps actively capturing the microphone (voice calls) qualify immediately by PID or binary.
 	const micGroups = [
 		{ target: { isStream: true, name: "pw-record", properties: { "application.process.binary": "pw-record" } } },
+		{ target: { isStream: true, name: "echo_cancel_capture", properties: {} } },
+		{ target: { isStream: true, name: "effect_input.rnnoise", properties: {} } },
 		{ target: { isStream: true, name: "Discord input", properties: { "application.process.id": "5555", "application.process.binary": "discord" } } },
 	];
 	const micNodes = AudioModel.micCaptureNodes(micGroups);
