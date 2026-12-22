@@ -156,6 +156,10 @@ Singleton {
 		if (!bedtimeGet.running)
 			bedtimeGet.running = true;
 		defaultAppsGet.run([Commands.bin + "default-apps", "dump"]);
+		refreshPowerProfiles();
+	}
+
+	function refreshPowerProfiles(): void {
 		powerProfilesGet.run(["sh", "-c", 'command -v powerprofilesctl >/dev/null 2>&1 || exit 0; printf "CUR=%s\\n" "$(powerprofilesctl get 2>/dev/null || true)"; powerprofilesctl list 2>/dev/null | sed -nE "s/^[* ]*([a-z-]+):$/\\1/p"']);
 	}
 
@@ -557,6 +561,22 @@ Singleton {
 	property string powerProfile: ""
 	property var powerProfiles: []
 	readonly property var powerProfileLabels: ({ "power-saver": "Power saver", balanced: "Balanced", performance: "Performance" })
+	readonly property string powerProfileLabel: powerProfileLabels[powerProfile] ?? powerProfile
+	function setPowerProfile(profile: string): void {
+		if (!profile || profile === root.powerProfile)
+			return;
+		root.powerProfile = profile;
+		powerProfileSet.run(["powerprofilesctl", "set", profile], { key: "profile" });
+	}
+	function cyclePowerProfile(): void {
+		var preferred = ["power-saver", "balanced", "performance"];
+		var ordered = preferred.filter(p => root.powerProfiles.includes(p))
+			.concat(root.powerProfiles.filter(p => !preferred.includes(p)));
+		if (ordered.length < 2)
+			return;
+		var i = ordered.indexOf(root.powerProfile);
+		setPowerProfile(ordered[(i + 1) % ordered.length]);
+	}
 	readonly property var powerProfileEntries: powerProfiles.length < 2 ? [] : [{
 		id: "power:profile", source: "power", name: "Power profile", section: "idle", sub: "Power",
 		group: "Idle & sleep › Power", label: "Power profile", icon: "gauge",
@@ -564,10 +584,7 @@ Singleton {
 		keywords: "power profile performance balanced saver battery cpu tdp",
 		kind: "enum", value: powerProfile,
 		choices: powerProfiles.map(p => ({ label: powerProfileLabels[p] ?? p, value: p })),
-		apply: v => {
-			root.powerProfile = String(v);
-			powerProfileSet.run(["powerprofilesctl", "set", String(v)], { key: "profile" });
-		}
+		apply: v => root.setPowerProfile(String(v))
 	}]
 
 	readonly property var idleEntries: [

@@ -30,8 +30,22 @@ Singleton {
 		: low ? Theme.warning
 		: Theme.textMain
 
-	// What the battery's tip says: the level, and charging state when plugged in.
-	readonly property string summary: [percent + "%", full ? "Full" : charging ? "Charging" : ""].filter(t => t !== "").join(" · ")
+	function etaText(seconds: real, suffix: string): string {
+		if (!isFinite(seconds) || seconds < 60 || seconds > 48 * 3600)
+			return "";
+		var mins = Math.round(seconds / 60);
+		var h = Math.floor(mins / 60);
+		var m = mins % 60;
+		var dur = h > 0 ? (m > 0 ? h + "h " + m + "m" : h + "h") : m + "m";
+		return dur + " " + suffix;
+	}
+
+	readonly property string eta: charging ? etaText(device?.timeToFull ?? 0, "to full")
+		: onBattery ? etaText(device?.timeToEmpty ?? 0, "left")
+		: ""
+
+	// What the battery's tip says: the level, charging state, and UPower ETA when plausible.
+	readonly property string summary: [percent + "%", full ? "Full" : charging ? "Charging" : "", eta].filter(t => t !== "").join(" · ")
 
 	// The lowest level warned of: once at 10% and 5%, again after charging; UPower
 	// takes over at 2%.

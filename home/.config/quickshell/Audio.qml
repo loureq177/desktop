@@ -39,7 +39,7 @@ Singleton {
 	property bool sinkAudible: false
 
 	function syncMicLevel(): void {
-		var p = micPeak ? micPeak.peak : NaN;
+		var p = micPeak && micPeak.enabled ? micPeak.peak : NaN;
 		micLevel = isFinite(p) ? Math.max(0, Math.min(1, (p - 0.32) / 0.48)) : 0;
 	}
 
@@ -538,11 +538,11 @@ Singleton {
 		}
 	}
 
-	// A stream of its own on the source: only while dictation holds one open anyway.
+	// A stream of its own on the source: active while dictating or while Sound is open (for the live mic meter).
 	PwNodePeakMonitor {
 		id: micPeak
 		node: root.source
-		enabled: Modes.dictation === "recording"
+		enabled: Modes.dictation === "recording" || (Panels.active === "actions" && Panels.mode === "sound" && !root.inputMuted)
 		onPeakChanged: root.syncMicLevel()
 		onEnabledChanged: root.syncMicLevel()
 	}

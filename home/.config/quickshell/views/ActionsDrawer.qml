@@ -101,6 +101,12 @@ Drawer {
 		icon: "battery-medium", subtitle: Modes.batteryCare ? "Limit active" : "",
 		active: Modes.batteryCare, tint: Theme.accentGreen,
 		toggle: () => Commands.script("battery-care")
+	}] : [], Settings.powerProfiles.length > 1 ? [{
+		id: "power", key: "M", title: "Power mode", page: "",
+		icon: "gauge", subtitle: Settings.powerProfileLabel,
+		active: Settings.powerProfile !== "" && Settings.powerProfile !== "balanced",
+		tint: Settings.powerProfile === "performance" ? Theme.warning : Theme.accentGreen,
+		toggle: () => Settings.cyclePowerProfile()
 	}] : [])
 
 	readonly property var activeTileSpecs: {
@@ -275,6 +281,8 @@ Drawer {
 		pageShift.x = 0;
 		Brightness.read();
 		Modes.readNightLight();
+		if (Settings.powerProfiles.length > 1)
+			Settings.refreshPowerProfiles();
 		navRow = 0;
 		navCol = 0;
 		(pages[subView] ?? mainPage).forceActiveFocus();
