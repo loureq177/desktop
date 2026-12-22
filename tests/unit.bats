@@ -215,10 +215,11 @@ EOF
 @test "core CLI scripts support --help safely without side effects" {
     local script clean_home="$BATS_TEST_TMPDIR/empty-home"
     mkdir -p "$clean_home"
-    for script in sysupdate sysclean dictation record-screen screensaver lock-screen network default-apps apply-ui ocr shell-debug hal; do
-        run env HOME="$clean_home" "$REPO/home/.local/bin/$script" --help
+    for script in "$REPO"/home/.local/bin/*; do
+        [[ -f "$script" && -x "$script" ]] || continue
+        run env HOME="$clean_home" "$script" --help
         assert_status 0
-        [[ "${output,,}" == *"usage:"* ]] || fail "$script --help did not print usage:" "$output"
+        [[ "${output,,}" == *"usage:"* ]] || fail "${script##*/} --help did not print usage:" "$output"
     done
     local created
     created=$(find "$clean_home" -mindepth 1)

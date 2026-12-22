@@ -2,6 +2,12 @@
 # Notifies when the kernel's OOM killer kills a process, which otherwise just vanishes.
 set -euo pipefail
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "Usage: oom-notify"
+    echo "Watch kernel logs and notify when the OOM killer terminates a process."
+    exit 0
+fi
+
 re='Killed process [0-9]+ \(([^)]+)\)'
 journalctl --system -k -f -n 0 -o cat --grep 'Killed process' | while IFS= read -r line; do
     [[ "$line" =~ $re ]] || continue

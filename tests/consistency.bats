@@ -44,8 +44,8 @@ UNITS="home/.config/systemd/user"
 @test "every referenced ~/.local/bin script exists and is executable" {
     local bad=0 file name
     while IFS=: read -r file name; do
-        # firefox-apply and ghostty-effects are linked from .files; bedtime is FreshArchLinux's.
-        if [[ ! -x "$REPO/home/.local/bin/$name" && "$name" != firefox-apply && "$name" != ghostty-effects && "$name" != bedtime ]]; then
+        # firefox-apply and ghostty-effects are linked from .files; bedtime and mesa-egl are FreshArchLinux's.
+        if [[ ! -x "$REPO/home/.local/bin/$name" && "$name" != firefox-apply && "$name" != ghostty-effects && "$name" != bedtime && "$name" != mesa-egl ]]; then
             echo "$file refers to .local/bin/$name, which does not exist" >&2
             bad=1
         fi
@@ -310,7 +310,7 @@ listed_packages() {
     # Programs the dotfiles call. Keep in step with the scripts; optional
     # tools guarded by `command -v` (showtime, fwupdmgr, ...) are left out.
     local needed=(
-        qs notify-send nmcli brightnessctl checkupdates pacdiff paccache cliphist wl-copy wl-paste wtype
+        qs notify-send nmcli brightnessctl checkupdates pacdiff paccache cliphist wl-copy wl-paste
         hyprctl Hyprland hypridle hyprsunset hyprpicker pw-record sox uv flock jq grim slurp socat
         tesseract canberra-gtk-play satty wf-recorder pactl wpctl v4l2-ctl powerprofilesctl
         curl playerctl stow python3 dconf systemd-inhibit xdg-open ghostty flatpak git

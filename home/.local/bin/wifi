@@ -87,7 +87,12 @@ cmd_share() {
 }
 
 case "$cmd" in
+-h | --help)
+    echo "Usage: wifi <join SSID USER CERT | share SSID FILE.svg>"
+    echo "Join enterprise Wi-Fi or export a Wi-Fi QR code SVG."
+    exit 0
+    ;;
 join) cmd_join "$@" ;;
 share) cmd_share "$@" ;;
-*) echo "usage: wifi join SSID USER CERT | wifi share SSID FILE.svg" >&2; exit 2 ;;
+*) echo "Usage: wifi <join SSID USER CERT | share SSID FILE.svg>" >&2; exit 2 ;;
 esac

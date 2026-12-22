@@ -8,8 +8,13 @@ IFACE=org.freedesktop.UPower.Device
 
 action="${1:-toggle}"
 case "$action" in
+-h | --help)
+    echo "Usage: battery-care [toggle|on|off|--sync]"
+    echo "Toggle or sync the battery charge limit."
+    exit 0
+    ;;
 toggle | on | off | --sync) ;;
-*) echo "usage: battery-care [toggle|on|off|--sync]" >&2; exit 2 ;;
+*) echo "Usage: battery-care [toggle|on|off|--sync]" >&2; exit 2 ;;
 esac
 
 exec 200>"$RUN_DIR/battery_care.lock"

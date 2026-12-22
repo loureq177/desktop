@@ -6,9 +6,7 @@
 import sys
 
 import dbus
-import dbus.mainloop.glib
 import dbus.service
-from gi.repository import GLib
 
 AGENT = "org.bluez.Agent1"
 PATH = "/dotfiles/bt_agent"
@@ -65,6 +63,14 @@ class Agent(dbus.service.Object):
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print("Usage: bt-agent")
+        print("BlueZ pairing agent for Quickshell.")
+        return
+
+    import dbus.mainloop.glib
+    from gi.repository import GLib
+
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
     Agent(bus, PATH)

@@ -1,5 +1,12 @@
 #!/bin/sh
 # Asks for the NVIDIA GPU, which hyprland.lua hides from Vulkan for everything else.
+case "${1:-}" in
+-h | --help)
+    printf '%s\n' "Usage: prime-run COMMAND [ARGS...]"
+    printf '%s\n' "Run COMMAND on the NVIDIA GPU via PRIME render offload."
+    exit 0
+    ;;
+esac
 unset VK_DRIVER_FILES VK_ICD_FILENAMES
 if [ -x /usr/bin/prime-run ]; then
     exec /usr/bin/prime-run "$@"

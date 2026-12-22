@@ -103,8 +103,12 @@ def type_text(text: str) -> int:
 
 
 def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print("Usage: clipboard <snippets|decode|replace|delete|insert|type> ...")
+        print("Clipboard and paste helper for Quickshell and dictation.")
+        return 0
     if len(sys.argv) < 2:
-        sys.exit("usage: clipboard snippets|decode|replace|delete|insert|type ...")
+        sys.exit("Usage: clipboard <snippets|decode|replace|delete|insert|type> ...")
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "snippets" and args:
         print(json.dumps(snippets(Path(args[0]), args[1:])))

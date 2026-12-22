@@ -71,7 +71,7 @@ fi
 if [ "$DOTFILES" -eq 1 ]; then
     if [ ! -d ~/.files ]; then
         _log_info "Cloning .files (the terminal configs)..."
-        git clone https://github.com/loureq177/.files.git ~/.files || _log_warn "Could not clone .files."
+        GIT_TERMINAL_PROMPT=0 git clone https://github.com/loureq177/.files.git ~/.files || _log_warn "Could not clone .files."
     fi
     if [ -f ~/.files/install.sh ]; then
         _log_info "Installing .files..."

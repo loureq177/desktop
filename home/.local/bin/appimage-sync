@@ -2,6 +2,12 @@
 # Auto-integrate AppImages dropped into ~/Applications via Gear Lever.
 set -euo pipefail
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "Usage: appimage-sync [WATCH_DIR]"
+    echo "Auto-integrate AppImages dropped into WATCH_DIR (default: ~/Applications) via Gear Lever."
+    exit 0
+fi
+
 watch_dir="${1:-$HOME/Applications}"
 [[ -d "$watch_dir" ]] || exit 0
 command -v flatpak >/dev/null 2>&1 || exit 0

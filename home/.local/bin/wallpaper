@@ -162,9 +162,14 @@ thumbs() {
 }
 
 case "${1:-}" in
+-h | --help)
+    echo "Usage: wallpaper <init|list|thumbs|set PATH>"
+    echo "Manage desktop wallpapers and thumbnails."
+    exit 0
+    ;;
 init) init ;;
 list) list_files ;;
 thumbs) thumbs ;;
 set) set_path "${2:-}" ;;
-*) die "usage: wallpaper init|list|thumbs|set PATH" ;;
+*) die "Usage: wallpaper <init|list|thumbs|set PATH>" ;;
 esac

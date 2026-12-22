@@ -3,6 +3,7 @@
 # Supports Google Drive (with a guided personal OAuth setup), OneDrive, Dropbox,
 # Nextcloud/WebDAV, Proton Drive, pCloud, or any other rclone backend.
 #
+# Usage:
 #   cloud-drive                         list mounted cloud drives
 #   cloud-drive add                     interactive picker to connect a cloud
 #   cloud-drive add NAME [TYPE]         connect and mount NAME (default TYPE: drive)

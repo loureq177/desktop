@@ -3,6 +3,9 @@
 
 REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 
+# Prevent caller XDG_* overrides from leaking into tests that isolate HOME.
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+
 fail() {
     printf '%s\n' "$@" >&2
     return 1

@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "Usage: screenshot [region|fullscreen]"
+    echo "Capture a region, window, or monitor screenshot and copy it to the clipboard."
+    exit 0
+fi
+
 source "$HOME/.local/lib/dotfiles/capture.sh"
 single_instance screenshot_slurp
 

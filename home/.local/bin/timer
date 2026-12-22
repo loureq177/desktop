@@ -37,6 +37,11 @@ say() {
 }
 
 case "${1:-}" in
+-h | --help)
+    echo "Usage: timer [DURATION... | stop | off]"
+    echo "Start a countdown timer (e.g. 25, 90s, 1h30m) or stop the active timer."
+    exit 0
+    ;;
 "" | stop | off)
     stop
     exit 0

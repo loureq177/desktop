@@ -76,7 +76,6 @@ v4l-utils
 wf-recorder
 wl-clip-persist
 wl-clipboard
-wtype
 
 # The desktop's own applications; fuse2 runs AppImages, fuse3 + rclone mount cloud drives
 fuse2

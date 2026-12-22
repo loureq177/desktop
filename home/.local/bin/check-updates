@@ -2,6 +2,12 @@
 # Once a day (check-updates.timer, which also catches up after sleep or a day off).
 set -euo pipefail
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+    echo "Usage: check-updates"
+    echo "Check for official package updates and .pacnew files and notify."
+    exit 0
+fi
+
 rc=0
 official_list=$(checkupdates 2>/dev/null) || rc=$?
 if (( rc != 0 && rc != 2 )); then

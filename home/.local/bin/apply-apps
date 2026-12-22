@@ -2,6 +2,7 @@
 # The browser, the web apps and the special workspaces: ~/.config/apps/apps.toml, rendered for
 # Hyprland (apps.lua), the shell (apps.json) and xdg-open (hyprland-mimeapps.list).
 #
+# Usage:
 #   apply-apps              render apps.toml (writes the standard set when missing)
 #   apply-apps --defaults   write the standard set, then render
 #   apply-apps --packages   what the choices need, as "pacman|flatpak|pkgbuild NAME" lines
