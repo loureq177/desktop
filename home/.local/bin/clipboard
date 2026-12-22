@@ -54,6 +54,20 @@ def replace_id(entry_id: str, data: bytes) -> int:
     return 0
 
 
+def _paste_active() -> None:
+    # Terminals paste the primary selection on Shift+Insert, the clipboard on Ctrl+Shift+V.
+    win = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True)
+    cls = ""
+    with contextlib.suppress(ValueError):
+        cls = json.loads(win.stdout).get("class", "")
+    paste = (
+        ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
+        if any(t in cls for t in TERMINALS)
+        else ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
+    )
+    subprocess.run(paste, stderr=subprocess.DEVNULL, check=False)
+
+
 def insert(entry_id: str, mime: str = "") -> int:
     if entry_id == "-":
         data = sys.stdin.buffer.read()
@@ -66,27 +80,19 @@ def insert(entry_id: str, mime: str = "") -> int:
     if subprocess.run(cmd, input=data).returncode != 0:
         return 0
     time.sleep(0.05)
-    # Terminals paste the primary selection on Shift+Insert, the clipboard on Ctrl+Shift+V.
-    win = subprocess.run(["hyprctl", "activewindow", "-j"], capture_output=True, text=True)
-    cls = ""
-    with contextlib.suppress(ValueError):
-        cls = json.loads(win.stdout).get("class", "")
-    paste = (
-        ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]
-        if any(t in cls for t in TERMINALS)
-        else ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]
-    )
-    subprocess.run(paste, stderr=subprocess.DEVNULL, check=False)
+    _paste_active()
     return 0
 
 
 def type_text(text: str) -> int:
     if not text:
         return 0
-    # Copied first so it survives a window that takes no typing.
-    subprocess.run(["wl-copy", "--", text], stderr=subprocess.DEVNULL, check=False)
+    # Copy and paste via shortcut: wtype's virtual-keyboard keymap mangles
+    # non-ASCII / astral-plane Unicode (emojis) in Chromium/Wayland apps.
+    if subprocess.run(["wl-copy"], input=text.encode(), stderr=subprocess.DEVNULL).returncode != 0:
+        return 0
     time.sleep(0.05)
-    subprocess.run(["wtype", "--", text], stderr=subprocess.DEVNULL, check=False)
+    _paste_active()
     return 0
 
 

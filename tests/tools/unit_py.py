@@ -112,6 +112,28 @@ class TestClipboard(unittest.TestCase):
                     self.assertEqual(self.ch.insert("-"), 0)
                 self.assertIn((["wl-copy"], b"pasted"), calls)
 
+    def test_type_text_copies_and_pastes_by_window_class(self):
+        for cls, expected_paste in (
+            ("chrome-web.whatsapp.com__-Default", ["wtype", "-M", "shift", "-k", "Insert", "-m", "shift"]),
+            ("com.mitchellh.ghostty", ["wtype", "-M", "ctrl", "-M", "shift", "-k", "v", "-m", "shift", "-m", "ctrl"]),
+        ):
+            calls: list[tuple[list[str], object]] = []
+
+            def fake_run(cmd, *, _calls=calls, _cls=cls, **kwargs):
+                _calls.append((cmd, kwargs.get("input")))
+                if cmd[:2] == ["hyprctl", "activewindow"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"class": _cls}), stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run), mock.patch.object(
+                self.ch.time, "sleep"
+            ):
+                self.assertEqual(self.ch.type_text("🔥"), 0)
+
+            self.assertIn((["wl-copy"], "🔥".encode()), calls)
+            self.assertIn((expected_paste, None), calls)
+            self.assertNotIn((["wtype", "--", "🔥"], None), calls)
+
 
 class TestApplyUi(unittest.TestCase):
     def setUp(self):
