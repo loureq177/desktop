@@ -936,6 +936,30 @@ class TestHal(unittest.TestCase):
         self.assertTrue(denied["result"]["isError"])
         self.assertIn("I'm sorry", denied["result"]["content"][0]["text"])
 
+    def test_cargo_style_help_aliases_and_completions_sync(self):
+        # Plain help has Cargo sections; colored help emits ANSI green/cyan.
+        plain = self.hal._render_main_help(self.hal.Style("never"))
+        self.assertIn("Usage: hal [OPTIONS] [COMMAND]", plain)
+        self.assertIn("Options:", plain)
+        self.assertIn("Commands:", plain)
+        self.assertIn("See 'hal help <command>'", plain)
+        colored = self.hal._render_main_help(self.hal.Style("always"))
+        self.assertIn("\033[1;32mUsage:", colored)
+        self.assertIn("\033[1;36mhal", colored)
+
+        # Subcommand help works for every registered command and alias resolves cleanly.
+        self.assertEqual(self.hal._resolve_command("w"), "window")
+        self.assertEqual(self.hal._resolve_command("ws"), "workspace")
+        self.assertEqual(self.hal._resolve_command("bri"), "brightness")
+        self.assertEqual(self.hal._resolve_command("k"), "keys")
+        audio_help = self.hal._render_cmd_help("audio", self.hal.Style("never"))
+        self.assertIn("Usage: hal audio", audio_help)
+        self.assertIn("Aliases: a", audio_help)
+
+        # Committed zsh completion stays in sync with `hal completions zsh`.
+        comp_file = REPO / "home/.local/share/zsh/completions/_hal"
+        self.assertEqual(comp_file.read_text(), self.hal.ZSH_COMPLETION)
+
 
 if __name__ == "__main__":
     unittest.main()

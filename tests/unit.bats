@@ -218,7 +218,7 @@ EOF
     for script in sysupdate sysclean dictation record-screen screensaver lock-screen network default-apps apply-ui ocr shell-debug hal; do
         run env HOME="$clean_home" "$REPO/home/.local/bin/$script" --help
         assert_status 0
-        [[ "$output" == *"usage:"* ]] || fail "$script --help did not print usage:" "$output"
+        [[ "${output,,}" == *"usage:"* ]] || fail "$script --help did not print usage:" "$output"
     done
     local created
     created=$(find "$clean_home" -mindepth 1)

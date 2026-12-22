@@ -61,6 +61,24 @@ Scope {
 		var sourceId = Audio.source?.id ?? -1;
 		var sinks = (Audio.devices(true) || []).map(d => ({ id: d.value, label: d.label, active: d.value === sinkId }));
 		var sources = (Audio.devices(false) || []).map(d => ({ id: d.value, label: d.label, active: d.value === sourceId }));
+		var players = [];
+		var plist = Audio.mprisPlayers || [];
+		for (var pi = 0; pi < plist.length; pi++) {
+			var p = plist[pi];
+			if (!p)
+				continue;
+			players.push({
+				dbusName: String(p.dbusName ?? ""),
+				identity: String(p.identity ?? ""),
+				title: String(p.trackTitle ?? ""),
+				artist: String(p.trackArtist ?? ""),
+				album: String(p.trackAlbum ?? ""),
+				playing: !!p.isPlaying,
+				position: Math.round(p.position || 0),
+				length: Math.round(p.length || 0),
+				canSeek: !!p.canSeek
+			});
+		}
 		return {
 			ready: Audio.ready,
 			volume: Audio.volume,
@@ -73,6 +91,7 @@ Scope {
 			sinkId: sinkId,
 			sourceId: sourceId,
 			streams: streams,
+			players: players,
 			sinks: sinks,
 			sources: sources
 		};
@@ -201,6 +220,10 @@ Scope {
 			if (act === "close") {
 				Panels.close(name || undefined);
 				return root.ok({ active: Panels.active, mode: Panels.mode });
+			}
+			if (act === "back") {
+				var went = Panels.goBack();
+				return root.ok({ back: went, active: Panels.active, mode: Panels.mode });
 			}
 			if (act === "open") {
 				if (!name)
@@ -357,7 +380,7 @@ Scope {
 					Audio.toggleCallMute();
 				return root.ok({ mutedForCall: Audio.mutedForCall, inputMuted: Audio.inputMuted });
 			}
-			if (act === "stream-volume" || act === "stream-mute") {
+			if (act === "stream-volume" || act === "stream-mute" || act === "stream-focus") {
 				var list = Audio.streams || [];
 				var needle = String(target || "").toLowerCase();
 				var idNum = parseInt(needle, 10);
@@ -373,11 +396,17 @@ Scope {
 				}
 				if (!match)
 					return root.err("audio stream not found: " + target);
+				if (act === "stream-focus") {
+					Audio.focusStream(match);
+					return root.ok({ focused: match.id, title: Audio.streamTitle(match) });
+				}
 				if (act === "stream-volume") {
-					var sv = parseInt(value || "", 10);
+					var rawSv = String(value || "").trim();
+					var sv = parseInt(rawSv, 10);
 					if (isNaN(sv))
 						return root.err("invalid stream volume");
-					Audio.setStreamVolume(match, Math.max(0, Math.min(100, sv)));
+					var nextSv = (rawSv.startsWith("+") || rawSv.startsWith("-")) ? (Audio.streamVolume(match) + sv) : sv;
+					Audio.setStreamVolume(match, Math.max(0, Math.min(100, nextSv)));
 				} else {
 					var sm = root.parseBool(value);
 					var curMuted = !!(match.audio && match.audio.muted);
@@ -403,9 +432,31 @@ Scope {
 				return root.ok({ selected: chosen.value, label: chosen.label });
 			}
 			if (act === "media") {
-				var ma = String(target || "play-pause").toLowerCase();
+				var ma = String(target || "status").toLowerCase();
+				if (ma === "status") {
+					var snap = root.audioSnapshot();
+					return root.ok({ playing: snap.playing, players: snap.players });
+				}
+				if (ma === "seek") {
+					var ps = Audio.mprisPlayers || [];
+					var pl = ps[0] ?? null;
+					if (!pl)
+						return root.err("no active media player");
+					if (!pl.canSeek)
+						return root.err("player does not support seeking");
+					var rawSec = String(value || "").trim();
+					var sec = parseFloat(rawSec);
+					if (isNaN(sec))
+						return root.err("invalid seek seconds: " + value);
+					var dest = (rawSec.startsWith("+") || rawSec.startsWith("-")) ? ((pl.position || 0) + sec) : sec;
+					var maxLen = pl.length || 0;
+					pl.position = maxLen > 0 ? Math.max(0, Math.min(maxLen, dest)) : Math.max(0, dest);
+					return root.ok({ identity: String(pl.identity ?? ""), position: Math.round(pl.position || 0), length: Math.round(maxLen) });
+				}
 				if (ma === "prev")
 					ma = "previous";
+				if (ma === "toggle")
+					ma = "play-pause";
 				Audio.mediaControl(ma);
 				return root.ok({ action: ma });
 			}
@@ -665,6 +716,120 @@ Scope {
 				days: Weather.forecastDays,
 				lastError: Weather.lastError
 			});
+		}
+
+		function keybinds(filter: string): string {
+			var q = String(filter || "").trim().toLowerCase();
+			var items = [];
+			var list = Keybinds.entries || [];
+			for (var i = 0; i < list.length; i++) {
+				var e = list[i];
+				if (!e)
+					continue;
+				var hay = (String(e.category || "") + " " + String(e.action || "") + " " + String(e.chord || "")).toLowerCase();
+				if (q && hay.indexOf(q) < 0)
+					continue;
+				items.push({
+					category: String(e.category ?? ""),
+					action: String(e.action ?? ""),
+					chord: String(e.chord ?? "")
+				});
+			}
+			return root.ok({ count: items.length, items: items });
+		}
+
+		function commands(action: string, target: string): string {
+			var act = String(action || "list").toLowerCase();
+			if (act === "list") {
+				var out = [];
+				var list = Commands.all || [];
+				for (var i = 0; i < list.length; i++) {
+					var c = list[i];
+					if (!c)
+						continue;
+					out.push({
+						id: String(c.id ?? ""),
+						group: String(c.group ?? ""),
+						name: Commands.label(c),
+						desc: typeof c.desc === "function" ? String(c.desc()) : String(c.desc ?? ""),
+						active: !!c.active,
+						bind: String(c.bind ?? "")
+					});
+				}
+				return root.ok({ count: out.length, items: out });
+			}
+			if (act === "run") {
+				if (!target)
+					return root.err("command id required");
+				var cmd = Commands.get(target);
+				if (!cmd)
+					return root.err("unknown launcher command: " + target);
+				Commands.run(target);
+				return root.ok({ ran: target, name: Commands.label(cmd) });
+			}
+			return root.err("unknown commands action: " + act);
+		}
+
+		function apps(action: string, query: string): string {
+			var act = String(action || "list").toLowerCase();
+			var all = DesktopEntries.applications.values ?? [];
+			var hidden = Prefs.hiddenAppIds || [];
+			if (act === "list") {
+				var q = String(query || "").trim().toLowerCase();
+				var out = [];
+				for (var i = 0; i < all.length; i++) {
+					var e = all[i];
+					if (!e)
+						continue;
+					var eid = String(e.id ?? "");
+					var ename = String(e.name ?? "");
+					var ecom = String(e.comment ?? "");
+					if (q && (eid + " " + ename + " " + ecom).toLowerCase().indexOf(q) < 0)
+						continue;
+					out.push({
+						id: eid,
+						name: ename,
+						comment: ecom,
+						hidden: hidden.indexOf(eid) >= 0
+					});
+				}
+				out.sort((a, b) => a.name.localeCompare(b.name));
+				return root.ok({ count: out.length, items: out });
+			}
+			if (act === "launch") {
+				if (!query)
+					return root.err("app id or name required");
+				var exact = DesktopEntries.byId(query);
+				var chosen = exact;
+				if (!chosen) {
+					var needle = String(query).toLowerCase();
+					for (var j = 0; j < all.length; j++) {
+						var cand = all[j];
+						if (!cand)
+							continue;
+						if (String(cand.id ?? "").toLowerCase() === needle || String(cand.name ?? "").toLowerCase() === needle) {
+							chosen = cand;
+							break;
+						}
+					}
+					if (!chosen) {
+						for (var k = 0; k < all.length; k++) {
+							var cand2 = all[k];
+							if (!cand2)
+								continue;
+							if (String(cand2.id ?? "").toLowerCase().indexOf(needle) >= 0 || String(cand2.name ?? "").toLowerCase().indexOf(needle) >= 0) {
+								chosen = cand2;
+								break;
+							}
+						}
+					}
+				}
+				if (!chosen)
+					return root.err("app not found: " + query);
+				Hypr.exec(Commands.entryCommand(chosen));
+				return root.ok({ launched: String(chosen.id ?? ""), name: String(chosen.name ?? "") });
+			}
+			return root.err("unknown apps action: " + act);
 		}
 	}
 }
