@@ -7,7 +7,7 @@ run_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 case "$cmd" in
 -h | --help)
-    echo "usage: lock-screen [lock|sleep|on-start|refocus|status]"
+    echo "usage: lock-screen [lock|sleep|on-start|pre-dim|refocus|status]"
     exit 0
     ;;
 lock)
@@ -21,6 +21,12 @@ on-start)
     printf '1\n' >"$run_dir/quickshell-lock-on-start"
     qs ipc call lock lockInstant >/dev/null 2>&1 || true
     ;;
+pre-dim)
+    # Skip the pre-lock brightness warning when already locked or when the screensaver will hand off silently.
+    [[ "$(qs ipc call lock status 2>/dev/null || echo unlocked)" == "locked" ]] && exit 0
+    [[ "$(qs ipc call screensaver status 2>/dev/null || echo inactive)" == "active" ]] && exit 0
+    brightnessctl -q -c backlight -s set 1% 2>/dev/null || true
+    ;;
 refocus)
     qs ipc call lock refocus >/dev/null 2>&1 || true
     ;;
@@ -28,7 +34,7 @@ status)
     qs ipc call lock status 2>/dev/null || echo "unlocked"
     ;;
 *)
-    echo "usage: lock-screen [lock|sleep|on-start|refocus|status]" >&2
+    echo "usage: lock-screen [lock|sleep|on-start|pre-dim|refocus|status]" >&2
     exit 2
     ;;
 esac

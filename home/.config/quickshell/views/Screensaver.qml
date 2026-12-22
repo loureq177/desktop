@@ -11,9 +11,7 @@ PanelWindow {
 
 	required property var modelData
 	readonly property bool active: Panels.screensaver
-	readonly property string styleName: Prefs.values.screensaverStyle || "topo"
 	property real fade: 0
-	property real elapsed: 0
 	property bool armed: false
 	property real originX: -1
 	property real originY: -1
@@ -32,6 +30,18 @@ PanelWindow {
 		bottom: true
 		left: true
 		right: true
+	}
+
+	function isModifierKey(key: int): bool {
+		return key === Qt.Key_Shift
+			|| key === Qt.Key_Control
+			|| key === Qt.Key_Alt
+			|| key === Qt.Key_AltGr
+			|| key === Qt.Key_Meta
+			|| key === Qt.Key_Super_L
+			|| key === Qt.Key_Super_R
+			|| key === Qt.Key_Hyper_L
+			|| key === Qt.Key_Hyper_R;
 	}
 
 	function dismiss(): void {
@@ -54,6 +64,11 @@ PanelWindow {
 		} else {
 			armTimer.stop();
 			armed = false;
+			if (Panels.locked) {
+				// LockScreen already owns the display via WlSessionLock; drop overlay immediately.
+				fade = 0;
+				return;
+			}
 			fadeAnim.duration = Theme.animFast;
 			fadeAnim.easing.type = Easing.OutCubic;
 			fadeAnim.to = 0;
@@ -73,34 +88,21 @@ PanelWindow {
 		property: "fade"
 	}
 
-	// Native compositor vsync clock (60–165 Hz) for buttery-smooth GPU shader motion.
-	FrameAnimation {
-		running: win.visible
-		onTriggered: win.elapsed += Math.min(frameTime, 0.05)
-	}
-
 	Item {
 		anchors.fill: parent
 		opacity: win.fade
 		focus: win.active
 
 		Keys.onPressed: event => {
+			// Ignore bare modifiers so chords like SUPER+Escape can lock seamlessly from screensaver.
+			if (win.isModifierKey(event.key))
+				return;
 			win.dismiss();
 			event.accepted = true;
 		}
 
-		ShaderEffect {
+		ScreensaverCanvas {
 			anchors.fill: parent
-			readonly property real uTime: win.elapsed
-			readonly property real uMode: win.styleName === "cascade" ? 2.0 : win.styleName === "constellation" ? 1.0 : 0.0
-			readonly property vector2d uResolution: Qt.vector2d(Math.max(1, width), Math.max(1, height))
-			readonly property color uBg: Qt.rgba(Qt.color(Theme.bgDeep).r, Qt.color(Theme.bgDeep).g, Qt.color(Theme.bgDeep).b, 1)
-			readonly property color uMuted: Qt.color(Theme.textMuted)
-			readonly property color uBlue: Qt.color(Theme.accentBlue)
-			readonly property color uPurple: Qt.color(Theme.accentPurple)
-			readonly property color uTeal: Qt.color(Theme.activeColors?.teal ?? Theme.accentBlue)
-			readonly property color uBright: Qt.color(Theme.textStrong)
-			fragmentShader: Qt.resolvedUrl("../shaders/screensaver.frag.qsb")
 		}
 
 		// Minimal borderless date & clock shared with LockScreen.qml on the same pixel grid.

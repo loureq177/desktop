@@ -26,18 +26,52 @@ Singleton {
 	property string peekScreen: ""
 	// Fullscreen terminal-style screensaver overlay across all monitors.
 	property bool screensaver: false
+	// True while the active lock took over seamlessly from an active screensaver.
+	property bool lockFromScreensaver: false
+	// Shared generative shader clock so multi-monitor surfaces and screensaver->lock handoff stay phase-locked.
+	property real screensaverElapsed: 0
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
 	property bool instantLock: false
 	signal lockRefocus()
 
-	function lockScreen(instant): void {
-		root.screensaver = false;
-		root.close();
+	onScreensaverChanged: {
+		if (!screensaver && !locked)
+			screensaverFadeTail.restart();
+		else
+			screensaverFadeTail.stop();
+	}
+
+	Timer {
+		id: screensaverFadeTail
+		interval: Theme.animFast + 50
+	}
+
+	// Single compositor vsync clock shared across all screensaver surfaces and screensaver-backed lock.
+	FrameAnimation {
+		running: root.screensaver || root.lockFromScreensaver || screensaverFadeTail.running
+		onTriggered: root.screensaverElapsed += Math.min(frameTime, 0.05)
+	}
+
+	function startScreensaver(): void {
 		if (root.locked)
 			return;
-		root.instantLock = !!instant;
+		root.close();
+		root.screensaver = true;
+	}
+
+	function lockScreen(instant): void {
+		if (root.locked) {
+			root.screensaver = false;
+			root.close();
+			return;
+		}
+		var fromScreensaver = root.screensaver;
+		root.lockFromScreensaver = fromScreensaver && !instant;
+		root.instantLock = !!instant || fromScreensaver;
 		root.locked = true;
+		root.screensaver = false;
+		root.close();
 	}
 	// Adaptive shared wall clock: 1 Hz only while seconds or Focus countdown are active;
 	// otherwise sleeps cleanly to the next whole minute (or scheduled night-light ramp).
@@ -78,6 +112,7 @@ Singleton {
 	signal opened(string name, string mode, var params)
 
 	function open(name: string, newMode, opts): void {
+		root.screensaver = false;
 		var p = opts ?? ({});
 		root.mode = newMode || "";
 		root.params = p;
@@ -194,17 +229,13 @@ Singleton {
 		}
 
 		function start(): void {
-			if (root.locked)
-				return;
-			root.close();
-			root.screensaver = true;
+			root.startScreensaver();
 		}
 
 		function idleStart(): void {
 			if (canIdle() !== "yes")
 				return;
-			root.close();
-			root.screensaver = true;
+			root.startScreensaver();
 		}
 
 		function stop(): void {
@@ -214,12 +245,10 @@ Singleton {
 		function toggle(): void {
 			if (root.locked)
 				return;
-			if (root.screensaver) {
+			if (root.screensaver)
 				root.screensaver = false;
-			} else {
-				root.close();
-				root.screensaver = true;
-			}
+			else
+				root.startScreensaver();
 		}
 
 		function status(): string {

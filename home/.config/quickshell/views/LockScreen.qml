@@ -15,6 +15,8 @@ Scope {
 	id: root
 
 	property bool lockActive: false
+	// True when the lock seamlessly took over an active screensaver.
+	property bool screensaverMode: false
 	// Choreographed transition channels: backdrop pull-back/dissolve and staggered UI glide.
 	property real bgFade: 0
 	property real uiFade: 0
@@ -226,6 +228,7 @@ Scope {
 				root.shakeX = 0;
 				root.bgFade = instant ? 1 : 0;
 				root.uiFade = instant ? 1 : 0;
+				root.screensaverMode = Panels.lockFromScreensaver;
 				root.lockedAt = Date.now();
 				root.resetDotsNow();
 				root.lockActive = true;
@@ -286,8 +289,10 @@ Scope {
 		onFinished: {
 			if (root.bgFade <= 0.001) {
 				root.lockActive = false;
+				root.screensaverMode = false;
 				root.unlocking = false;
 				root.resetDotsNow();
+				Panels.lockFromScreensaver = false;
 				Panels.locked = false;
 			}
 		}
@@ -677,66 +682,89 @@ Scope {
 				}
 
 				// Frosted backdrop: pulls back (1.06 -> 1.0) on lock-in, zooms through (1.0 -> 1.05) on unlock.
+				// When handed off from an active screensaver, keep the generative shader live and
+				// phase-locked at scale 1.0 with zero jump, dimming softly behind the password pill.
 				Item {
 					anchors.fill: parent
 					opacity: root.bgFade
 					scale: root.unlocking
 						? (1.0 + (1 - root.bgFade) * 0.05)
-						: (1.0 + (1 - root.bgFade) * 0.06 + 0.015 * stage.inputReveal)
+						: root.screensaverMode
+							? 1.0
+							: (1.0 + (1 - root.bgFade) * 0.06 + 0.015 * stage.inputReveal)
 
 					Rectangle {
 						anchors.fill: parent
 						color: Theme.bgDeep
 					}
 
-					Image {
-						id: bgSource
+					Loader {
 						anchors.fill: parent
-						source: Theme.wallpaperUrl
-						fillMode: Image.PreserveAspectCrop
-						sourceSize: Theme.wallpaperDecodeSize(surface.screen)
-						asynchronous: false
-						cache: true
-						visible: false
-						layer.enabled: status === Image.Ready
-						layer.smooth: true
-						layer.textureSize: Qt.size(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)))
-					}
-
-					MultiEffect {
-						id: blurPass1
-						anchors.fill: parent
-						source: bgSource
-						visible: false
-						autoPaddingEnabled: false
-						blurEnabled: true
-						blur: 0.85
-						blurMax: 64
-						blurMultiplier: 1.0
-						layer.enabled: bgSource.status === Image.Ready
-						layer.smooth: true
-						layer.textureSize: Qt.size(Math.max(1, Math.round(width / 3)), Math.max(1, Math.round(height / 3)))
-					}
-
-					MultiEffect {
-						anchors.fill: parent
-						source: blurPass1
-						visible: bgSource.status === Image.Ready
-						opacity: Math.max(0.32, Math.min(1.0, (Theme.ui?.lock?.brightness ?? 0.55) * 1.38))
-						autoPaddingEnabled: false
-						blurEnabled: true
-						blur: 0.70
-						blurMax: 48
-						blurMultiplier: 1.0
-						saturation: Theme.ui?.lock?.vibrancy ?? 0.2
+						active: root.screensaverMode && root.lockActive
+						sourceComponent: ScreensaverCanvas {}
 					}
 
 					Rectangle {
 						anchors.fill: parent
-						gradient: Gradient {
-							GradientStop { position: 0.0; color: Theme.alpha(Theme.bgDeep, 0.24 + 0.14 * stage.inputReveal) }
-							GradientStop { position: 0.45; color: Theme.alpha(Theme.bgDeep, 0.04 + 0.16 * stage.inputReveal) }
-							GradientStop { position: 1.0; color: Theme.alpha(Theme.bgDeep, 0.46 + 0.12 * stage.inputReveal) }
+						visible: root.screensaverMode
+						color: Theme.bgDeep
+						opacity: 0.44 * stage.inputReveal
+					}
+
+					Item {
+						anchors.fill: parent
+						visible: !root.screensaverMode
+
+						Image {
+							id: bgSource
+							anchors.fill: parent
+							source: Theme.wallpaperUrl
+							fillMode: Image.PreserveAspectCrop
+							sourceSize: Theme.wallpaperDecodeSize(surface.screen)
+							asynchronous: false
+							cache: true
+							visible: false
+							layer.enabled: !root.screensaverMode && status === Image.Ready
+							layer.smooth: true
+							layer.textureSize: Qt.size(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)))
+						}
+
+						MultiEffect {
+							id: blurPass1
+							anchors.fill: parent
+							source: bgSource
+							visible: false
+							autoPaddingEnabled: false
+							blurEnabled: true
+							blur: 0.85
+							blurMax: 64
+							blurMultiplier: 1.0
+							layer.enabled: !root.screensaverMode && bgSource.status === Image.Ready
+							layer.smooth: true
+							layer.textureSize: Qt.size(Math.max(1, Math.round(width / 3)), Math.max(1, Math.round(height / 3)))
+						}
+
+						MultiEffect {
+							id: blurPass2
+							anchors.fill: parent
+							source: blurPass1
+							visible: !root.screensaverMode && bgSource.status === Image.Ready
+							opacity: Math.max(0.32, Math.min(1.0, (Theme.ui?.lock?.brightness ?? 0.55) * 1.38))
+							autoPaddingEnabled: false
+							blurEnabled: true
+							blur: 0.70
+							blurMax: 48
+							blurMultiplier: 1.0
+							saturation: Theme.ui?.lock?.vibrancy ?? 0.2
+						}
+
+						Rectangle {
+							anchors.fill: parent
+							gradient: Gradient {
+								GradientStop { position: 0.0; color: Theme.alpha(Theme.bgDeep, 0.24 + 0.14 * stage.inputReveal) }
+								GradientStop { position: 0.45; color: Theme.alpha(Theme.bgDeep, 0.04 + 0.16 * stage.inputReveal) }
+								GradientStop { position: 1.0; color: Theme.alpha(Theme.bgDeep, 0.46 + 0.12 * stage.inputReveal) }
+							}
 						}
 					}
 				}
@@ -759,6 +787,7 @@ Scope {
 				// Bottom-left monospace clock & date (shared with Screensaver.qml on the same pixel grid).
 				CornerClock {
 					id: cornerClock
+					visible: !root.screensaverMode || Prefs.values.screensaverClock
 					opacity: root.uiFade * (1.0 - 0.18 * stage.inputReveal)
 					transform: Translate {
 						y: Math.round((1 - root.uiFade) * (root.unlocking ? 18 : 24))

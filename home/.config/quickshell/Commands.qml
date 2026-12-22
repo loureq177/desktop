@@ -196,7 +196,7 @@ Singleton {
 		{ id: "debug-clear", group: "system", name: "Clear debug log", desc: "Reset recorded runtime errors", icon: "trash", keywords: "debug clear reset log", run: () => script("shell-debug clear") },
 
 		{ id: "power", group: "session", bind: "Session: Power menu", name: "Power menu", icon: "power", keywords: "shutdown session", run: () => open("power", "") },
-		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Terminal-style animated screensaver", icon: "terminal", keywords: "idle screen saver topo ascii", run: () => { Panels.close(); Panels.screensaver = true; } },
+		{ id: "screensaver", group: "session", name: "Screensaver", desc: "Terminal-style animated screensaver", icon: "terminal", keywords: "idle screen saver topo ascii", run: () => Panels.startScreensaver() },
 		{ id: "lock", group: "session", name: "Lock", icon: "lock", run: () => Panels.lockScreen() },
 		{ id: "suspend", group: "session", name: "Suspend", icon: "bed", run: () => root.suspend() },
 		{ id: "logout", group: "session", name: "Log out", icon: "log-out", confirm: "log out", keywords: "logout exit", run: () => shutdown("", "Logging out…") },

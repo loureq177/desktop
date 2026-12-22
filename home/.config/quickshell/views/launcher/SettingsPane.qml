@@ -184,8 +184,7 @@ LauncherPane {
 			return;
 		}
 		if (e.id === "screensaver:preview") {
-			Panels.close();
-			Panels.screensaver = true;
+			Panels.startScreensaver();
 			return;
 		}
 		if (e.id === "actions:customize") {
