@@ -95,6 +95,16 @@ fi
 # Theme state (ui.toml and everything apply-ui renders) stays machine-local so switching
 # themes never dirties the repo; migrate any legacy stow symlinks in place.
 cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
+# Default app associations (Settings › Default apps, xdg-mime) stay machine-local too.
+mimeapps="$cfg_dir/mimeapps.list"
+if [ -L "$mimeapps" ] || [ ! -e "$mimeapps" ]; then
+    mkdir -p "$(dirname "$mimeapps")"
+    if [ -e "$mimeapps" ]; then
+        cp --remove-destination "$(readlink -f "$mimeapps")" "$mimeapps"
+    else
+        cp -f home/.config/mimeapps.list "$mimeapps"
+    fi
+fi
 ui_toml="$cfg_dir/ui/ui.toml"
 if [ -L "$ui_toml" ] || [ ! -e "$ui_toml" ]; then
     mkdir -p "$(dirname "$ui_toml")"

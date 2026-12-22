@@ -2,7 +2,7 @@
 # The system's part, as root: packages, /etc, autologin on tty1. It also runs in a chroot
 # (an ISO's installer): what needs the running system waits for its next boot there.
 #
-#   install/system.sh --user NAME [--no-upgrade] [PACKAGE...]
+#   install/system.sh --user NAME [--no-upgrade] [--no-autologin] [PACKAGE...]
 #
 # NAME logs in on tty1; PACKAGE... are the chosen apps' (apply-apps --packages).
 set -euo pipefail
@@ -12,6 +12,7 @@ source home/.local/lib/dotfiles/common.sh
 
 user=""
 upgrade=1
+autologin=1
 extra=()
 while (($#)); do
     case "$1" in
@@ -20,6 +21,7 @@ while (($#)); do
         shift
         ;;
     --no-upgrade) upgrade=0 ;;
+    --no-autologin) autologin=0 ;;
     -*)
         _log_error "Unknown argument: $1"
         exit 2
@@ -81,12 +83,17 @@ if compgen -G "/sys/class/power_supply/BAT*" >/dev/null 2>&1; then
     _log_ok "Laptop packages installed."
 fi
 
-_log_info "Configuring autologin on tty1..."
-# No display manager: getty autologins the user, /etc/profile.d execs Hyprland, Quickshell locks.
-# Nothing may write to tty1 (fbcon would take it, a ~0.7 s modeset), so login runs directly.
-autologin_conf=$(mktemp)
-trap 'rm -f "${autologin_conf:-}"' EXIT
-cat >"$autologin_conf" <<EOF
+if [ "$autologin" -eq 0 ]; then
+    _log_info "Skipping tty1 autologin (--no-autologin)."
+elif systemctl is-enabled --quiet display-manager.service 2>/dev/null; then
+    _log_warn "An existing display manager is enabled; skipping tty1 autologin to avoid a conflict."
+else
+    _log_info "Configuring autologin on tty1..."
+    # No display manager: getty autologins the user, /etc/profile.d launches Hyprland, Quickshell locks.
+    # Nothing may write to tty1 (fbcon would take it, a ~0.7 s modeset), so login runs directly.
+    autologin_conf=$(mktemp)
+    trap 'rm -f "${autologin_conf:-}"' EXIT
+    cat >"$autologin_conf" <<EOF
 [Service]
 Type=simple
 TTYReset=no
@@ -94,10 +101,11 @@ TTYVTDisallocate=no
 ExecStart=
 ExecStart=-/usr/bin/login -f $user
 EOF
-install_etc_file "$autologin_conf" /etc/systemd/system/getty@tty1.service.d/autologin.conf
-rm -f "$autologin_conf"
-systemctl unmask getty@tty1.service
-systemctl enable getty@tty1.service || _log_warn "Failed to enable getty@tty1."
+    install_etc_file "$autologin_conf" /etc/systemd/system/getty@tty1.service.d/autologin.conf
+    rm -f "$autologin_conf"
+    systemctl unmask getty@tty1.service
+    systemctl enable getty@tty1.service || _log_warn "Failed to enable getty@tty1."
+fi
 
 _log_info "Installing system configs (the session on tty1, zram, swap and hardening sysctls, zswap off, lock screen PAM, journal and coredump limits)..."
 # etc/ mirrors /etc; the files are copied, not linked.

@@ -12,6 +12,7 @@
 --ignore=\.zwc$
 --ignore=local\.lua
 --ignore=hyprsunset\.conf
+--ignore=^\.config/mimeapps\.list$
 --ignore=^\.config/ui/ui\.toml$
 --ignore=^\.config/ui/ui\.sh$
 --ignore=^\.config/hypr/ui\.lua$

@@ -212,7 +212,7 @@ stow_ignored() {
     need stow
     # Docs, machine-local files, and apply-ui's runtime theme files stay unlinked so
     # switching themes or machine settings never dirties the repo.
-    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/ui/ui\.(toml|sh)|\.config/hypr/(ui\.lua|hyprtoolkit\.conf)|\.config/nvim/after/plugin/ui\.lua|\.config/gtk-[34]\.0/gtk\.css|\.config/qt6ct/(qt6ct\.conf|colors/ui\.conf)|\.config/ghostty/ui\.conf|\.config/quickshell/ui\.json|\.config/git/delta-ui\.conf)$'
+    local allowed='^((.*/)?README\.md|\.config/hypr/local\.lua|\.config/mimeapps\.list|\.config/ui/ui\.(toml|sh)|\.config/hypr/(ui\.lua|hyprtoolkit\.conf)|\.config/nvim/after/plugin/ui\.lua|\.config/gtk-[34]\.0/gtk\.css|\.config/qt6ct/(qt6ct\.conf|colors/ui\.conf)|\.config/ghostty/ui\.conf|\.config/quickshell/ui\.json|\.config/git/delta-ui\.conf)$'
     local path bad=0
     while IFS= read -r path; do
         [[ -n "$path" ]] || continue

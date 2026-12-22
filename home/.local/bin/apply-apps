@@ -208,6 +208,19 @@ def shell_special(s, exe):
     return out
 
 
+def user_has_pdf_default():
+    path = CONFIG_DIR / "mimeapps.list"
+    if not path.is_file():
+        return False
+    cp = configparser.RawConfigParser(interpolation=None)
+    cp.optionxform = str
+    try:
+        cp.read(path, encoding="utf-8")
+    except (OSError, configparser.Error):
+        return False
+    return bool(cp.get("Default Applications", "application/pdf", fallback="").strip())
+
+
 def render(catalog, choices):
     browser = by_id(catalog, choices["browser"])
     specials = [{**desktop_entry(s["exec"]), **s} if "exec" in s else s for s in choices.get("special", [])]
@@ -218,7 +231,9 @@ def render(catalog, choices):
     shell = {"browser": browser["id"], "specials": [shell_special(s, hypr_specials[s["name"]]["exe"]) for s in specials]}
 
     desktop = browser["desktop"]
-    handled = ["text/html", "x-scheme-handler/http", "x-scheme-handler/https", "x-scheme-handler/about", "x-scheme-handler/unknown", "application/pdf"]
+    handled = ["text/html", "x-scheme-handler/http", "x-scheme-handler/https", "x-scheme-handler/about", "x-scheme-handler/unknown"]
+    if not user_has_pdf_default():
+        handled.append("application/pdf")
     mime = "".join(f"# {line}\n" for line in HEADER.splitlines()) + "[Default Applications]\n" + "".join(f"{m}={desktop}\n" for m in handled)
 
     for path, content in (

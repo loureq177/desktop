@@ -196,8 +196,8 @@ set_mic_audio() {
 
 # Encodes on Hyprland's GPU (first of AQ_DRM_DEVICES): NVENC on NVIDIA, VA-API
 # elsewhere, x264 without an H.264 encoder.
-primary_gpu_driver() {
-    local card="${AQ_DRM_DEVICES:-}" cards dev
+primary_gpu_dev() {
+    local card="${AQ_DRM_DEVICES:-}" cards
     card="${card%%:*}"
     if [[ -z "$card" ]]; then
         shopt -s nullglob
@@ -206,34 +206,40 @@ primary_gpu_driver() {
         card="${cards[0]:-}"
     fi
     if [[ -n "$card" && -e "$card" ]]; then
-        dev="/sys/class/drm/$(basename "$(readlink -f "$card")")/device"
-        readlink -f "$dev/driver" 2>/dev/null || true
+        echo "/sys/class/drm/$(basename "$(readlink -f "$card")")/device"
     fi
 }
 
-encoder_args() {
-    local card="${AQ_DRM_DEVICES:-}" cards dev drv node
-    card="${card%%:*}"
-    if [[ -z "$card" ]]; then
-        shopt -s nullglob
-        cards=(/dev/dri/card*)
-        shopt -u nullglob
-        card="${cards[0]:-}"
-    fi
-    if [[ -n "$card" && -e "$card" ]]; then
-        dev="/sys/class/drm/$(basename "$(readlink -f "$card")")/device"
-        drv=$(readlink -f "$dev/driver" 2>/dev/null || true)
-        if [[ "$drv" == */nvidia ]]; then
-            echo "-c h264_nvenc -p preset=p4 -p rc=vbr -p cq=23"
-            return
+primary_gpu_driver() {
+    local dev
+    dev=$(primary_gpu_dev)
+    [[ -n "$dev" ]] && readlink -f "$dev/driver" 2>/dev/null || true
+}
+
+vaapi_render_node() {
+    local dev node
+    dev=$(primary_gpu_dev)
+    [[ -n "$dev" ]] || return 1
+    for node in "$dev"/drm/renderD*; do
+        node="/dev/dri/${node##*/}"
+        if [[ -c "$node" ]] && grep -q "VAProfileH264.*EncSlice" < <(vainfo --display drm --device "$node" 2>/dev/null); then
+            echo "$node"
+            return 0
         fi
-        for node in "$dev"/drm/renderD*; do
-            node="/dev/dri/${node##*/}"
-            if [[ -c "$node" ]] && grep -q "VAProfileH264.*EncSlice" < <(vainfo --display drm --device "$node" 2>/dev/null); then
-                echo "-c h264_vaapi -d $node"
-                return
-            fi
-        done
+    done
+    return 1
+}
+
+encoder_args() {
+    local drv node
+    drv=$(primary_gpu_driver)
+    if [[ "$drv" == */nvidia ]]; then
+        echo "-c h264_nvenc -p preset=p4 -p rc=vbr -p cq=23"
+        return
+    fi
+    if node=$(vaapi_render_node); then
+        echo "-c h264_vaapi -d $node"
+        return
     fi
     echo "-c libx264 -x yuv420p"
 }
@@ -657,7 +663,11 @@ if [[ "$MODE" == custom ]]; then
     FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
     rm -f "$PORTAL_READY_FILE" "$PORTAL_LOG_FILE"
     PORTAL_ENC="x264"
-    [[ "$(primary_gpu_driver)" == */nvidia ]] && PORTAL_ENC="nvenc"
+    if [[ "$(primary_gpu_driver)" == */nvidia ]]; then
+        PORTAL_ENC="nvenc"
+    elif vaapi_render_node >/dev/null; then
+        PORTAL_ENC="vaapi"
+    fi
 
     python3 "$PORTAL_HELPER" \
         --output "$FILE" \

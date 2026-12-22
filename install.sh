@@ -9,15 +9,19 @@ source home/.local/lib/dotfiles/common.sh
 NO_UPGRADE=0
 DEFAULTS=0
 DOTFILES=1
+AUTOLOGIN=1
 for arg in "$@"; do
     case "$arg" in
     --no-upgrade) NO_UPGRADE=1 ;;
     --defaults) DEFAULTS=1 ;;
     --no-dotfiles) DOTFILES=0 ;;
+    --no-autologin) AUTOLOGIN=0 ;;
     -h | --help)
-        echo "Usage: $0 [--no-upgrade] [--defaults] [--no-dotfiles]"
-        echo "  --defaults     reset apps.toml to the standard set, skip confirmation"
-        echo "  --no-dotfiles  leave out .files (zsh, Ghostty, nvim and the terminal tools)"
+        echo "Usage: $0 [--no-upgrade] [--defaults] [--no-dotfiles] [--no-autologin]"
+        echo "  --no-upgrade    skip full pacman -Syu before installing packages"
+        echo "  --defaults      reset apps.toml to the standard set, skip confirmation"
+        echo "  --no-dotfiles   leave out .files (zsh, Ghostty, nvim and the terminal tools)"
+        echo "  --no-autologin  leave getty@tty1 alone (use your existing display manager)"
         exit 0
         ;;
     *)
@@ -76,6 +80,7 @@ fi
 
 system=(--user "$USER")
 [ "$NO_UPGRADE" -eq 0 ] || system+=(--no-upgrade)
+[ "$AUTOLOGIN" -eq 1 ] || system+=(--no-autologin)
 mapfile -t picked < <(home/.local/bin/apply-apps --packages | awk '$1 == "pacman" { print $2 }')
 # Root's own config has no theme: the status lines keep yours.
 sudo env XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" install/system.sh "${system[@]}" "${picked[@]}"

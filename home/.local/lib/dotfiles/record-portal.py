@@ -208,6 +208,11 @@ def close_session(bus: Gio.DBusConnection, session_handle: str) -> None:
 def choose_video_encoder(preferred: str) -> str:
     if preferred == "nvenc" and Gst.ElementFactory.find("nvh264enc") is not None:
         return "nvh264enc preset=low-latency-hq rc-mode=vbr bitrate=6000 gop-size=60"
+    if preferred == "vaapi":
+        if Gst.ElementFactory.find("vah264enc") is not None:
+            return "vah264enc rate-control=vbr bitrate=6000 key-int-max=60"
+        if Gst.ElementFactory.find("vaapih264enc") is not None:
+            return "vaapih264enc rate-control=vbr bitrate=6000 keyframe-period=60"
     return "x264enc speed-preset=ultrafast tune=zerolatency bitrate=6000 key-int-max=60"
 
 
@@ -219,11 +224,12 @@ def build_pipeline_desc(
     encoder: str,
 ) -> str:
     enc = choose_video_encoder(encoder)
+    pix_fmt = "NV12" if enc.startswith(("vah264enc", "vaapih264enc")) else "I420"
     escaped_out = output_path.replace("\\", "\\\\").replace('"', '\\"')
-    # videocrop (adjusted dynamically on CAPS) ensures even dimensions for I420 H.264 encoders.
+    # videocrop (adjusted dynamically on CAPS) ensures even dimensions for YUV H.264 encoders.
     video = (
         f"pipewiresrc fd={pw_fd} path={node_id} do-timestamp=true keepalive-time=1000 "
-        "! videocrop name=evencrop ! videoconvert ! video/x-raw,format=I420 "
+        f"! videocrop name=evencrop ! videoconvert ! video/x-raw,format={pix_fmt} "
         f"! {enc} ! h264parse ! queue ! mux. "
         f'mp4mux name=mux faststart=true ! filesink location="{escaped_out}"'
     )

@@ -457,6 +457,20 @@ class TestApplyApps(unittest.TestCase):
         self.assertEqual(by_name["mail"]["host"], "mail.google.com")
         self.assertEqual(by_name["messages"]["host"], "web.whatsapp.com")
         self.assertNotIn("host", by_name["music"])
+        self.assertIn("application/pdf=", (self.cfg / "hyprland-mimeapps.list").read_text(encoding="utf-8"))
+
+    def test_render_preserves_user_pdf_default_in_mimeapps(self):
+        with (self.cfg / "apps/catalog.toml").open("rb") as f:
+            catalog = tomllib.load(f)
+        choices = {"browser": catalog["browsers"][0]["id"], "special": self.apps.standard(catalog)}
+        (self.cfg / "mimeapps.list").write_text(
+            "[Default Applications]\napplication/pdf=org.kde.okular.desktop\n",
+            encoding="utf-8",
+        )
+        self.apps.render(catalog, choices)
+        hypr_mime = (self.cfg / "hyprland-mimeapps.list").read_text(encoding="utf-8")
+        self.assertNotIn("application/pdf=", hypr_mime)
+        self.assertIn("text/html=", hypr_mime)
 
     def test_terminal_special_starts_in_its_dir_only_when_it_exists(self):
         browser = {"engine": "chromium", "exec": "chromium"}
@@ -574,6 +588,30 @@ class TestRecordPortal(unittest.TestCase):
         self.assertIn('pulsesrc device="record_mix.monitor"', with_audio)
         self.assertIn("audioconvert ! audioresample ! audio/x-raw,rate=48000,channels=2", with_audio)
         self.assertIn("avenc_aac", with_audio)
+
+    def test_vaapi_encoder_selection_uses_nv12_and_falls_back_to_x264(self):
+        rp = load_gi_module(
+            self, "record_portal", LIB_DIR / "record-portal.py", "GStreamer/Gio bindings not available"
+        )
+        rp.Gst.init(None)
+        orig_find = rp.Gst.ElementFactory.find
+        try:
+            rp.Gst.ElementFactory.find = lambda name: object() if name == "vah264enc" else None
+            desc = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "", "vaapi")
+            self.assertIn("vah264enc", desc)
+            self.assertIn("video/x-raw,format=NV12", desc)
+
+            rp.Gst.ElementFactory.find = lambda name: object() if name == "vaapih264enc" else None
+            desc2 = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "", "vaapi")
+            self.assertIn("vaapih264enc", desc2)
+            self.assertIn("video/x-raw,format=NV12", desc2)
+
+            rp.Gst.ElementFactory.find = lambda _name: None
+            fallback = rp.build_pipeline_desc(7, 42, "/tmp/out.mp4", "", "vaapi")
+            self.assertIn("x264enc", fallback)
+            self.assertIn("video/x-raw,format=I420", fallback)
+        finally:
+            rp.Gst.ElementFactory.find = orig_find
 
     def test_even_crop_probe_encodes_odd_dimensions_with_x264(self):
         rp = load_gi_module(
