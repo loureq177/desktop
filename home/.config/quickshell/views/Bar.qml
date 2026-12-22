@@ -797,15 +797,11 @@ PanelWindow {
 			onRightClicked: Modes.focus = false
 		}
 
-		// Centered dictation voice spectrum: 13 real speech-frequency bands (low fundamental/vowels
-		// at center, upper formants and consonants radiating outward) while recording; orbiting
-		// dots while transcribing. Wider than audioPill so live speech reads clearly at a glance.
+		// Centered dictation recording timeline: live voice waves enter from the right and
+		// glide continuously leftward while recording; orbiting dots while transcribing.
 		Pill {
 			id: dictationPill
 			readonly property bool listening: Modes.dictation === "recording"
-			// Interleaved 13-band mapping: distinct real frequency bin per bar, bass/F1 centered.
-			readonly property var bandOrder: [12, 10, 8, 6, 4, 2, 0, 1, 3, 5, 7, 9, 11]
-			readonly property var fallbackShape: [0.22, 0.34, 0.48, 0.64, 0.80, 0.92, 1.0, 0.90, 0.78, 0.62, 0.46, 0.32, 0.20]
 
 			anchors.centerIn: parent
 			shown: Modes.dictation !== "" && Panels.osdScreen !== bar.screenName
@@ -823,31 +819,65 @@ PanelWindow {
 				implicitWidth: listeningWave.visible ? listeningWave.implicitWidth : writing.implicitWidth
 				implicitHeight: 16
 
-				Row {
+				Item {
 					id: listeningWave
+					readonly property int visibleBars: 15
+					readonly property real barW: 2.5
+					readonly property real barGap: 2.5
+					readonly property real pitch: barW + barGap
+					property real scrollX: 0
+
 					anchors.centerIn: parent
+					implicitWidth: visibleBars * pitch - barGap
+					width: implicitWidth
 					height: 16
 					visible: dictationPill.listening
-					spacing: 3
+					clip: true
 
-					Repeater {
-						model: 13
+					Connections {
+						target: Modes
+						function onDictationWaveTickChanged() {
+							if (!dictationPill.listening || Modes.dictationWaveTick <= 0)
+								return;
+							waveScroll.stop();
+							listeningWave.scrollX = 0;
+							waveScroll.start();
+						}
+					}
 
-						Rectangle {
-							required property int index
-							readonly property int bandIdx: dictationPill.bandOrder[index]
-							readonly property real bandVal: bandIdx < Modes.dictationBands.length
-								? Modes.dictationBands[bandIdx]
-								: Audio.micLevel * dictationPill.fallbackShape[index]
+					NumberAnimation {
+						id: waveScroll
+						target: listeningWave
+						property: "scrollX"
+						from: 0
+						to: -listeningWave.pitch
+						duration: 50
+						easing.type: Easing.Linear
+					}
 
-							anchors.verticalCenter: parent.verticalCenter
-							width: 3
-							height: Math.max(3, Math.min(16, 3 + 13 * bandVal))
-							radius: 1.5
-							color: dictationPill.textColor
+					Row {
+						x: listeningWave.scrollX
+						anchors.verticalCenter: parent.verticalCenter
+						height: 16
+						spacing: listeningWave.barGap
 
-							Behavior on height {
-								NumberAnimation { duration: 60; easing.type: Easing.OutCubic }
+						Repeater {
+							model: listeningWave.visibleBars + 1
+
+							Rectangle {
+								required property int index
+								readonly property real sampleVal: index < Modes.dictationWave.length
+									? Modes.dictationWave[index]
+									: 0
+								readonly property real cx: index * listeningWave.pitch + listeningWave.scrollX + listeningWave.barW / 2
+								readonly property real edgeAlpha: Math.min(1, Math.max(0, Math.min(cx / 12, (listeningWave.width - cx) / 6)))
+
+								anchors.verticalCenter: parent.verticalCenter
+								width: listeningWave.barW
+								height: Math.max(3, Math.min(16, 3 + 13 * sampleVal))
+								radius: width / 2
+								opacity: edgeAlpha
+								color: dictationPill.textColor
 							}
 						}
 					}

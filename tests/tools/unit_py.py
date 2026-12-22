@@ -5,6 +5,7 @@ Covers apply-ui, apply-apps, clipboard, and dictation-model.py in isolated
 temporary directories without touching the live session.
 """
 
+import contextlib
 import importlib.machinery
 import importlib.util
 import json
@@ -56,6 +57,82 @@ class TestDictationModel(unittest.TestCase):
         with_list = b"RIFF" + (50).to_bytes(4, "little") + b"WAVE" + fmt + extra + b"data" + (0).to_bytes(4, "little")
         self.assertEqual(self.dm.wav_data_offset(with_list), 12 + len(fmt) + len(extra) + 8)
         self.assertIsNone(self.dm.wav_data_offset(b"NOT_A_WAV"))
+
+    def _run_watch_on_samples(self, samples, quiet: float = 4.0) -> list[str]:
+        import array
+        import wave
+
+        with tempfile.TemporaryDirectory(prefix="test-dict-watch-") as td:
+            wav_path = Path(td) / "rec.wav"
+            pid_path = Path(td) / "pid"
+            bands_path = Path(td) / "bands"
+            pid_path.write_text("99999", encoding="utf-8")
+            with wave.open(str(wav_path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(16000)
+                w.writeframes(array.array("h", samples).tobytes())
+
+            triggered: list[str] = []
+
+            class ExecStop(BaseException):
+                pass
+
+            def fake_execv(_me, argv):
+                triggered.extend(argv)
+                raise ExecStop()
+
+            sleeps = [0]
+
+            def fast_sleep(_sec):
+                sleeps[0] += 1
+                if sleeps[0] > 2:
+                    pid_path.unlink(missing_ok=True)
+
+            with mock.patch.object(self.dm, "BANDS_FILE", str(bands_path)), \
+                 mock.patch.object(self.dm.os, "execv", side_effect=fake_execv), \
+                 mock.patch.object(self.dm.time, "sleep", side_effect=fast_sleep), \
+                 contextlib.suppress(ExecStop):
+                self.dm.watch(str(wav_path), str(pid_path), "99999", quiet, "/fake/dictation")
+            return triggered
+
+    def test_watch_does_not_stop_during_continuous_speech_without_silent_prelude(self):
+        import math
+
+        sr = 16000
+        # 8 s of continuous soft/normal syllable-modulated voice (~750 RMS, formants 270 + 740 Hz)
+        # starting immediately at t=0 (no silent prelude to seed a noise floor).
+        samples = []
+        for i in range(sr * 8):
+            t = i / sr
+            env = 0.25 + 0.75 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 3.5 * t))
+            sig = 0.65 * math.sin(2.0 * math.pi * 270.0 * t) + 0.35 * math.sin(2.0 * math.pi * 740.0 * t)
+            samples.append(int(1200 * env * sig))
+        self.assertEqual(self._run_watch_on_samples(samples, quiet=4.0), [])
+
+    def test_watch_stops_after_speech_then_silence_and_cancels_on_subsonic_rumble(self):
+        import math
+
+        sr = 16000
+        # 2 s of voice followed by 5 s of low-frequency (25 Hz) laptop rumble -> must stop (not cancel).
+        samples = []
+        for i in range(sr * 2):
+            t = i / sr
+            env = 0.3 + 0.7 * (0.5 + 0.5 * math.sin(2.0 * math.pi * 4.0 * t))
+            sig = 0.65 * math.sin(2.0 * math.pi * 270.0 * t) + 0.35 * math.sin(2.0 * math.pi * 740.0 * t)
+            samples.append(int(2000 * env * sig))
+        for i in range(sr * 5):
+            t = i / sr
+            samples.append(int(900 * math.sin(2.0 * math.pi * 25.0 * t)))
+        self.assertEqual(self._run_watch_on_samples(samples, quiet=4.0), ["/fake/dictation", "stop"])
+
+        # Pure 6 s of 25 Hz rumble + initial DC offset pop -> must cancel (no speech).
+        rumble = []
+        for i in range(sr * 6):
+            t = i / sr
+            dc_pop = 8000 * math.exp(-t / 0.3)
+            rumble.append(int(max(-32000, min(32000, dc_pop + 900 * math.sin(2.0 * math.pi * 25.0 * t)))))
+        self.assertEqual(self._run_watch_on_samples(rumble, quiet=4.0), ["/fake/dictation", "cancel"])
 
 
 class TestClipboard(unittest.TestCase):
@@ -1055,31 +1132,31 @@ class TestPowerProfile(unittest.TestCase):
         self.assertEqual((rc3, r3["active"]), (0, "balanced"))
 
 
-class TestDictationSpectrum(unittest.TestCase):
+class TestDictationWave(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dm = load_module("dictation_model", REPO / "home/.local/lib/dotfiles/dictation-model.py")
 
-    def test_spectrum_bands_distinguishes_silence_low_and_high_voice_frequencies(self):
+    def test_voice_level_scales_monotonically_from_silence_to_speech(self):
         import math
 
         rate = self.dm.SAMPLE_RATE
-        n = self.dm.SPECTRUM_WINDOW
-        silent = [0] * n
-        self.assertEqual(self.dm.spectrum_bands(silent), [0.0] * len(self.dm.BAND_FREQS))
-
-        low = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        low_bands = self.dm.spectrum_bands(low)
-        self.assertEqual(len(low_bands), 13)
-        self.assertEqual(low_bands.index(max(low_bands)), 2)  # 270 Hz band
-        self.assertGreater(low_bands[2], 0.5)
-        self.assertLess(low_bands[10], 0.2)
-
-        high = [int(14000 * math.sin(2 * math.pi * 3350 * i / rate)) for i in range(n)]
-        high_bands = self.dm.spectrum_bands(high)
-        self.assertEqual(high_bands.index(max(high_bands)), 10)  # 3350 Hz band
-        self.assertGreater(high_bands[10], 0.5)
-        self.assertLess(high_bands[2], 0.2)
+        n = 800
+        self.assertEqual(self.dm.voice_level([0] * n), 0.0)
+        # Sub-noise-floor hum stays gated at zero.
+        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
+        self.assertEqual(self.dm.voice_level(hum), 0.0)
+        # Soft speech < normal speech < loud peak, all clamped in [0, 1].
+        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        s_lvl = self.dm.voice_level(soft)
+        n_lvl = self.dm.voice_level(normal)
+        l_lvl = self.dm.voice_level(loud)
+        self.assertGreater(s_lvl, 0.1)
+        self.assertGreater(n_lvl, s_lvl)
+        self.assertGreater(l_lvl, n_lvl)
+        self.assertLessEqual(l_lvl, 1.0)
 
 
 if __name__ == "__main__":

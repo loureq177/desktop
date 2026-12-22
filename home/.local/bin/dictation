@@ -146,7 +146,7 @@ start() {
     local pid=$!
     echo "$pid" >"$PID_FILE"
     esc_cancels true
-    setsid -f /usr/bin/python3 -I "$SERVER" watch "$AUDIO_RAW" "$PID_FILE" "$pid" "$SILENCE" "$(realpath "$0")" \
+    setsid -f "$(asr_python)" -I "$SERVER" watch "$AUDIO_RAW" "$PID_FILE" "$pid" "$SILENCE" "$(realpath "$0")" \
         200>&- </dev/null >/dev/null 2>&1 || true
     # The model loads while you speak; one loaded already stays.
     setsid -f "$(asr_python)" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true

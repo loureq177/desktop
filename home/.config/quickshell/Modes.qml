@@ -153,15 +153,23 @@ Singleton {
 	}
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
-	// 13 live voice-frequency band magnitudes (0..1) streamed by dictation-model.py while recording.
-	readonly property var dictationBands: {
+	// Rolling voice waveform timeline streamed by dictation-model.py while recording:
+	// first token is a monotonic frame counter, followed by oldest->newest amplitude samples (0..1).
+	readonly property var dictationWaveState: {
 		if (dictation !== "recording" || !dictationBandsMarker.loaded || dictationBandsMarker.state === "")
-			return [];
-		return dictationBandsMarker.state.split(/\s+/).map(v => {
+			return { tick: 0, samples: [] };
+		var parts = dictationBandsMarker.state.split(/\s+/);
+		var tick = parseInt(parts[0], 10);
+		if (!isFinite(tick))
+			return { tick: 0, samples: [] };
+		var samples = parts.slice(1).map(v => {
 			var n = Number(v);
 			return isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
 		});
+		return { tick: tick, samples: samples };
 	}
+	readonly property int dictationWaveTick: dictationWaveState.tick
+	readonly property var dictationWave: dictationWaveState.samples
 	property int screencasts: 0
 	// A screenshot is a capture too, over in a moment: a share is one that lasts a second.
 	// Hyprland ends and restarts a share whose screen stands still: a gap under half a second is none.
