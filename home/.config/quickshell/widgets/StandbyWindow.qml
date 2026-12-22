@@ -52,6 +52,7 @@ PanelWindow {
 		Panels.windowsShown += open ? 1 : -1;
 		if (!open)
 			screen = Panels.screen;
+		pointerFollows.interval = open ? Theme.animNormal : 40;
 		pointerFollows.restart();
 	}
 

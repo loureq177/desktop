@@ -267,15 +267,18 @@ EOF
     [[ "$output" == "$BATS_TEST_TMPDIR/drm/card0/device/power_dpm_force_performance_level" ]] ||
         fail "expected AQ_DRM_DEVICES symlink target card0, got:" "$output"
 
-    # 4. boostGpu holder reference-counting + battery gate extracted from System.qml.
+    # 4. boostGpu holder reference-counting (active on both AC and battery) extracted from System.qml.
     run node -e '
         const fs = require("fs");
         const qml = fs.readFileSync(process.argv[1], "utf8");
         const m = qml.match(/function boostGpu\(name: string, on: bool\): void \{([\s\S]*?)\n\t\}/);
         if (!m) process.exit(2);
+        if (/gpuBoostWanted:.*Battery\.onBattery/.test(qml)) {
+            console.error("gpuBoostWanted should not be gated off on AC power");
+            process.exit(1);
+        }
         let gpuHolders = {};
-        let onBattery = true;
-        const wanted = () => onBattery && Object.keys(gpuHolders).length > 0;
+        const wanted = () => Object.keys(gpuHolders).length > 0;
         const boostGpu = new Function("name", "on", "get", "set",
             "let gpuHolders = get();" + m[1] + "; set(gpuHolders);");
         const call = (n, on) => boostGpu(n, on, () => gpuHolders, v => { gpuHolders = v; });
@@ -285,13 +288,10 @@ EOF
         call("unknown", false);
         assert(!wanted(), "releasing unknown holder is a no-op");
         call("drawer actions", true);
-        assert(wanted(), "first holder on battery enables boost");
+        assert(wanted(), "first holder enables boost");
         call("modal", true);
         call("drawer actions", false);
         assert(wanted(), "boost stays on while second holder remains");
-        onBattery = false;
-        assert(!wanted(), "AC power disables boost even with active holders");
-        onBattery = true;
         call("modal", false);
         assert(!wanted(), "boost drops once last holder releases");
     ' "$REPO/home/.config/quickshell/System.qml"
@@ -436,4 +436,98 @@ EOF
     local actions
     actions=$(cat "$log")
     [[ "$actions" == $'-p spotify pause\n-p spotify play' ]] || fail "unexpected playerctl calls:" "$actions"
+}
+
+@test "record-screen notify_saved offers Copy path and Go to file actions and dispatches them" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local clip="$BATS_TEST_TMPDIR/clip.txt"
+    local open_log="$BATS_TEST_TMPDIR/open.log"
+    local notify_args="$BATS_TEST_TMPDIR/notify.args"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+    touch "$BATS_TEST_TMPDIR/clip.mp4"
+
+    cat >"$fakebin/notify-send" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$NOTIFY_ARGS"
+printf '%s\n' "$FAKE_ACTION"
+EOF
+    cat >"$fakebin/wl-copy" <<'EOF'
+#!/usr/bin/env bash
+cat >"$CLIP_FILE"
+EOF
+    cat >"$fakebin/xdg-mime" <<'EOF'
+#!/usr/bin/env bash
+echo "yazi.desktop"
+EOF
+    cat >"$fakebin/yazi" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    cat >"$fakebin/ghostty" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >"$OPEN_LOG"
+EOF
+    chmod +x "$fakebin"/*
+
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=copy \
+        bash -c 'source "$1/home/.local/bin/record-screen"; notify_saved "$2"' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
+    assert_status 0
+    grep -q -- "-A copy=Copy path" "$notify_args" || fail "missing Copy path action:" "$(cat "$notify_args")"
+    grep -q -- "-A reveal=Go to file" "$notify_args" || fail "missing Go to file action:" "$(cat "$notify_args")"
+    [[ "$(cat "$clip")" == "$BATS_TEST_TMPDIR/clip.mp4" ]] || fail "wl-copy did not receive file path:" "$(cat "$clip")"
+
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=reveal \
+        bash -c 'source "$1/home/.local/bin/record-screen"; notify_saved "$2"; sleep 0.05' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
+    assert_status 0
+    grep -q -- "+new-window -e yazi $BATS_TEST_TMPDIR/clip.mp4" "$open_log" || fail "reveal did not launch yazi on file:" "$(cat "$open_log")"
+}
+
+@test "battery-care supports idempotent on/off/toggle/--sync actions" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local state="$BATS_TEST_TMPDIR/enabled"
+    local calls="$BATS_TEST_TMPDIR/busctl.log"
+    mkdir -p "$fakebin" "$rundir"
+    printf 'false\n' >"$state"
+
+    cat >"$fakebin/upower" <<'EOF'
+#!/usr/bin/env bash
+echo "/org/freedesktop/UPower/devices/battery_BAT0"
+EOF
+    cat >"$fakebin/busctl" <<'EOF'
+#!/usr/bin/env bash
+if [[ "$1" == "get-property" ]]; then
+    if [[ "$6" == "ChargeThresholdSupported" ]]; then
+        echo "b true"
+    else
+        printf 'b %s\n' "$(cat "$STATE_FILE")"
+    fi
+elif [[ "$1" == "call" ]]; then
+    printf '%s\n' "$8" >>"$CALLS_FILE"
+    printf '%s\n' "$8" >"$STATE_FILE"
+fi
+EOF
+    chmod +x "$fakebin"/*
+
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
+        "$REPO/home/.local/bin/battery-care" on
+    assert_status 0
+    [[ "$(cat "$rundir/battery_care")" == "on" ]] || fail "expected on marker"
+
+    # Second 'on' is idempotent (no redundant busctl call).
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
+        "$REPO/home/.local/bin/battery-care" on
+    assert_status 0
+    [[ "$(wc -l <"$calls")" -eq 1 ]] || fail "expected single busctl call for repeated on:" "$(cat "$calls")"
+
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
+        "$REPO/home/.local/bin/battery-care" off
+    assert_status 0
+    [[ "$(cat "$rundir/battery_care")" == "off" ]] || fail "expected off marker"
 }

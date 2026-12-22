@@ -8,8 +8,8 @@ IFACE=org.freedesktop.UPower.Device
 
 action="${1:-toggle}"
 case "$action" in
-toggle | --sync) ;;
-*) echo "usage: battery-care [toggle|--sync]" >&2; exit 2 ;;
+toggle | on | off | --sync) ;;
+*) echo "usage: battery-care [toggle|on|off|--sync]" >&2; exit 2 ;;
 esac
 
 exec 200>"$RUN_DIR/battery_care.lock"
@@ -30,8 +30,13 @@ if [[ -z "$dev" || "$(prop ChargeThresholdSupported)" != true ]]; then
 fi
 
 enabled="$(prop ChargeThresholdEnabled)"
-if [[ "$action" == toggle ]]; then
-    [[ "$enabled" == true ]] && want=false || want=true
+want=""
+case "$action" in
+toggle) [[ "$enabled" == true ]] && want=false || want=true ;;
+on) want=true ;;
+off) want=false ;;
+esac
+if [[ -n "$want" && "$want" != "$enabled" ]]; then
     busctl call --system "$DEST" "$dev" "$IFACE" EnableChargeThreshold b "$want"
     enabled="$(prop ChargeThresholdEnabled)"
 fi

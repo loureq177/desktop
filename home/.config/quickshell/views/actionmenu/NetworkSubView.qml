@@ -38,6 +38,7 @@ SubViewPage {
 	// Network extras (DNS presets, Tailscale, NetworkManager/external VPNs) via `network`.
 	property var netStatus: ({ dns: { preset: "auto", servers: [], connection: "" }, tailscale: { installed: false, connected: false, ip: "" }, vpns: [] })
 	property string netError: ""
+	property double lastNetRefresh: 0
 	readonly property bool hasWifi: root.wifiDevice !== null
 	// Keyboard cursor inside the network extras card (-1 means focus is in DeviceList).
 	property int extraRow: -1
@@ -90,6 +91,7 @@ SubViewPage {
 	}
 
 	function refreshNetStatus(): void {
+		lastNetRefresh = Date.now();
 		netStatusRun.run([Commands.bin + "network", "status"]);
 	}
 
@@ -111,9 +113,10 @@ SubViewPage {
 	onToggleRequested: Networking.wifiEnabled = !Networking.wifiEnabled
 
 	// One row per name: the connected access point, else the strongest.
-	// Only while shown: each signal reading would remake the hidden list (every few seconds).
+	// Populated while the drawer is open so clicking Network swaps in instantly without
+	// building delegates or resizing the card mid-transition; empty once the drawer closes.
 	readonly property var items: {
-		if (!visible)
+		if (!visible && !panelOpen)
 			return [];
 		var byName = {};
 		for (const net of root.wifiDevice?.networks?.values ?? []) {
@@ -284,6 +287,10 @@ SubViewPage {
 		fields[next].focusInput();
 	}
 
+	onPanelOpenChanged: {
+		if (panelOpen)
+			refreshNetStatus();
+	}
 	onLookingChanged: {
 		if (wifiDevice)
 			wifiDevice.scannerEnabled = looking;
@@ -298,7 +305,8 @@ SubViewPage {
 			devices.resetSelection();
 			netError = "";
 			syncDnsIndex();
-			refreshNetStatus();
+			if (Date.now() - lastNetRefresh > 2000)
+				refreshNetStatus();
 			if (hasWifi) {
 				extraRow = -1;
 				Qt.callLater(() => devices.focusList());

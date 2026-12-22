@@ -451,6 +451,59 @@ set_webcam() {
     fi
 }
 
+reveal_file() {
+    local file=$1 fm="" uri=""
+    fm=$(xdg-mime query default inode/directory 2>/dev/null || true)
+    if [[ "$fm" == "yazi.desktop" ]] && command -v yazi >/dev/null 2>&1 && command -v ghostty >/dev/null 2>&1; then
+        ghostty +new-window -e yazi "$file" >/dev/null 2>&1 &
+        disown
+        return 0
+    fi
+    if command -v gdbus >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+        uri=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve().as_uri())' "$file" 2>/dev/null || true)
+        if [[ -n "$uri" ]] && gdbus call --session \
+            --dest org.freedesktop.FileManager1 \
+            --object-path /org/freedesktop/FileManager1 \
+            --method org.freedesktop.FileManager1.ShowItems \
+            "['$uri']" "" >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    xdg-open "$(dirname "$file")" >/dev/null 2>&1 &
+    disown
+}
+
+notify_saved() {
+    local file=$1 action
+    # No timeout: notify-send waits while the center keeps it, so buttons work there too.
+    action=$(notify-send \
+        --app-name "Screen recording" \
+        -i "camera-video" \
+        -A "default=Play" \
+        -A "copy=Copy path" \
+        -A "reveal=Go to file" \
+        "Recording saved" \
+        "$file" 2>/dev/null || true)
+
+    case "$action" in
+    default)
+        if command -v showtime >/dev/null 2>&1; then
+            showtime "$file" >/dev/null 2>&1 &
+            disown
+        else
+            xdg-open "$file" >/dev/null 2>&1 &
+            disown
+        fi
+        ;;
+    copy)
+        printf '%s' "$file" | wl-copy 2>/dev/null || true
+        ;;
+    reveal)
+        reveal_file "$file"
+        ;;
+    esac
+}
+
 stop_recording() {
     local stopped=false pid=""
     if pkill -INT -x wf-recorder 2>/dev/null; then
@@ -487,24 +540,7 @@ stop_recording() {
     exec 200>&-
 
     if [[ -n "$file" && -f "$file" ]]; then
-        local action
-        action=$(notify-send \
-            --app-name "Screen recording" \
-            -t 8000 \
-            -i "camera-video" \
-            -A "default=Play" \
-            "Recording saved" \
-            "$file" 2>/dev/null || true)
-
-        if [[ "$action" == "default" ]]; then
-            if command -v showtime >/dev/null 2>&1; then
-                showtime "$file" >/dev/null 2>&1 &
-                disown
-            else
-                xdg-open "$file" >/dev/null 2>&1 &
-                disown
-            fi
-        fi
+        notify_saved "$file"
     else
         play_sound dialog-warning
         notify-send --app-name "Screen recording" -t 5000 "Recording stopped" -i "camera-video" "No file was saved" 2>/dev/null || true
@@ -707,22 +743,7 @@ if [[ "$MODE" == custom ]]; then
             rm -f "$REC_PID_FILE" "$STATUS_FILE"
             cleanup_extras
             if [[ -s "$FILE" ]]; then
-                action=$(notify-send \
-                    --app-name "Screen recording" \
-                    -t 8000 \
-                    -i "camera-video" \
-                    -A "default=Play" \
-                    "Recording saved" \
-                    "$FILE" 2>/dev/null || true)
-                if [[ "$action" == "default" ]]; then
-                    if command -v showtime >/dev/null 2>&1; then
-                        showtime "$FILE" >/dev/null 2>&1 &
-                        disown
-                    else
-                        xdg-open "$FILE" >/dev/null 2>&1 &
-                        disown
-                    fi
-                fi
+                notify_saved "$FILE"
             else
                 play_sound dialog-warning
                 notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "Portal stream ended before saving" 2>/dev/null || true

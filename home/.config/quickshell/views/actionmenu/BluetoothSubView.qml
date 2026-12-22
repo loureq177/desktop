@@ -25,9 +25,9 @@ SubViewPage {
 	onToggleRequested: System.toggleBt()
 
 	// Paired devices first, connected on top, then nearby ones with a name of their own.
-	// Only while shown: a device nearby coming or going would remake the hidden list.
+	// Populated while the drawer is open so switching to Bluetooth needs no delegate build.
 	readonly property var items: {
-		if (!visible)
+		if (!visible && !panelOpen)
 			return [];
 		var paired = [];
 		var nearby = [];

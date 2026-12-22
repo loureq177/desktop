@@ -300,6 +300,7 @@ Drawer {
 
 	ParallelAnimation {
 		id: pageSwap
+		onRunningChanged: System.boostGpu("actions-page", running)
 		NumberAnimation { target: pageLayer; property: "opacity"; from: 0; to: 1; duration: Theme.animFast; easing.type: Easing.OutCubic }
 		NumberAnimation { id: pageShiftIn; target: pageShift; property: "x"; from: 18; to: 0; duration: Theme.animFast; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.easeOutQuint }
 	}
@@ -307,7 +308,10 @@ Drawer {
 	// Brightness changed here lifts the dim behind until the row loses focus.
 	readonly property bool onBrightness: shown && subView === "main" && !editing && sliders[navRow] === briRow
 	onOnBrightnessChanged: Brightness.track("actions", onBrightness)
-	Component.onDestruction: Brightness.track("actions", false)
+	Component.onDestruction: {
+		Brightness.track("actions", false);
+		System.boostGpu("actions-page", false);
+	}
 
 	// A reading at the top; with `run`, a switch lit while `active`.
 	component Status: Rectangle {

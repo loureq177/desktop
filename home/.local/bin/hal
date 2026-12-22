@@ -346,7 +346,7 @@ def op_mode(domain: str = "status", action: str = "status", value: str = "") -> 
         if want is None:
             raise HalError(f"unknown battery-care action: {act}")
         if want != is_on:
-            _run([_bin("battery-care"), "toggle"], check=True)
+            _run([_bin("battery-care"), "on" if want else "off"], check=True)
         return {"batteryCare": want}
     if dom == "timer":
         state_file = _runtime_dir() / "timer"

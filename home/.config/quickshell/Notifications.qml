@@ -394,6 +394,8 @@ Singleton {
 		var action = n?.actions.find(a => a.identifier === identifier);
 		if (!action)
 			return;
+		if (!n.resident && Panels.active === "notifications")
+			Panels.close("notifications");
 		action.invoke();
 		if (n.resident)
 			root.removeFrom(root.toasts, nid);

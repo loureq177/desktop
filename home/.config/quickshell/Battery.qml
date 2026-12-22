@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
 import QtQuick
+import "widgets"
 
 Singleton {
 	id: root
@@ -50,6 +51,8 @@ Singleton {
 	// The lowest level warned of: once at 10% and 5%, again after charging; UPower
 	// takes over at 2%.
 	property int warnedAt: 101
+	// Asked once per plug-in / battery-care-off cycle when charging past 80%.
+	property bool carePrompted: false
 
 	// Safety-net fallback poll; udevadm monitor below handles kernel uevents immediately.
 	Timer {
@@ -132,8 +135,59 @@ Singleton {
 		}
 	}
 
-	onPercentChanged: root.warnLow()
+	onPercentChanged: {
+		root.warnLow();
+		careCheck.restart();
+	}
 	onOnBatteryChanged: root.warnLow()
+	onPluggedChanged: careCheck.restart()
+
+	Connections {
+		target: Modes
+		function onBatteryCareSupportedChanged() { careCheck.restart(); }
+		function onBatteryCareChanged() {
+			if (Modes.batteryCare) {
+				root.carePrompted = false;
+				carePrompt.cancel();
+			} else {
+				careCheck.restart();
+			}
+		}
+	}
+
+	Timer {
+		id: careCheck
+		interval: 2000
+		onTriggered: root.maybePromptBatteryCare()
+	}
+
+	CommandRunner {
+		id: carePrompt
+		mode: "drop"
+		onFinished: (code, out) => {
+			if (code === 0 && out.trim() === "enable")
+				Quickshell.execDetached([Commands.bin + "battery-care", "on"]);
+		}
+	}
+
+	function maybePromptBatteryCare(): void {
+		if (!root.present || !Modes.batteryCareSupported)
+			return;
+		if (Modes.batteryCare || (!root.plugged && root.percent < 75)) {
+			root.carePrompted = false;
+			return;
+		}
+		if (!root.plugged || root.percent < 80 || root.carePrompted || carePrompt.busy)
+			return;
+		root.carePrompted = true;
+		carePrompt.run([
+			"notify-send", "--app-name", "Battery",
+			"-i", "battery-good-charging",
+			"-A", "enable=Enable",
+			"Battery care is off",
+			"Battery is at " + root.percent + "% on AC. Enable charge limit to protect battery health?"
+		]);
+	}
 
 	function warnLow(): void {
 		if (!root.present || !root.onBattery) {
