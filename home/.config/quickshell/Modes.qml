@@ -475,6 +475,7 @@ Singleton {
 		watchChanges: true
 		onFileChanged: reload()
 		onLoaded: state = text().trim()
+		onLoadFailed: state = ""
 	}
 
 	CommandRunner {

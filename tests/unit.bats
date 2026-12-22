@@ -346,3 +346,57 @@ EOF
     assert_status 0
     [[ ! -f "$log" ]] || fail "Close should not invoke systemd-run:" "$(cat "$log")"
 }
+
+@test "record-screen ask_overlay sends unique tokens, ignores stale answers, and matches replies" {
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    mkdir -p "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+
+    # Simulate RecordOverlay answering two identical countdowns plus a placement request,
+    # injecting a stale-token answer before the matching one on the first request.
+    (
+        for n in 1 2 3; do
+            for _ in $(seq 1 100); do
+                [[ -s "$rundir/record_overlay_req" ]] && break
+                sleep 0.01
+            done
+            read -r tok rest <"$rundir/record_overlay_req"
+            printf '%s\n' "$tok" >>"$rundir/tokens.log"
+            if [[ "$n" == 1 ]]; then
+                printf 'stale_tok cancel\n' >"$rundir/record_overlay_ans"
+                sleep 0.05
+            fi
+            if [[ "$rest" == place* ]]; then
+                printf '%s ok 100 200 360 202\n' "$tok" >"$rundir/record_overlay_ans"
+            else
+                printf '%s go\n' "$tok" >"$rundir/record_overlay_ans"
+            fi
+            for _ in $(seq 1 100); do
+                [[ ! -e "$rundir/record_overlay_req" ]] && break
+                sleep 0.01
+            done
+        done
+    ) &
+    local responder=$!
+
+    run env HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/bin/record-screen"
+            a1=$(ask_overlay "countdown 0,0 1920x1080 3")
+            a2=$(ask_overlay "countdown 0,0 1920x1080 3")
+            a3=$(ask_overlay "place 0,0 1920x1080 34")
+            printf "a1=%s\na2=%s\na3=%s\n" "$a1" "$a2" "$a3"
+        ' _ "$REPO"
+    wait "$responder"
+    assert_status 0
+    [[ "$output" == *"a1=go"* ]] || fail "first countdown did not ignore stale token or return go:" "$output"
+    [[ "$output" == *"a2=go"* ]] || fail "second identical countdown failed:" "$output"
+    [[ "$output" == *"a3=ok 100 200 360 202"* ]] || fail "placement reply parsed incorrectly:" "$output"
+
+    local unique_tokens
+    unique_tokens=$(sort -u "$rundir/tokens.log" | wc -l)
+    [[ "$unique_tokens" -eq 3 ]] || fail "expected 3 distinct overlay tokens, got $unique_tokens"
+}

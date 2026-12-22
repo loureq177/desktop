@@ -11,26 +11,28 @@ StandbyWindow {
 
 	readonly property var parsed: {
 		var s = Modes.recordOverlayReq;
-		var mp = /^place\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s+(-?\d+)$/.exec(s);
+		var mp = /^(?:(\S+)\s+)?place\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s+(-?\d+)$/.exec(s);
 		if (mp) {
 			return {
 				kind: "place",
-				x: parseInt(mp[1]),
-				y: parseInt(mp[2]),
-				w: parseInt(mp[3]),
-				h: parseInt(mp[4]),
-				safeTop: parseInt(mp[5])
+				token: mp[1] || "",
+				x: parseInt(mp[2]),
+				y: parseInt(mp[3]),
+				w: parseInt(mp[4]),
+				h: parseInt(mp[5]),
+				safeTop: parseInt(mp[6])
 			};
 		}
-		var md = /^countdown\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s+(\d+)$/.exec(s);
+		var md = /^(?:(\S+)\s+)?countdown\s+(-?\d+),(-?\d+)\s+(\d+)x(\d+)\s+(\d+)$/.exec(s);
 		if (md) {
 			return {
 				kind: "countdown",
-				x: parseInt(md[1]),
-				y: parseInt(md[2]),
-				w: parseInt(md[3]),
-				h: parseInt(md[4]),
-				secs: parseInt(md[5])
+				token: md[1] || "",
+				x: parseInt(md[2]),
+				y: parseInt(md[3]),
+				w: parseInt(md[4]),
+				h: parseInt(md[5]),
+				secs: parseInt(md[6])
 			};
 		}
 		return null;
@@ -133,8 +135,14 @@ StandbyWindow {
 			return;
 		countdownTimer.stop();
 		interacting = false;
-		pendingAnswer = answer;
+		var payload = req && req.token ? req.token + " " + answer : answer;
 		active = false;
+		if (progress === 0) {
+			pendingAnswer = "";
+			Modes.answerRecordOverlay(payload);
+		} else {
+			pendingAnswer = payload;
+		}
 	}
 
 	function confirmPlacement(): void {

@@ -373,14 +373,18 @@ start_webcam() {
 }
 
 ask_overlay() {
-    local req=$1 ans="" tmp="$OVERLAY_REQ_FILE.tmp.$$"
+    local req=$1 token="${EPOCHREALTIME/[.,]/}_$$" ans="" line_tok="" tmp="$OVERLAY_REQ_FILE.tmp.$$"
     rm -f "$OVERLAY_ANS_FILE" "$OVERLAY_REQ_FILE"
-    printf '%s\n' "$req" >"$tmp"
+    printf '%s %s\n' "$token" "$req" >"$tmp"
     mv -f "$tmp" "$OVERLAY_REQ_FILE"
     for _ in $(seq 1 2000); do
         if [[ -s "$OVERLAY_ANS_FILE" ]]; then
-            ans=$(tr -d '\r\n' <"$OVERLAY_ANS_FILE")
-            break
+            read -r line_tok ans <"$OVERLAY_ANS_FILE" || true
+            ans=${ans%$'\r'}
+            if [[ "$line_tok" == "$token" ]]; then
+                break
+            fi
+            ans=""
         fi
         sleep 0.03
     done
