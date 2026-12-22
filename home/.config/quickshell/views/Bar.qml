@@ -1352,7 +1352,7 @@ PanelWindow {
 
 						StyledText {
 							id: weekdayText
-							text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), "ddd")
+							text: Panels.now.toLocaleDateString(Qt.locale(), "ddd")
 							font.bold: true
 							font.pixelSize: Theme.fontSizeBar
 						}
@@ -1374,7 +1374,7 @@ PanelWindow {
 
 						StyledText {
 							id: dayText
-							text: Panels.now.toLocaleDateString(Qt.locale("en_GB"), "d MMM")
+							text: Panels.now.toLocaleDateString(Qt.locale(), "d MMM")
 							font.bold: true
 							font.pixelSize: Theme.fontSizeBar
 						}

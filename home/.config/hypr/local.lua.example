@@ -3,9 +3,10 @@
 -- these links) or copy this file there. Every field may be left out.
 
 return {
-	-- Keyboard layout and XKB options (default: "us", none).
+	-- Keyboard layout, optional variant, and XKB options (default: "us", none).
 	-- keyboard = {
 	-- 	layout = "pl",
+	-- 	variant = "",
 	-- 	options = "altwin:swap_lalt_lwin",
 	-- },
 

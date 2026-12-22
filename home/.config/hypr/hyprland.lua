@@ -98,7 +98,14 @@ local function prefer_integrated()
 	local amd = read_file(igpu .. "/device/vendor") == "0x1002"
 	local icd = "/usr/share/vulkan/icd.d/" .. (amd and "radeon" or "intel") .. "_icd.json"
 	if not file_exists(icd) then
-		icd = icd:gsub("_icd.json$", "_icd.x86_64.json")
+		local p_arch = io.popen("uname -m")
+		local arch = p_arch ~= nil and (p_arch:read("*l") or "") or ""
+		if p_arch ~= nil then
+			p_arch:close()
+		end
+		if arch ~= "" then
+			icd = icd:gsub("_icd.json$", "_icd." .. arch .. ".json")
+		end
 	end
 	env("VK_DRIVER_FILES", icd)
 	if amd and other_amd then
@@ -179,6 +186,7 @@ require("hyprland.workspaces")
 hl.config({
 	input = {
 		kb_layout = machine.keyboard.layout,
+		kb_variant = machine.keyboard.variant,
 		kb_options = machine.keyboard.options,
 		repeat_delay = 200,
 		repeat_rate = 20,

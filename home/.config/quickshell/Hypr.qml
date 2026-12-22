@@ -102,6 +102,10 @@ Singleton {
 		dispatch("function() require(\"hyprland.util\").refresh_pointer() end");
 	}
 
+	function setBarPosition(pos: string): void {
+		dispatch("function() require(\"hyprland.util\").set_bar_position(" + quote(pos) + ") end");
+	}
+
 	// The keyboard to window `address` as soon as no panel holds it.
 	function focusWhenFree(address: string): void {
 		dispatch("function() require(\"hyprland.util\").focus_when_free(" + quote(address) + ") end");

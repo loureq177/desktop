@@ -2,15 +2,17 @@
 -- ui.toml for the shell and the apps as well.
 
 local ui = require("ui")
+local util = require("hyprland.util")
+local bar_bottom = util.bar_bottom()
 
 hl.config({
 	general = {
 		gaps_in = ui.spacing.gaps_in,
-		-- Top: the bar's margin + gap trim on top, as much below the bar as above.
+		-- Bar edge: the bar's margin + gap trim on its side, as much inside as outside.
 		gaps_out = {
-			top = ui.spacing.gaps_out + ui.bar.top_gap,
+			top = ui.spacing.gaps_out + (bar_bottom and 0 or ui.bar.top_gap),
 			right = ui.spacing.gaps_out,
-			bottom = ui.spacing.gaps_out,
+			bottom = ui.spacing.gaps_out + (bar_bottom and ui.bar.top_gap or 0),
 			left = ui.spacing.gaps_out,
 		},
 		border_size = ui.border.size,
@@ -71,7 +73,12 @@ hl.config({
 if ui.spacing.fill_single then
 	hl.workspace_rule({
 		workspace = "w[tv1]s[false]",
-		gaps_out = { top = ui.bar.top_gap, right = 0, bottom = 0, left = 0 },
+		gaps_out = {
+			top = bar_bottom and 0 or ui.bar.top_gap,
+			right = 0,
+			bottom = bar_bottom and ui.bar.top_gap or 0,
+			left = 0,
+		},
 		gaps_in = 0,
 		no_shadow = true,
 	})
@@ -225,21 +232,9 @@ hl.window_rule({
 	pin = true,
 })
 
--- -- Bitwarden's popout (unlock, passkeys): a small dialog over the browser, not a tile that halves it.
--- local bitwarden = { class = "^(chrome-nngceckbapebfimnlniiiahkandclblb-.*)$", title = "^(Bitwarden)$" }
--- for key, pattern in pairs(bitwarden) do
--- 	hl.window_rule({
--- 		name = "bitwarden-popout-" .. key,
--- 		match = { [key] = pattern },
--- 		float = true,
--- 		size = "480 700",
--- 		center = true,
--- 	})
--- end
-
--- The pointer to its middle: with focus following the mouse, the least move sent typing back to the browser.
+-- Keep focus on floating Bitwarden popouts (unlock/passkeys) under follow_mouse.
 hl.on("window.open", function(w)
-	if w == nil then
+	if w == nil or not w.floating then
 		return
 	end
 	local cls = type(w.class) == "string" and w.class or ""

@@ -19,12 +19,18 @@ Drawer {
 		root.forceActiveFocus();
 	}
 
-	// H / L or the arrows page the hours.
+	// H / L or the arrows page the hours; R refreshes the forecast.
 	Keys.onPressed: event => {
-		if (event.key === Qt.Key_H || event.key === Qt.Key_Left)
+		if (event.key === Qt.Key_H || event.key === Qt.Key_Left) {
 			hourly.page(-1);
-		else if (event.key === Qt.Key_L || event.key === Qt.Key_Right)
+			event.accepted = true;
+		} else if (event.key === Qt.Key_L || event.key === Qt.Key_Right) {
 			hourly.page(1);
+			event.accepted = true;
+		} else if (event.key === Qt.Key_R && !event.isAutoRepeat) {
+			Weather.refresh();
+			event.accepted = true;
+		}
 	}
 
 	Column {

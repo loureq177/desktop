@@ -81,7 +81,7 @@ Singleton {
 	readonly property bool wiredUp: wired?.connected ?? false
 	readonly property bool online: wifiUp || wiredUp
 	readonly property bool wifiOn: Networking.wifiEnabled
-	readonly property string netIcon: wifiUp ? "wifi" : wiredUp ? "ethernet-port" : "wifi-off"
+	readonly property string netIcon: wifiUp ? "wifi" : wiredUp ? "ethernet-port" : !wifi ? "ethernet-port" : "wifi-off"
 	readonly property var wifiNetwork: (wifi?.networks?.values ?? []).find(n => n?.connected) ?? null
 	readonly property string wifiStatus: !Networking.wifiHardwareEnabled ? "Blocked"
 		: !Networking.wifiEnabled ? "Off"

@@ -132,9 +132,16 @@ StandbyWindow {
 
 		Rectangle {
 			id: cardRect
+			readonly property int topMin: Prefs.values.barPosition === "bottom" ? Theme.panelMargin : Theme.panelTop
+			readonly property int bottomReserve: Prefs.values.barPosition === "bottom" ? Theme.panelTop : Theme.panelMargin
+			readonly property int chromeHeight: search.implicitHeight + column.spacing * 2 + Theme.paddingCard * 2 + 12
+				+ (errorBanner.visible ? errorBanner.implicitHeight + column.spacing : 0)
+			readonly property int maxListHeight: Math.min(Theme.listHeight, Math.max(Theme.rowHeight * 3, parent.height - topMin - bottomReserve - chromeHeight))
+			readonly property int idealY: Math.round((parent.height - maxListHeight - chromeHeight) / 2)
+
 			anchors.horizontalCenter: parent.horizontalCenter
-			// The top stays put as the list grows.
-			y: Math.round((parent.height - Theme.listHeight - search.height - column.spacing - Theme.paddingCard * 2) / 2)
+			// The top stays put as the list grows, clamped clear of the bar and screen edges.
+			y: Math.max(topMin, Math.min(idealY, parent.height - bottomReserve - height))
 			transformOrigin: Item.Top
 			scale: 0.82 + 0.18 * root.progress
 			width: Math.min(Theme.windowWidth, parent.width - Theme.panelMargin * 2)
@@ -373,7 +380,7 @@ StandbyWindow {
 					id: content
 					Layout.fillWidth: true
 					Layout.fillHeight: true
-					Layout.preferredHeight: Math.min(root.pane.preferredHeight, Theme.listHeight)
+					Layout.preferredHeight: Math.min(root.pane.preferredHeight, cardRect.maxListHeight)
 
 					AppsPane {
 						id: apps
@@ -412,6 +419,7 @@ StandbyWindow {
 				}
 
 				ErrorBanner {
+					id: errorBanner
 					visible: message !== ""
 					message: root.pane.error
 				}

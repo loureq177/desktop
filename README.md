@@ -20,35 +20,45 @@ compromise on functionality.
 
 ### Sane defaults
 
-- **Hyprland:** Tiling windows, your apps on special workspaces under
+- **Hyprland:** Tiling windows on dynamic workspace rows per monitor (`SUPER + 1..9`,
+  `SUPER + H/L` to step across workspaces), plus your apps on special workspaces under
   `SUPER + SHIFT + key` (quickly respond to a message, save a task, check the
-  calendar, change music...): configured in `~/.config/apps/apps.toml` and
+  calendar, change music…): configured in `~/.config/apps/apps.toml` and
   rendered with `apply-apps` (browser too)
 - **Quickshell**:
-    - Launcher (apps, `/commands`, clipboard, emoji, keys): the
+    - Launcher (apps, `/commands`, clipboard, emoji, keys, settings): the
       most used first; typing also finds every command, settings and files in
-      your home folder, by name with fd; `Delete` twice hides an app
-    - Power menu under `SUPER + Escape`: lock, suspend, log out, reboot, power off
-    - Actions, notifications, OSD
-    - Weather module, for where the network is or a town set in Settings
+      your home folder, by name with `fd`; `Delete` twice hides an app
+    - Lock screen under `SUPER + Escape` and power menu under `SUPER + SHIFT + Escape`
+      (lock, suspend, log out, reboot, power off)
+    - Actions, unified Sound & Media drawer (`SUPER + S`), notifications, OSD
+    - Weather module (`SUPER + W`), for where the network is or a town set in Settings
     - Memory on the bar above 70%
     - Tray: the apps running in the background (Discord, Steam)
-- **Lock screen**: instant Quickshell `WlSessionLock` + PAM lock screen with GPU-blurred wallpaper
+- **Lock screen & screensaver**: instant Quickshell `WlSessionLock` + PAM lock screen
+  with GPU-blurred wallpaper, inline media controls, and seamless handoff from the
+  built-in screensaver
+- **Unified CLI & MCP server (`hal`)**: JSON-first control and live inspection of
+  windows, workspaces, panels, modes, audio, notifications, themes, displays, and
+  shell health (`hal --help`, `hal health`, `hal state`, `hal mcp` for AI agents),
+  with live zsh completions
 - **Theme switcher** in Settings (search "Theme" or `/Settings` in the
   launcher): instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
   Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)
   with matching wallpapers via `apply-ui`: the shell, Hyprland, the lock
   screen, Ghostty, Neovim, GTK and Qt programs (qt6ct)
-- Screenshots with edits, screen recording with mic and camera!!, OCR
-- **Dictation** with Parakeet under `SUPER + D`, Polish and English mixed
-- Battery care, awake-mode, night-light, Focus: notifications held for a time
-  you pick (counted down on the bar), the wallpaper off and other windows dimmed
+- Screenshots with edits, screen recording with mic and camera (hardware NVENC/VA-API
+  when available), OCR (`OCR_LANG=eng` by default)
+- **Dictation** with Parakeet under `SUPER + D`, Polish and English mixed, with live
+  waveform on the bar and automatic media pause
+- Battery care, power profiles, awake-mode, night-light, Focus: notifications held for
+  a time you pick (counted down on the bar), the wallpaper off and other windows dimmed
   (both can be toggled in Actions › Focus); notifications also held while the screen
   is shared
-- **Settings** (via `/Settings` in the launcher): displays, the look (wallpaper, theme, accent,
-  gaps, fonts), the bar, keyboard, mouse and touchpad, sleep; every other
-  Hyprland option in Advanced; searchable, changed on the spot, each change
-  undone in one place
+- **Settings** (via `/Settings` in the launcher): displays (saved per monitor set),
+  the look (wallpaper, theme, accent, gaps, fonts), the bar, keyboard, mouse and
+  touchpad, sleep, default apps; every other Hyprland option in Advanced; searchable,
+  changed on the spot, each change undone in one place
 - **LocalSend** for files to and from the phone: started from the launcher, in
   the tray while it runs
 - **Cloud drive** (`cloud-drive add`, or `/Cloud drive` in the launcher): mounts
@@ -56,14 +66,14 @@ compromise on functionality.
   `rclone` remote as `~/Folder` via `cloud-drive@.service`, with a guided
   personal OAuth walkthrough for Google Drive
 - **Keys** under `SUPER + /`: searchable cheatsheet of every bind and shell key
-- `sysupdate` and `sysclean` scripts for system maintenance
+- `sysupdate`, `sysclean`, and `shell-debug` scripts for maintenance and diagnostics
 - A notification when the system runs out of RAM and kills an app
 - Wallpaper switcher with live preview (a picker in Settings)
 
 ### Laptop features
 
-- Prioritizes low battery usage
-- Battery care
+- Prioritizes low battery usage (renders on the iGPU on hybrid laptops; `prime-run` offloads to the dGPU)
+- Battery care and live power profile switching
 - Keep awake (close the lid and your agent doesn't stop)
 - Gestures for special workspace open/close and workspace switching
 
@@ -80,29 +90,45 @@ git clone https://github.com/loureq177/desktop.git ~/Projects/desktop && ~/Proje
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
 password, once. The browser and special-workspace apps start from the standard
-set in `~/.config/apps/apps.toml` (customize it anytime and run `apply-apps`;
-`install.sh --defaults` skips the confirmation prompt).
+set in `~/.config/apps/apps.toml` (customize it anytime and run `apply-apps`).
+Useful flags:
+
+- `--defaults` — reset `apps.toml` to the standard set and skip the confirmation prompt
+- `--no-dotfiles` — leave out [`.files`](https://github.com/loureq177/.files) (zsh, Ghostty, nvim and terminal tools); the desktop still starts
+- `--no-autologin` — leave `getty@tty1` alone (also skipped automatically if a display manager is already enabled)
+- `--no-upgrade` — skip `pacman -Syu` before installing packages
 
 The installer changes the system: packages (official, flatpak, and a few built
 from their makers' own releases in `home/.local/share/pkgbuilds`, never from the
 AUR), `/etc` (the session on tty1, zram, sysctl hardening, the lock screen's
-PAM), autologin on tty1. It also clones and installs
-[`.files`](https://github.com/loureq177/.files) (zsh as the login shell,
-Ghostty, nvim and the terminal tools); `--no-dotfiles` leaves it out and the
-desktop still starts.
+PAM), and autologin on tty1 when no display manager is enabled. It also clones
+and installs [`.files`](https://github.com/loureq177/.files) unless
+`--no-dotfiles` is passed.
 
 `install.sh` asks, then runs two parts: `install/system.sh` as root (packages,
 `/etc`, autologin; it also runs in a chroot, leaving what needs the running
 system for its next boot) and `install/user.sh` as you (flatpaks, the packages
 built here, `.files`, the links into `~`, the theme and the session's units).
 
+### Per-machine overrides (`local.lua`)
+
+Copy `home/.config/hypr/local.lua.example` to `~/.config/hypr/local.lua` (ignored
+by git and stow) to set machine-local keyboard `layout`/`variant`/`options`,
+monitor positions, GPU env overrides, autostart commands, or hardware-specific
+keybinds.
+
 ## Keys
 
-| Keys             | Action        |
-| ---------------- | ------------- |
-| `SUPER + /`      | All keys      |
-| `SUPER + Space`  | Launcher      |
-| `SUPER + A`      | Actions       |
-| `SUPER + N`      | Notifications |
-| `SUPER + S`      | Sound         |
-| `SUPER + Escape` | Power menu    |
+| Keys                     | Action        |
+| ------------------------ | ------------- |
+| `SUPER + /`              | All keys      |
+| `SUPER + Space`          | Launcher      |
+| `SUPER + A`              | Actions       |
+| `SUPER + S`              | Sound & Media |
+| `SUPER + N`              | Notifications |
+| `SUPER + W`              | Weather       |
+| `SUPER + D`              | Dictation     |
+| `SUPER + V`              | Clipboard     |
+| `SUPER + E`              | Emoji         |
+| `SUPER + Escape`         | Lock screen   |
+| `SUPER + SHIFT + Escape` | Power menu    |

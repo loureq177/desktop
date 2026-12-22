@@ -25,6 +25,12 @@ SubViewPage {
 		{ name: "2 hours", minutes: 120 },
 		{ name: "Until morning", until: morning(now) }
 	]
+	readonly property var options: [
+		{ key: "focusWallpaper", text: "Black wallpaper", hotkey: "W" },
+		{ key: "focusDim", text: "Dim other windows", hotkey: "D" }
+	]
+	property int navRow: 0
+	readonly property int rowCount: choices.length + options.length
 
 	function morning(from: double): double {
 		var [h, m] = (Modes.dayStart || "06:00").split(":").map(Number);
@@ -48,58 +54,32 @@ SubViewPage {
 		Prefs.set(key, !Prefs.values[key]);
 	}
 
-	onVisibleChanged: {
-		if (visible)
-			list.currentIndex = 0;
+	function activateRow(index: int): void {
+		if (index < choices.length)
+			pick(choices[index]);
+		else if (index < rowCount)
+			flip(options[index - choices.length].key);
 	}
 
-	component Option: Rectangle {
-		id: option
-
-		property string key: ""
-		property string text: ""
-		property string hotkey: ""
-
-		Layout.fillWidth: true
-		Layout.preferredHeight: Theme.rowHeightDrawer
-		radius: Theme.roundingElement
-		color: area.containsMouse ? Theme.hoverBg : "transparent"
-
-		MouseArea {
-			id: area
-			anchors.fill: parent
-			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			onClicked: root.flip(option.key)
-		}
-
-		RowLayout {
-			anchors.fill: parent
-			anchors.leftMargin: 12
-			anchors.rightMargin: 4
-			spacing: 10
-
-			StyledText {
-				Layout.fillWidth: true
-				text: option.text
-				elide: Text.ElideRight
-			}
-
-			HotkeyHint {
-				key: option.hotkey
-			}
-
-			Toggle {
-				on: Prefs.values[option.key]
-				tone: Theme.warning
-				interactive: true
-				onToggled: root.flip(option.key)
-			}
-		}
+	onVisibleChanged: {
+		if (visible)
+			navRow = 0;
 	}
 
 	Keys.onPressed: event => {
-		if (event.key === Qt.Key_Space || event.key === Qt.Key_F) {
+		var row = ListNav.step(event, rowCount, navRow);
+		if (row >= 0) {
+			navRow = row;
+		} else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+			event.isAutoRepeat || root.activateRow(navRow);
+		} else if (event.key === Qt.Key_Space) {
+			if (!event.isAutoRepeat) {
+				if (navRow >= choices.length)
+					root.flip(options[navRow - choices.length].key);
+				else
+					Modes.focus = !Modes.focus;
+			}
+		} else if (event.key === Qt.Key_F) {
 			event.isAutoRepeat || (Modes.focus = !Modes.focus);
 		} else if (event.key === Qt.Key_W || event.key === Qt.Key_D) {
 			event.isAutoRepeat || root.flip(event.key === Qt.Key_W ? "focusWallpaper" : "focusDim");
@@ -111,31 +91,38 @@ SubViewPage {
 		event.accepted = true;
 	}
 
-	SelectList {
-		id: list
-		focus: true
-		Layout.fillWidth: true
-		Layout.preferredHeight: contentHeight
-		interactive: false
-		scrollBar: false
-		slidingHighlight: false
-		spacing: 6
+	Repeater {
 		model: root.choices
-		onActivated: index => root.pick(root.choices[index])
 
-		delegate: ListRow {
+		delegate: Rectangle {
 			id: row
 
 			required property var modelData
+			required property int index
+			readonly property bool selected: root.navRow === index
 			readonly property double end: root.endOf(modelData)
 
-			height: Theme.rowHeightDrawer
-			color: Theme.raised
+			Layout.fillWidth: true
+			Layout.preferredHeight: Theme.rowHeightDrawer
+			radius: Theme.roundingElement
+			color: rowArea.containsMouse ? Theme.hoverBg : Theme.raised
 			border.color: Theme.tileBorder
 			border.width: Theme.hairline
 
-			ListHighlight {
-				selected: row.selected
+			Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+			ListHighlight { selected: row.selected }
+			HoverSelect { onSelected: root.navRow = row.index }
+
+			MouseArea {
+				id: rowArea
+				anchors.fill: parent
+				hoverEnabled: true
+				cursorShape: Qt.PointingHandCursor
+				onClicked: {
+					root.navRow = row.index;
+					root.pick(row.modelData);
+				}
 			}
 
 			RowLayout {
@@ -167,15 +154,65 @@ SubViewPage {
 		color: Theme.border
 	}
 
-	Option {
-		key: "focusWallpaper"
-		text: "Black wallpaper"
-		hotkey: "W"
-	}
+	Repeater {
+		model: root.options
 
-	Option {
-		key: "focusDim"
-		text: "Dim other windows"
-		hotkey: "D"
+		delegate: Rectangle {
+			id: option
+
+			required property var modelData
+			required property int index
+			readonly property int rowIndex: root.choices.length + index
+			readonly property bool selected: root.navRow === rowIndex
+
+			Layout.fillWidth: true
+			Layout.preferredHeight: Theme.rowHeightDrawer
+			radius: Theme.roundingElement
+			color: area.containsMouse ? Theme.hoverBg : "transparent"
+
+			Behavior on color { ColorAnimation { duration: Theme.animFast } }
+
+			ListHighlight { selected: option.selected }
+			HoverSelect { onSelected: root.navRow = option.rowIndex }
+
+			MouseArea {
+				id: area
+				anchors.fill: parent
+				hoverEnabled: true
+				cursorShape: Qt.PointingHandCursor
+				onClicked: {
+					root.navRow = option.rowIndex;
+					root.flip(option.modelData.key);
+				}
+			}
+
+			RowLayout {
+				anchors.fill: parent
+				anchors.leftMargin: 12
+				anchors.rightMargin: 4
+				spacing: 10
+
+				StyledText {
+					Layout.fillWidth: true
+					text: option.modelData.text
+					elide: Text.ElideRight
+				}
+
+				HotkeyHint {
+					key: option.modelData.hotkey
+					lit: option.selected || area.containsMouse
+				}
+
+				Toggle {
+					on: Prefs.values[option.modelData.key]
+					tone: Theme.warning
+					interactive: true
+					onToggled: {
+						root.navRow = option.rowIndex;
+						root.flip(option.modelData.key);
+					}
+				}
+			}
+		}
 	}
 }

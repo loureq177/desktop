@@ -31,7 +31,7 @@ Scope {
 	property int activeDots: 0
 	property int nextDotId: 1
 	property double lockedAt: 0
-	property string pamConfig: "hyprlock"
+	property string pamConfig: "quickshell"
 	property int commitBump: 0
 	property int resumeRefocusStep: 0
 	property bool inputRevealed: false

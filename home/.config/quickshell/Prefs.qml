@@ -62,6 +62,8 @@ Singleton {
 				adapter.batteryIcon = true;
 		}
 		prefsFile.writeAdapter();
+		if (Object.prototype.hasOwnProperty.call(patch, "barPosition"))
+			Hypr.setBarPosition(adapter.barPosition);
 	}
 
 	function reset(key: string): void {
@@ -72,6 +74,7 @@ Singleton {
 		for (const k of Object.keys(defaults))
 			adapter[k] = defaults[k];
 		prefsFile.writeAdapter();
+		Hypr.setBarPosition(adapter.barPosition);
 	}
 
 	function changed(key: string): bool {

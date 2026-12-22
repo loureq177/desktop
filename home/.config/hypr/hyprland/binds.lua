@@ -217,7 +217,7 @@ do
 	end
 end
 
--- Over a fullscreen window the bar hides; the pointer resting 0.2 s at the top edge brings
+-- Over a fullscreen window the bar hides; the pointer resting 0.2 s at the bar's edge brings
 -- it back (Panels.qml). Asked here: a strip of the shell's there would take the edge from the app.
 -- Only while some window is fullscreen: the timer stops itself once none is left.
 do
@@ -226,7 +226,16 @@ do
 	watch = hl.timer(function()
 		local c, m = hl.get_cursor_pos(), hl.get_monitor_at_cursor()
 		local ws = m and m.active_workspace
-		if not (c and m and ws and ws.has_fullscreen and c.y - m.y < 2) then
+		local at_edge = false
+		if c and m then
+			if util.bar_bottom() then
+				local _, mh = util.logical_size(m)
+				at_edge = m.y + mh - c.y <= 2
+			else
+				at_edge = c.y - m.y < 2
+			end
+		end
+		if not (ws and ws.has_fullscreen and at_edge) then
 			rested = 0
 			for _, w in ipairs(hl.get_workspaces()) do
 				if w.has_fullscreen then

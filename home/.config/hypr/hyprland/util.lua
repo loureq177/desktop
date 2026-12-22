@@ -43,6 +43,40 @@ function M.logical_size(m)
 	return w, h
 end
 
+local bar_is_bottom = nil
+
+-- Whether the shell bar sits on the bottom edge (persisted in quickshell/prefs.json).
+function M.bar_bottom()
+	if bar_is_bottom == nil then
+		local f = io.open(M.config_dir() .. "/quickshell/prefs.json")
+		if f ~= nil then
+			local text = f:read("*a") or ""
+			f:close()
+			bar_is_bottom = text:match('"barPosition"%s*:%s*"bottom"') ~= nil
+		else
+			bar_is_bottom = false
+		end
+	end
+	return bar_is_bottom
+end
+
+-- Live-updates bar edge cache and outer gaps when Settings flips top/bottom bar position.
+function M.set_bar_position(pos)
+	bar_is_bottom = pos == "bottom"
+	local ok, ui = pcall(require, "ui")
+	if not ok or type(ui) ~= "table" then
+		return
+	end
+	local g = ui.spacing.gaps_out
+	local edge = g + ui.bar.top_gap
+	hl.config({
+		general = {
+			gaps_out = bar_is_bottom and { top = g, right = g, bottom = edge, left = g }
+				or { top = edge, right = g, bottom = g, left = g },
+		},
+	})
+end
+
 -- Moving the cursor to where it already is hands the pointer to whatever lies under it.
 -- follow_mouse 2 for that moment: the keyboard stays, a pointer at rest has chosen nothing.
 function M.refresh_pointer()

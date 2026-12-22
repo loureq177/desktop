@@ -982,6 +982,34 @@ do
 	end
 end
 
+-- Regression test: util.set_bar_position toggles bar_bottom and flips gaps_out edge cleanly;
+-- non-floating Bitwarden browser tabs must not warp the cursor.
+do
+	local util_mod = require("hyprland.util")
+	local before = #state.configs
+	util_mod.set_bar_position("bottom")
+	if not util_mod.bar_bottom() then
+		die("util.set_bar_position('bottom') did not set bar_bottom()")
+	end
+	local last_cfg = state.configs[#state.configs]
+	if #state.configs <= before or type(last_cfg) ~= "table" or type(last_cfg.general) ~= "table"
+		or last_cfg.general.gaps_out.bottom < last_cfg.general.gaps_out.top then
+		die("util.set_bar_position('bottom') did not place bar gap on bottom edge")
+	end
+	util_mod.set_bar_position("top")
+	if util_mod.bar_bottom() then
+		die("util.set_bar_position('top') did not clear bar_bottom()")
+	end
+
+	local disp_before = #state.dispatches
+	for _, fn in ipairs(state.events["window.open"] or {}) do
+		fn({ class = "firefox", title = "Bitwarden", floating = false, at = { x = 0, y = 0 }, size = { x = 800, y = 600 } })
+	end
+	if #state.dispatches ~= disp_before then
+		die("non-floating Bitwarden window triggered cursor warp")
+	end
+end
+
 for _, msg in ipairs(findings) do
 	die(msg)
 end
