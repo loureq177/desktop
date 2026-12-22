@@ -67,7 +67,7 @@ ANY_MEMBER_RE = re.compile(
 )
 LINE_ICON_RE = re.compile(r'^\s*"([a-z0-9-]+)":\s*\'')
 BUILTIN = {"objectName", "destroy", "toString", "connect", "disconnect"}
-STANDALONE_BINS = {"prime-run"}
+STANDALONE_BINS = {"prime-run", "hal"}
 
 
 def strip_comments(text: str) -> str:

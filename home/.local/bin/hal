@@ -1,0 +1,1238 @@
+#!/usr/bin/env python3
+"""hal — unified CLI & MCP server for the Hyprland + Quickshell desktop."""
+
+from __future__ import annotations
+
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from typing import Any
+
+VERSION = "0.1.0"
+DESTRUCTIVE_POWER = {"suspend", "logout", "reboot", "poweroff"}
+
+
+class HalError(Exception):
+    def __init__(self, message: str, code: int = 1) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+# --- Low-level bridges -------------------------------------------------------
+
+
+def _runtime_dir() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+
+
+def _state_dir() -> Path:
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+
+
+def _bin(name: str) -> str:
+    sibling = Path(__file__).resolve().parent / name
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
+    found = shutil.which(name)
+    if found:
+        return found
+    raise HalError(f"required program not found: {name}")
+
+
+def _run(
+    argv: list[str],
+    *,
+    input_bytes: bytes | None = None,
+    timeout: float = 10.0,
+    check: bool = False,
+) -> subprocess.CompletedProcess[bytes]:
+    try:
+        proc = subprocess.run(argv, input=input_bytes, capture_output=True, timeout=timeout)
+    except FileNotFoundError as exc:
+        raise HalError(f"program not found: {argv[0]}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HalError(f"command timed out: {' '.join(argv)}") from exc
+    if check and proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).decode(errors="replace").strip()
+        raise HalError(detail or f"command failed ({proc.returncode}): {' '.join(argv)}")
+    return proc
+
+
+def qs_hal(fn: str, *args: str) -> Any:
+    proc = _run([_bin("qs"), "ipc", "call", "hal", fn, *args], timeout=6.0)
+    out = proc.stdout.decode(errors="replace").strip()
+    if proc.returncode != 0 or not out:
+        err = proc.stderr.decode(errors="replace").strip()
+        raise HalError(err or f"quickshell IPC unavailable (hal.{fn})")
+    try:
+        payload = json.loads(out)
+    except json.JSONDecodeError as exc:
+        raise HalError(f"malformed IPC response from hal.{fn}: {out[:160]}") from exc
+    if not payload.get("ok"):
+        raise HalError(str(payload.get("error") or f"hal.{fn} failed"))
+    return payload.get("data")
+
+
+def hypr_json(cmd: str) -> Any:
+    proc = _run([_bin("hyprctl"), cmd, "-j"], timeout=5.0, check=True)
+    text = proc.stdout.decode(errors="replace").strip()
+    return json.loads(text) if text else None
+
+
+def hypr_dispatch(lua_expr: str) -> str:
+    proc = _run([_bin("hyprctl"), "dispatch", lua_expr], timeout=5.0)
+    out = proc.stdout.decode(errors="replace").strip()
+    if proc.returncode != 0 or (out and out != "ok"):
+        raise HalError(out or proc.stderr.decode(errors="replace").strip() or "hyprctl dispatch failed")
+    return out or "ok"
+
+
+def hypr_eval(lua_expr: str) -> str:
+    proc = _run([_bin("hyprctl"), "eval", lua_expr], timeout=5.0)
+    out = proc.stdout.decode(errors="replace").strip()
+    if proc.returncode != 0:
+        raise HalError(out or proc.stderr.decode(errors="replace").strip() or "hyprctl eval failed")
+    return out
+
+
+def _lua_quote(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+# --- Geometry helpers --------------------------------------------------------
+
+
+def _monitors_valid(monitors: list[dict[str, Any]]) -> dict[str, Any]:
+    active = []
+    for m in monitors:
+        if m.get("name") == "FALLBACK" or m.get("disabled") or m.get("x", 0) <= -10000:
+            continue
+        scale = float(m.get("scale") or 1) or 1.0
+        turned = int(m.get("transform") or 0) % 2 == 1
+        w = round((m["height"] if turned else m["width"]) / scale)
+        h = round((m["width"] if turned else m["height"]) / scale)
+        active.append({"name": m["name"], "x": int(m["x"]), "y": int(m["y"]), "w": w, "h": h})
+
+    overlaps: list[tuple[str, str]] = []
+    for i in range(len(active)):
+        a = active[i]
+        for j in range(i + 1, len(active)):
+            b = active[j]
+            if a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]:
+                overlaps.append((a["name"], b["name"]))
+
+    def touches(a: dict[str, Any], b: dict[str, Any]) -> bool:
+        side = (a["x"] + a["w"] == b["x"] or b["x"] + b["w"] == a["x"]) and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+        stacked = (a["y"] + a["h"] == b["y"] or b["y"] + b["h"] == a["y"]) and a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"]
+        return side or stacked
+
+    connected = True
+    if len(active) > 1:
+        seen = {0}
+        queue = [0]
+        while queue:
+            cur = queue.pop(0)
+            for j in range(len(active)):
+                if j not in seen and touches(active[cur], active[j]):
+                    seen.add(j)
+                    queue.append(j)
+        connected = len(seen) == len(active)
+    return {"valid": not overlaps and connected, "overlaps": overlaps, "connected": connected}
+
+
+# --- Domain operations (shared by CLI and MCP) -------------------------------
+
+
+def op_state() -> dict[str, Any]:
+    def safe(fn: Any, *args: Any) -> Any:
+        try:
+            return fn(*args)
+        except Exception as exc:
+            return {"error": str(exc)}
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        f_shell = pool.submit(safe, qs_hal, "state")
+        f_mons = pool.submit(safe, hypr_json, "monitors")
+        f_ws = pool.submit(safe, hypr_json, "workspaces")
+        f_win = pool.submit(safe, hypr_json, "activewindow")
+        f_clients = pool.submit(safe, hypr_json, "clients")
+        shell = f_shell.result()
+        mons = f_mons.result()
+        wss = f_ws.result()
+        awin = f_win.result()
+        clients = f_clients.result()
+
+    mon_summary = []
+    layout_info = {"valid": True, "overlaps": [], "connected": True}
+    if isinstance(mons, list):
+        layout_info = _monitors_valid(mons)
+        for m in mons:
+            mon_summary.append(
+                {
+                    "name": m.get("name"),
+                    "x": m.get("x"),
+                    "y": m.get("y"),
+                    "width": m.get("width"),
+                    "height": m.get("height"),
+                    "scale": m.get("scale"),
+                    "focused": bool(m.get("focused")),
+                    "dpms": bool(m.get("dpmsStatus")),
+                    "workspace": (m.get("activeWorkspace") or {}).get("name"),
+                }
+            )
+    ws_summary = []
+    if isinstance(wss, list):
+        for w in wss:
+            ws_summary.append(
+                {
+                    "id": w.get("id"),
+                    "name": w.get("name"),
+                    "monitor": w.get("monitor"),
+                    "windows": w.get("windows"),
+                    "fullscreen": bool(w.get("hasfullscreen")),
+                }
+            )
+    active_win = None
+    if isinstance(awin, dict) and awin.get("address"):
+        active_win = {
+            "address": awin.get("address"),
+            "class": awin.get("class"),
+            "title": awin.get("title"),
+            "workspace": (awin.get("workspace") or {}).get("name"),
+            "floating": bool(awin.get("floating")),
+            "fullscreen": awin.get("fullscreen"),
+        }
+
+    return {
+        "shell": shell,
+        "hyprland": {
+            "activeWindow": active_win,
+            "windowCount": len(clients) if isinstance(clients, list) else 0,
+            "monitors": mon_summary,
+            "monitorLayout": layout_info,
+            "workspaces": ws_summary,
+        },
+    }
+
+
+def op_health() -> dict[str, Any]:
+    def check_configerrors() -> list[str]:
+        p = _run([_bin("hyprctl"), "configerrors"], timeout=4.0)
+        return [ln for ln in p.stdout.decode(errors="replace").splitlines() if ln.strip()]
+
+    def check_lua_errors() -> list[str]:
+        code = (
+            'local out = {}; local e = debug and debug.getregistry and debug.getregistry()["hl_lua_callback_errors"]; '
+            'if type(e) == "table" then for _, m in pairs(e) do for msg in pairs(m) do table.insert(out, tostring(msg)) end end end; '
+            'error("HAL_LUA_ERRS:" .. table.concat(out, "\\n"))'
+        )
+        p = _run([_bin("hyprctl"), "eval", code], timeout=4.0)
+        raw = p.stdout.decode(errors="replace")
+        marker = "HAL_LUA_ERRS:"
+        if marker not in raw:
+            return []
+        body = raw.split(marker, 1)[1].strip()
+        return [ln for ln in body.splitlines() if ln.strip()]
+
+    def check_deprecated() -> list[str]:
+        p = _run([_bin("hyprctl"), "deprecated-config"], timeout=4.0)
+        txt = p.stdout.decode(errors="replace").strip()
+        if not txt or txt == "all good!":
+            return []
+        return [ln for ln in txt.splitlines() if ln.strip()]
+
+    def check_systemd_failed() -> list[str]:
+        p = _run(["systemctl", "--user", "--failed", "--no-legend", "--plain"], timeout=4.0)
+        return [ln.split()[0] for ln in p.stdout.decode(errors="replace").splitlines() if ln.strip()]
+
+    def check_qs() -> bool:
+        try:
+            qs_hal("panel", "status", "", "")
+            return True
+        except HalError:
+            return False
+
+    def check_monitors() -> dict[str, Any]:
+        try:
+            return _monitors_valid(hypr_json("monitors") or [])
+        except HalError:
+            return {"valid": False, "overlaps": [], "connected": False}
+
+    def read_shell_debug() -> dict[str, Any] | None:
+        path = _state_dir() / "shell-debug/summary.json"
+        if not path.is_file():
+            return None
+        try:
+            return json.loads(path.read_text())
+        except Exception:
+            return None
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_cfg = pool.submit(check_configerrors)
+        f_lua = pool.submit(check_lua_errors)
+        f_dep = pool.submit(check_deprecated)
+        f_sys = pool.submit(check_systemd_failed)
+        f_qs = pool.submit(check_qs)
+        f_mon = pool.submit(check_monitors)
+        cfg_errs = f_cfg.result()
+        lua_errs = f_lua.result()
+        dep_warns = f_dep.result()
+        failed_units = f_sys.result()
+        qs_alive = f_qs.result()
+        mon_layout = f_mon.result()
+
+    shell_dbg = read_shell_debug()
+    issues: list[str] = []
+    if not qs_alive:
+        issues.append("quickshell hal IPC unavailable")
+    issues.extend(f"configerror: {e}" for e in cfg_errs)
+    issues.extend(f"lua: {e}" for e in lua_errs)
+    issues.extend(f"deprecated: {e}" for e in dep_warns)
+    issues.extend(f"systemd failed: {u}" for u in failed_units)
+    if not mon_layout.get("valid", True):
+        issues.append(f"monitor layout invalid: {mon_layout}")
+    return {
+        "healthy": len(issues) == 0,
+        "issues": issues,
+        "quickshellIpc": qs_alive,
+        "configErrors": cfg_errs,
+        "luaCallbackErrors": lua_errs,
+        "deprecatedConfig": dep_warns,
+        "failedUserUnits": failed_units,
+        "monitorLayout": mon_layout,
+        "shellDebug": shell_dbg,
+    }
+
+
+def op_panel(action: str = "status", name: str = "", mode: str = "") -> Any:
+    return qs_hal("panel", action, name, mode)
+
+
+def op_mode(domain: str = "status", action: str = "status", value: str = "") -> Any:
+    dom = domain.lower()
+    act = action.lower()
+    if dom in {"status", "focus", "dnd", "nightlight", "record", "recording"}:
+        return qs_hal("mode", dom, act, value)
+    if dom == "awake":
+        is_on = _run(["systemctl", "--user", "is-active", "--quiet", "awake-inhibit.service"]).returncode == 0
+        if act == "status":
+            return {"awake": is_on}
+        want = True if act == "on" else False if act == "off" else (not is_on if act == "toggle" else None)
+        if want is None:
+            raise HalError(f"unknown awake action: {act}")
+        if want != is_on:
+            _run([_bin("awake-toggle")], check=True)
+        now_on = _run(["systemctl", "--user", "is-active", "--quiet", "awake-inhibit.service"]).returncode == 0
+        return {"awake": now_on}
+    if dom == "battery-care":
+        cur = qs_hal("mode", "status", "", "")
+        is_on = bool(cur.get("batteryCare"))
+        if act == "status":
+            return {"batteryCare": is_on, "supported": bool(cur.get("batteryCareSupported"))}
+        want = True if act == "on" else False if act == "off" else (not is_on if act == "toggle" else None)
+        if want is None:
+            raise HalError(f"unknown battery-care action: {act}")
+        if want != is_on:
+            _run([_bin("battery-care"), "toggle"], check=True)
+        return {"batteryCare": want}
+    if dom == "timer":
+        state_file = _runtime_dir() / "timer"
+        if act == "status":
+            cur = qs_hal("mode", "status", "", "")
+            return {"active": bool(cur.get("timerActive")), "secondsLeft": int(cur.get("timerLeft") or 0), "raw": state_file.read_text().strip() if state_file.is_file() else ""}
+        if act == "stop":
+            _run([_bin("timer"), "stop"], check=True)
+            return {"active": False}
+        spec = value if act == "set" else action
+        if not spec:
+            raise HalError("timer duration required (e.g. 25m, 90s, 1h30m)")
+        _run([_bin("timer"), spec], check=True)
+        return {"active": True, "spec": spec}
+    if dom == "dictation":
+        state_file = _runtime_dir() / "dictation"
+        if act == "status":
+            return {"state": state_file.read_text().strip() if state_file.is_file() else "idle"}
+        if act not in {"toggle", "stop", "cancel"}:
+            raise HalError(f"unknown dictation action: {act}")
+        args = [] if act == "toggle" else [act]
+        subprocess.Popen([_bin("dictation"), *args], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return {"action": act}
+    raise HalError(f"unknown mode domain: {domain}")
+
+
+def op_audio(action: str = "status", target: str = "", value: str = "") -> Any:
+    return qs_hal("audio", action, target, value)
+
+
+def op_brightness(action: str = "status", value: str = "") -> Any:
+    return qs_hal("brightness", action, value)
+
+
+def op_notif(action: str = "list", target: str = "", arg: str = "") -> Any:
+    return qs_hal("notifications", action, target, arg)
+
+
+def _resolve_window_address(selector: str) -> str:
+    if not selector:
+        aw = hypr_json("activewindow") or {}
+        addr = aw.get("address")
+        if not addr:
+            raise HalError("no active window")
+        return f"address:{addr}"
+    if selector.startswith("address:"):
+        return selector
+    if selector.startswith("0x"):
+        return f"address:{selector}"
+    needle = selector.lower()
+    clients = hypr_json("clients") or []
+    for c in clients:
+        if needle in str(c.get("class") or "").lower() or needle in str(c.get("title") or "").lower():
+            return f"address:{c['address']}"
+    raise HalError(f"window not found: {selector}")
+
+
+def op_window(action: str = "list", target: str = "", value: str = "", extra: str = "") -> Any:
+    act = action.lower()
+    if act == "list":
+        clients = hypr_json("clients") or []
+        return [
+            {
+                "address": c.get("address"),
+                "class": c.get("class"),
+                "title": c.get("title"),
+                "workspace": (c.get("workspace") or {}).get("name"),
+                "monitor": c.get("monitor"),
+                "floating": bool(c.get("floating")),
+                "fullscreen": c.get("fullscreen"),
+                "at": c.get("at"),
+                "size": c.get("size"),
+                "pid": c.get("pid"),
+            }
+            for c in clients
+            if c.get("mapped")
+        ]
+    if act == "active":
+        return hypr_json("activewindow")
+    if act == "focus":
+        if not target:
+            raise HalError("window selector required (address, class, or title substring)")
+        addr = _resolve_window_address(target)
+        hypr_dispatch(f"hl.dsp.focus({{ window = {_lua_quote(addr)} }})")
+        return {"focused": addr}
+    if act == "close":
+        addr = _resolve_window_address(target)
+        hypr_dispatch(f"hl.dsp.window.close({{ window = {_lua_quote(addr)} }})")
+        return {"closed": addr}
+    if act == "float":
+        mode_map = {"on": "enable", "enable": "enable", "off": "disable", "disable": "disable", "toggle": "toggle", "": "toggle"}
+        mode = mode_map.get(value.lower() if value else (target.lower() if target.lower() in mode_map else "toggle"))
+        sel = target if target and target.lower() not in mode_map else extra
+        if mode is None:
+            raise HalError("float expects on|off|toggle")
+        addr = _resolve_window_address(sel)
+        hypr_dispatch(f"hl.dsp.window.float({{ action = {_lua_quote(mode)}, window = {_lua_quote(addr)} }})")
+        return {"window": addr, "float": mode}
+    if act == "fullscreen":
+        if target:
+            addr = _resolve_window_address(target)
+            hypr_dispatch(f"hl.dsp.focus({{ window = {_lua_quote(addr)} }})")
+        hypr_dispatch("hl.dsp.window.fullscreen()")
+        return {"toggled": "fullscreen"}
+    if act == "move":
+        if not target:
+            raise HalError("target workspace id required")
+        ws_arg = target if target.isdigit() else _lua_quote(target)
+        addr = _resolve_window_address(value)
+        hypr_dispatch(f"hl.dsp.window.move({{ workspace = {ws_arg}, window = {_lua_quote(addr)} }})")
+        return {"window": addr, "workspace": target}
+    if act == "resize":
+        if not target or not value:
+            raise HalError("resize requires width and height")
+        addr = _resolve_window_address(extra)
+        hypr_dispatch(
+            f"hl.dsp.window.resize({{ x = {int(target)}, y = {int(value)}, relative = false, window = {_lua_quote(addr)} }})"
+        )
+        return {"window": addr, "width": int(target), "height": int(value)}
+    raise HalError(f"unknown window action: {action}")
+
+
+def op_workspace(action: str = "list", target: str = "", extra: str = "") -> Any:
+    act = action.lower()
+    if act == "list":
+        return hypr_json("workspaces") or []
+    if act == "focus":
+        if not target:
+            raise HalError("workspace id or direction required")
+        if target in {"left", "right", "up", "down"}:
+            hypr_dispatch(f'function() require("hyprland.workspaces").focus({_lua_quote(target)}) end')
+        elif target.isdigit():
+            hypr_dispatch(f"hl.dsp.focus({{ workspace = {int(target)} }})")
+        else:
+            hypr_dispatch(f"hl.dsp.focus({{ workspace = {_lua_quote(target)} }})")
+        return {"focused": target}
+    if act == "step":
+        if target not in {"left", "right"}:
+            raise HalError("step expects left or right")
+        mon_arg = f", {_lua_quote(extra)}" if extra else ""
+        hypr_dispatch(f'function() require("hyprland.workspaces").step({_lua_quote(target)}{mon_arg}) end')
+        return {"stepped": target, "monitor": extra or None}
+    if act == "special":
+        sub = target or "list"
+        return qs_hal("special", sub, extra, "")
+    raise HalError(f"unknown workspace action: {action}")
+
+
+def op_monitor(action: str = "list", target: str = "", extra: str = "") -> Any:
+    act = action.lower()
+    if act in {"list", "layout"}:
+        mons = hypr_json("monitors") or []
+        return {"monitors": mons, "layout": _monitors_valid(mons)}
+    if act == "dpms":
+        if target not in {"on", "off"}:
+            raise HalError("dpms expects on or off")
+        mon_part = f", monitor = {_lua_quote(extra)}" if extra else ""
+        hypr_dispatch(f"hl.dsp.dpms({{ action = {_lua_quote(target)}{mon_part} }})")
+        return {"dpms": target, "monitor": extra or "all"}
+    if act == "reload":
+        _run([_bin("hyprctl"), "reload"], check=True)
+        return {"reloaded": True}
+    raise HalError(f"unknown monitor action: {action}")
+
+
+def op_look(action: str = "status", value: str = "") -> Any:
+    act = action.lower()
+    if act == "status":
+        return qs_hal("look", "status", "")
+    if act == "themes":
+        p = _run([_bin("apply-ui"), "--dump"], check=True)
+        data = json.loads(p.stdout.decode(errors="replace"))
+        return {"themes": data.get("choices", {}).get("theme.name", []), "current": qs_hal("look", "status", "").get("theme")}
+    if act == "theme":
+        if not value:
+            raise HalError("theme name required")
+        _run([_bin("apply-ui"), f"--set=theme.name={value}"], check=True)
+        return {"theme": value}
+    if act == "wallpapers":
+        p = _run([_bin("wallpaper"), "list"], check=True)
+        items = [ln.strip() for ln in p.stdout.decode(errors="replace").splitlines() if ln.strip()]
+        return {"wallpapers": items, "current": qs_hal("look", "status", "").get("wallpaper")}
+    if act == "wallpaper":
+        if not value:
+            raise HalError("wallpaper path or name required")
+        _run([_bin("wallpaper"), "set", value], check=True)
+        return {"wallpaper": value}
+    if act == "set":
+        if "=" not in value:
+            raise HalError("set expects section.key=value")
+        _run([_bin("apply-ui"), f"--set={value}"], check=True)
+        return {"set": value}
+    if act == "reset":
+        if not value:
+            raise HalError("reset expects section.key")
+        _run([_bin("apply-ui"), f"--reset={value}"], check=True)
+        return {"reset": value}
+    raise HalError(f"unknown look action: {action}")
+
+
+def op_net(domain: str = "status", action: str = "status", target: str = "") -> Any:
+    dom = domain.lower()
+    if dom in {"status", "wifi", "bt", "bluetooth"}:
+        return qs_hal("net", dom, action, target)
+    if dom in {"dns", "tailscale", "vpn"}:
+        argv = [_bin("network"), dom]
+        if dom == "dns":
+            if not action or action == "status":
+                p = _run([_bin("network"), "status"], check=True)
+                return json.loads(p.stdout.decode(errors="replace"))
+            argv.append(action)
+        elif dom == "tailscale":
+            argv.append("toggle" if action in {"", "status", "toggle"} else action)
+        elif dom == "vpn":
+            if not action:
+                raise HalError("vpn id required")
+            argv.extend(["toggle", action])
+        p = _run(argv, check=True)
+        txt = p.stdout.decode(errors="replace").strip()
+        try:
+            return json.loads(txt)
+        except json.JSONDecodeError:
+            return {"output": txt or "ok"}
+    raise HalError(f"unknown net domain: {domain}")
+
+
+def op_capture(
+    kind: str = "screen",
+    *,
+    geom: str | None = None,
+    monitor: str | None = None,
+    output: str | None = None,
+    lang: str | None = None,
+    to_clipboard: bool = False,
+) -> dict[str, Any]:
+    k = kind.lower()
+    if k not in {"screen", "region", "ocr"}:
+        raise HalError(f"unknown capture kind: {kind} (expected screen|region|ocr)")
+    if k == "region" and not geom:
+        raise HalError("region capture requires --geom 'X,Y WxH'")
+
+    if k == "ocr":
+        grim_cmd = [_bin("grim")]
+        if geom:
+            grim_cmd.extend(["-g", geom])
+        elif monitor:
+            grim_cmd.extend(["-o", monitor])
+        grim_cmd.append("-")
+        img = _run(grim_cmd, check=True).stdout
+        ocr_lang = lang or os.environ.get("OCR_LANG") or "eng"
+        tess = _run(
+            [_bin("tesseract"), "stdin", "stdout", "-l", ocr_lang, "-c", "preserve_interword_spaces=1"],
+            input_bytes=img,
+            timeout=15.0,
+            check=True,
+        )
+        text = tess.stdout.decode(errors="replace").strip()
+        if to_clipboard and text:
+            _run([_bin("wl-copy")], input_bytes=text.encode())
+        return {"text": text, "lang": ocr_lang, "chars": len(text)}
+
+    if output:
+        out_path = Path(output).expanduser()
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+    else:
+        shots = Path.home() / "Pictures/Screenshots"
+        shots.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        out_path = shots / f"hal_{stamp}.png"
+        if out_path.exists():
+            fd, tmp = tempfile.mkstemp(prefix=f"hal_{stamp}_", suffix=".png", dir=shots)
+            os.close(fd)
+            out_path = Path(tmp)
+
+    grim_cmd = [_bin("grim"), "-l", "1"]
+    if geom:
+        grim_cmd.extend(["-g", geom])
+    elif monitor:
+        grim_cmd.extend(["-o", monitor])
+    grim_cmd.append(str(out_path))
+    _run(grim_cmd, check=True)
+    if to_clipboard:
+        _run([_bin("wl-copy"), "--type", "image/png"], input_bytes=out_path.read_bytes())
+    return {"path": str(out_path), "bytes": out_path.stat().st_size}
+
+
+def op_clipboard(action: str = "list", arg: str = "") -> Any:
+    act = action.lower()
+    if act == "list":
+        limit = int(arg) if arg.isdigit() else 20
+        p = _run([_bin("cliphist"), "list"], check=True)
+        items = []
+        for ln in p.stdout.decode(errors="replace").splitlines()[:limit]:
+            if "\t" in ln:
+                cid, preview = ln.split("\t", 1)
+                items.append({"id": cid, "preview": preview})
+        return {"count": len(items), "items": items}
+    if act == "get":
+        if not arg:
+            p = _run([_bin("wl-paste"), "--no-newline"])
+            return {"text": p.stdout.decode(errors="replace")}
+        p = _run([_bin("cliphist"), "decode", arg], check=True)
+        return {"id": arg, "text": p.stdout.decode(errors="replace")}
+    if act == "copy":
+        _run([_bin("wl-copy")], input_bytes=arg.encode(), check=True)
+        return {"copied": len(arg)}
+    if act == "wipe":
+        _run([_bin("cliphist"), "wipe"], check=True)
+        return {"wiped": True}
+    raise HalError(f"unknown clipboard action: {action}")
+
+
+def op_prefs(action: str = "list", key: str = "", value: str = "") -> Any:
+    return qs_hal("prefs", action, key, value)
+
+
+def op_weather(action: str = "status") -> Any:
+    return qs_hal("weather", action)
+
+
+def op_power(action: str, *, confirm: bool = False) -> dict[str, Any]:
+    act = action.lower()
+    if act == "lock":
+        return qs_hal("panel", "lock", "", "")
+    if act == "screensaver":
+        return qs_hal("panel", "screensaver", "", "")
+    if act in DESTRUCTIVE_POWER:
+        if not confirm:
+            raise HalError("I'm sorry, I'm afraid I can't do that. Pass --confirm to proceed.", code=2)
+        if act == "suspend":
+            _run(["systemctl", "suspend"], check=True)
+        elif act == "reboot":
+            _run(["systemctl", "reboot"], check=True)
+        elif act == "poweroff":
+            _run(["systemctl", "poweroff"], check=True)
+        elif act == "logout":
+            _run([_bin("hyprctl"), "dispatch", "exit"], check=True)
+        return {"power": act, "executed": True}
+    raise HalError(f"unknown power action: {action} (expected lock|screensaver|suspend|logout|reboot|poweroff)")
+
+
+def op_events(count: int = 0) -> None:
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        raise HalError("HYPRLAND_INSTANCE_SIGNATURE not set")
+    sock_path = _runtime_dir() / "hypr" / sig / ".socket2.sock"
+    if not sock_path.exists():
+        raise HalError(f"Hyprland event socket not found: {sock_path}")
+    emitted = 0
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.connect(str(sock_path))
+        f = s.makefile("r", encoding="utf-8", errors="replace")
+        for line in f:
+            line = line.rstrip("\n")
+            ev, _, data = line.partition(">>")
+            rec = {"ts": datetime.now().isoformat(timespec="milliseconds"), "event": ev, "data": data}
+            print(json.dumps(rec), flush=True)
+            emitted += 1
+            if count > 0 and emitted >= count:
+                break
+
+
+# --- MCP stdio server (`hal mcp`) --------------------------------------------
+
+
+MCP_TOOLS: list[dict[str, Any]] = [
+    {
+        "name": "hal_state",
+        "description": "Return a unified live JSON snapshot of the user's Linux desktop: active Quickshell panel, modes (focus/DND, nightlight, awake, timer, recording, dictation), audio (master, mic, per-app streams, output/input devices), brightness, battery, Wi-Fi/Bluetooth, notifications count, theme/wallpaper, weather, and Hyprland monitors/workspaces/active window.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "hal_health",
+        "description": "Run a one-shot health diagnostic across Hyprland (configerrors, live Lua callback errors, deprecated config, monitor overlap/gap validity), Quickshell IPC liveness, failed systemd user units, and shell-debug error counts.",
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
+        "name": "hal_window",
+        "description": "Inspect and control Hyprland windows (list, active, focus, close, float, fullscreen, move to workspace, resize). Window selectors accept 0x address, class substring, or title substring.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "active", "focus", "close", "float", "fullscreen", "move", "resize"]},
+                "target": {"type": "string", "description": "Window selector (for focus/close/fullscreen), workspace id (for move), width (for resize), or on|off|toggle (for float)."},
+                "value": {"type": "string", "description": "Optional value: window selector (for move), height (for resize), or on|off|toggle (for float)."},
+                "extra": {"type": "string", "description": "Optional window selector for resize or float."},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "hal_workspace",
+        "description": "Manage Hyprland workspaces, special workspaces, and monitors (list, focus id/direction, step left/right, special list/show/toggle/close, monitor list/dpms/reload).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["workspace", "monitor"], "default": "workspace"},
+                "action": {"type": "string", "description": "workspace: list|focus|step|special; monitor: list|layout|dpms|reload"},
+                "target": {"type": "string"},
+                "extra": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "hal_panel",
+        "description": "Inspect, open, close, or toggle Quickshell panels (launcher [apps|clipboard|emoji|keys|settings], actions [main|sound|network|bluetooth|nightlight|focus|record], notifications, weather, look [theme|wallpaper|accent], power).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["status", "open", "close", "toggle"]},
+                "name": {"type": "string"},
+                "mode": {"type": "string"},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "hal_mode",
+        "description": "Control desktop modes idempotently: focus/dnd (on/off/toggle/dim/wallpaper + optional minutes), nightlight (on/off/toggle/kelvin/schedule), awake (status/on/off/toggle), battery-care (status/on/off/toggle), timer (status/set/stop + duration like 25m), record (status/start/stop/audio/mic/cam), dictation (status/toggle/stop/cancel).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "domain": {"type": "string", "enum": ["status", "focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation"]},
+                "action": {"type": "string", "default": "status"},
+                "value": {"type": "string", "default": ""},
+            },
+            "required": ["domain"],
+        },
+    },
+    {
+        "name": "hal_audio",
+        "description": "Control audio (master vol/mute, mic vol/mute, call-mute, per-app stream-volume/stream-mute, output sink/input source switching, MPRIS media play-pause/play/pause/next/prev) and display brightness.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["audio", "brightness"], "default": "audio"},
+                "action": {"type": "string", "description": "audio: status|vol|mute|mic|mic-mute|call-mute|stream-volume|stream-mute|sink|source|media; brightness: status|set|step"},
+                "target": {"type": "string", "default": ""},
+                "value": {"type": "string", "default": ""},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "hal_notifications",
+        "description": "Read and act on desktop notifications (list history, dismiss id, dismiss-app name, activate id, invoke id + action, clear all).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "dismiss", "dismiss-app", "activate", "invoke", "clear"]},
+                "target": {"type": "string", "default": ""},
+                "arg": {"type": "string", "default": ""},
+            },
+            "required": ["action"],
+        },
+    },
+    {
+        "name": "hal_system",
+        "description": "Control look (status/themes/theme/wallpapers/wallpaper/set/reset), network/Bluetooth (status/wifi/bt/dns/tailscale/vpn), shell prefs (list/get/set/reset/hidden-apps/hide-app/unhide-app), clipboard (list/get/copy/wipe), weather (status/refresh), Hyprland Lua eval, and power (lock/screensaver; suspend/logout/reboot/poweroff require confirm=true).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "subsystem": {"type": "string", "enum": ["look", "net", "prefs", "clipboard", "weather", "eval", "power"]},
+                "action": {"type": "string", "default": "status"},
+                "target": {"type": "string", "default": ""},
+                "value": {"type": "string", "default": ""},
+                "confirm": {"type": "boolean", "default": False},
+            },
+            "required": ["subsystem"],
+        },
+    },
+    {
+        "name": "hal_capture",
+        "description": "Non-blocking screenshot (screen or region) or OCR (extract text from screen/monitor/region via grim + tesseract). Returns file path or extracted text.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "kind": {"type": "string", "enum": ["screen", "region", "ocr"], "default": "screen"},
+                "geom": {"type": "string", "description": "Region geometry 'X,Y WxH'"},
+                "monitor": {"type": "string", "description": "Monitor name (e.g. DP-5)"},
+                "output": {"type": "string", "description": "Optional output PNG path"},
+                "lang": {"type": "string", "description": "Tesseract language(s), e.g. pol+eng"},
+                "clipboard": {"type": "boolean", "default": False},
+            },
+        },
+    },
+]
+
+MCP_RESOURCES: list[dict[str, Any]] = [
+    {"uri": "hal://state", "name": "Desktop State", "description": "Live JSON snapshot of Quickshell and Hyprland state.", "mimeType": "application/json"},
+    {"uri": "hal://health", "name": "Desktop Health", "description": "Live health check of Hyprland, Lua, Quickshell, and user systemd units.", "mimeType": "application/json"},
+]
+
+
+def _mcp_dispatch_tool(name: str, args: dict[str, Any]) -> Any:
+    if name == "hal_state":
+        return op_state()
+    if name == "hal_health":
+        return op_health()
+    if name == "hal_window":
+        return op_window(args.get("action", "list"), str(args.get("target", "")), str(args.get("value", "")), str(args.get("extra", "")))
+    if name == "hal_workspace":
+        if args.get("kind") == "monitor":
+            return op_monitor(args.get("action", "list"), str(args.get("target", "")), str(args.get("extra", "")))
+        return op_workspace(args.get("action", "list"), str(args.get("target", "")), str(args.get("extra", "")))
+    if name == "hal_panel":
+        return op_panel(args.get("action", "status"), str(args.get("name", "")), str(args.get("mode", "")))
+    if name == "hal_mode":
+        return op_mode(args.get("domain", "status"), str(args.get("action", "status")), str(args.get("value", "")))
+    if name == "hal_audio":
+        if args.get("kind") == "brightness":
+            return op_brightness(args.get("action", "status"), str(args.get("value", "") or args.get("target", "")))
+        return op_audio(args.get("action", "status"), str(args.get("target", "")), str(args.get("value", "")))
+    if name == "hal_notifications":
+        return op_notif(args.get("action", "list"), str(args.get("target", "")), str(args.get("arg", "")))
+    if name == "hal_system":
+        sub = args.get("subsystem", "")
+        act = str(args.get("action", "status"))
+        tgt = str(args.get("target", ""))
+        val = str(args.get("value", ""))
+        if sub == "look":
+            return op_look(act, val or tgt)
+        if sub == "net":
+            return op_net(act, tgt or "status", val)
+        if sub == "prefs":
+            return op_prefs(act, tgt, val)
+        if sub == "clipboard":
+            return op_clipboard(act, tgt or val)
+        if sub == "weather":
+            return op_weather(act)
+        if sub == "eval":
+            return {"output": hypr_eval(tgt or act)}
+        if sub == "power":
+            return op_power(act, confirm=bool(args.get("confirm", False)))
+        raise HalError(f"unknown subsystem: {sub}")
+    if name == "hal_capture":
+        return op_capture(
+            args.get("kind", "screen"),
+            geom=args.get("geom"),
+            monitor=args.get("monitor"),
+            output=args.get("output"),
+            lang=args.get("lang"),
+            to_clipboard=bool(args.get("clipboard", False)),
+        )
+    raise HalError(f"unknown MCP tool: {name}")
+
+
+def _mcp_handle_message(msg: dict[str, Any]) -> dict[str, Any] | None:
+    req_id = msg.get("id")
+    method = msg.get("method", "")
+    params = msg.get("params") or {}
+    if method == "notifications/initialized" or req_id is None:
+        return None
+    if method == "initialize":
+        proto = params.get("protocolVersion") or "2025-03-26"
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": proto,
+                "capabilities": {"tools": {}, "resources": {}},
+                "serverInfo": {"name": "hal", "version": VERSION},
+            },
+        }
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+    if method == "tools/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"tools": MCP_TOOLS}}
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": MCP_RESOURCES}}
+    if method == "resources/read":
+        uri = params.get("uri", "")
+        try:
+            data = op_state() if uri == "hal://state" else op_health() if uri == "hal://health" else None
+            if data is None:
+                raise HalError(f"unknown resource: {uri}")
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"contents": [{"uri": uri, "mimeType": "application/json", "text": json.dumps(data, indent=2)}]},
+            }
+        except HalError as exc:
+            return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32000, "message": str(exc)}}
+    if method == "tools/call":
+        tname = params.get("name", "")
+        targs = params.get("arguments") or {}
+        try:
+            res = _mcp_dispatch_tool(tname, targs)
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"content": [{"type": "text", "text": json.dumps(res, indent=2)}], "isError": False},
+            }
+        except HalError as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {"content": [{"type": "text", "text": json.dumps({"error": str(exc)})}], "isError": True},
+            }
+    return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": f"method not found: {method}"}}
+
+
+def run_mcp_stdio() -> None:
+    stdin = sys.stdin.buffer
+    stdout = sys.stdout.buffer
+    while True:
+        line = stdin.readline()
+        if not line:
+            break
+        stripped = line.strip()
+        if not stripped:
+            continue
+        framed = False
+        if stripped.lower().startswith(b"content-length:"):
+            framed = True
+            length = int(stripped.split(b":", 1)[1].strip())
+            while True:
+                hdr = stdin.readline()
+                if not hdr or hdr in {b"\r\n", b"\n"}:
+                    break
+            body = stdin.read(length)
+        else:
+            body = stripped
+        try:
+            msg = json.loads(body.decode("utf-8"))
+        except Exception:
+            continue
+        reply = _mcp_handle_message(msg)
+        if reply is None:
+            continue
+        encoded = (json.dumps(reply) + "\n").encode("utf-8")
+        try:
+            if framed:
+                stdout.write(f"Content-Length: {len(encoded) - 1}\r\n\r\n".encode("ascii") + encoded[:-1])
+            else:
+                stdout.write(encoded)
+            stdout.flush()
+        except BrokenPipeError:
+            break
+
+
+# --- Pretty CLI formatting ---------------------------------------------------
+
+
+class Style:
+    def __init__(self) -> None:
+        on = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+        self.b = "\033[1m" if on else ""
+        self.d = "\033[2m" if on else ""
+        self.g = "\033[32m" if on else ""
+        self.y = "\033[33m" if on else ""
+        self.r = "\033[31m" if on else ""
+        self.c = "\033[36m" if on else ""
+        self.z = "\033[0m" if on else ""
+
+
+def _fmt_state(data: dict[str, Any], s: Style) -> str:
+    lines: list[str] = []
+    sh = data.get("shell") or {}
+    hl = data.get("hyprland") or {}
+    if isinstance(sh, dict) and "error" not in sh:
+        panel = sh.get("panel") or {}
+        modes = sh.get("modes") or {}
+        audio = sh.get("audio") or {}
+        bri = sh.get("brightness") or {}
+        bat = sh.get("battery") or {}
+        net = (sh.get("system") or {}).get("net") or {}
+        look = sh.get("look") or {}
+        notif = sh.get("notifications") or {}
+
+        active_modes = [
+            label
+            for flag, label in [
+                (modes.get("focus"), f"focus({modes.get('focusLeft', 0)}s)" if modes.get("focusLeft") else "focus"),
+                (modes.get("nightLight"), f"nightlight({modes.get('nightLightKelvin')}K)"),
+                (modes.get("awake"), "awake"),
+                (modes.get("batteryCare"), "battery-care"),
+                (modes.get("timerActive"), f"timer({modes.get('timerLeft')}s)"),
+                (modes.get("recording"), "recording"),
+                (modes.get("dictation"), f"dictation({modes.get('dictation')})"),
+            ]
+            if flag
+        ]
+        active_panel = panel.get("active") or "none"
+        panel_mode = f" ({panel['mode']})" if panel.get("active") and panel.get("mode") else ""
+        lines.append(f"{s.b}panel{s.z}      {active_panel}{panel_mode}{' [locked]' if panel.get('locked') else ''}")
+        lines.append(f"{s.b}modes{s.z}      {', '.join(active_modes) if active_modes else 'default'}")
+        vol_str = f"{audio.get('volume', '?')}%{' (muted)' if audio.get('muted') else ''}"
+        mic_str = f"mic {audio.get('inputVolume', '?')}%{' (muted)' if audio.get('inputMuted') else ''}"
+        lines.append(f"{s.b}audio{s.z}      {vol_str} · {mic_str} · {len(audio.get('streams') or [])} stream(s)")
+        if bri.get("available"):
+            lines.append(f"{s.b}display{s.z}    brightness {bri.get('percent')}% · theme {look.get('theme') or '?'} · {look.get('wallpaperName') or ''}")
+        if bat.get("present"):
+            lines.append(f"{s.b}battery{s.z}    {bat.get('percent')}% ({bat.get('status')})")
+        bt_names = ", ".join(d.get("name", "") for d in (net.get("btConnected") or [])) or net.get("btStatus") or ("on" if net.get("btEnabled") else "off")
+        lines.append(f"{s.b}net{s.z}        wifi {net.get('wifiStatus')} · bt {bt_names}")
+        lines.append(f"{s.b}notifs{s.z}     {notif.get('count', 0)} in history ({notif.get('toastsCount', 0)} active)")
+
+    awin = hl.get("activeWindow")
+    if awin:
+        lines.append(f"{s.b}window{s.z}     {awin.get('class')} — {str(awin.get('title') or '')[:64]} {s.d}[ws {awin.get('workspace')}]{s.z}")
+    mons = hl.get("monitors") or []
+    if mons:
+        mon_txt = ", ".join(
+            f"{m['name']}@{m['x']}x{m['y']}{'*' if m.get('focused') else ''}{'(off)' if not m.get('dpms') else ''}"
+            for m in mons
+        )
+        ok_badge = f"{s.g}ok{s.z}" if (hl.get("monitorLayout") or {}).get("valid") else f"{s.r}invalid{s.z}"
+        lines.append(f"{s.b}monitors{s.z}   {mon_txt} [{ok_badge}]")
+    return "\n".join(lines)
+
+
+def _fmt_health(data: dict[str, Any], s: Style) -> str:
+    if data.get("healthy"):
+        dbg = data.get("shellDebug") or {}
+        extra = f" {s.d}(shell-debug: {dbg.get('errors', 0)} err, {dbg.get('warnings', 0)} warn){s.z}" if dbg else ""
+        return f"{s.g}✓ healthy{s.z} — Hyprland, Lua, Quickshell IPC, monitors, and user units clean{extra}"
+    lines = [f"{s.r}✗ {len(data.get('issues') or [])} issue(s):{s.z}"]
+    lines.extend(f"  • {issue}" for issue in (data.get("issues") or []))
+    return "\n".join(lines)
+
+
+def _print_result(cmd: str, data: Any, as_json: bool) -> None:
+    if as_json:
+        print(json.dumps(data, indent=2))
+        return
+    s = Style()
+    if cmd == "state" and isinstance(data, dict):
+        print(_fmt_state(data, s))
+    elif cmd == "health" and isinstance(data, dict):
+        print(_fmt_health(data, s))
+    else:
+        print(json.dumps(data, indent=2))
+
+
+USAGE = """usage: hal [-j|--json] <command> [args...]
+
+HAL — unified CLI & MCP server for your Hyprland + Quickshell desktop.
+
+Inspection:
+  state                         Full live snapshot (shell + Hyprland)
+  health                        Compositor, Lua, Quickshell, monitors & systemd check
+  events [--count N]            Stream Hyprland socket2 events as NDJSON
+  eval <lua>                    Evaluate Lua inside Hyprland
+
+Shell & Modes:
+  panel [status|open|close|toggle] [name] [mode]
+  mode <status|focus|dnd|nightlight|awake|battery-care|timer|record|dictation> [action] [value]
+  audio [status|vol|mute|mic|mic-mute|call-mute|stream-volume|stream-mute|sink|source|media] ...
+  brightness [status|set <pct>|step <±N>]
+  notif [list|dismiss <id>|dismiss-app <app>|activate <id>|invoke <id> <act>|clear]
+  look [status|themes|theme <name>|wallpapers|wallpaper <val>|set <k=v>|reset <k>]
+  net [status|wifi|bt|dns|tailscale|vpn] ...
+  prefs [list|get|set|reset|hidden-apps|hide-app|unhide-app] ...
+  weather [status|refresh]
+
+Hyprland & Utilities:
+  window [list|active|focus|close|float|fullscreen|move|resize] ...
+  workspace [list|focus|step|special] ...
+  monitor [list|layout|dpms|reload] ...
+  capture [screen|region|ocr] [--geom 'X,Y WxH'] [--monitor M] [--output P] [--lang L] [--clipboard]
+  clipboard [list [N]|get [id]|copy <text>|wipe]
+  power <lock|screensaver|suspend|logout|reboot|poweroff> [--confirm]
+
+Agents:
+  mcp                           Run stdio MCP server (10 domain tools + hal://state, hal://health)
+"""
+
+
+def _extract_flags(argv: list[str]) -> tuple[list[str], bool, bool, dict[str, str]]:
+    pos: list[str] = []
+    as_json = False
+    confirm = False
+    opts: dict[str, str] = {}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in {"-j", "--json"}:
+            as_json = True
+        elif a == "--confirm":
+            confirm = True
+        elif a == "--clipboard":
+            opts["clipboard"] = "1"
+        elif a in {"--geom", "--monitor", "--output", "--lang", "--count"} and i + 1 < len(argv):
+            opts[a[2:]] = argv[i + 1]
+            i += 1
+        elif a.startswith(("--geom=", "--monitor=", "--output=", "--lang=", "--count=")):
+            k, v = a[2:].split("=", 1)
+            opts[k] = v
+        else:
+            pos.append(a)
+        i += 1
+    return pos, as_json, confirm, opts
+
+
+def main(argv: list[str]) -> int:
+    if any(a in {"-h", "--help"} for a in argv):
+        print(USAGE, end="")
+        return 0
+    if argv == ["--version"] or argv == ["-V"]:
+        print(f"hal {VERSION}")
+        return 0
+
+    pos, as_json, confirm, opts = _extract_flags(argv)
+    cmd = pos[0].lower() if pos else "state"
+    rest = pos[1:]
+
+    def arg(idx: int, default: str = "") -> str:
+        return rest[idx] if idx < len(rest) else default
+
+    try:
+        if cmd == "mcp":
+            run_mcp_stdio()
+            return 0
+        if cmd == "events":
+            op_events(int(opts.get("count") or "0"))
+            return 0
+        if cmd == "state":
+            res: Any = op_state()
+        elif cmd == "health":
+            res = op_health()
+        elif cmd == "panel":
+            res = op_panel(arg(0, "status"), arg(1), arg(2))
+        elif cmd == "mode":
+            res = op_mode(arg(0, "status"), arg(1, "status"), arg(2))
+        elif cmd in {"focus", "dnd", "nightlight", "awake", "timer"}:
+            res = op_mode(cmd, arg(0, "status"), arg(1))
+        elif cmd == "audio":
+            if arg(0) == "stream" and len(rest) >= 3:
+                act = "stream-volume" if rest[2] in {"vol", "volume"} else "stream-mute"
+                res = op_audio(act, rest[1], arg(3))
+            else:
+                res = op_audio(arg(0, "status"), arg(1), arg(2))
+        elif cmd == "brightness":
+            act = arg(0, "status")
+            if act.lstrip("+-").isdigit():
+                res = op_brightness("step" if act[0] in "+-" else "set", act)
+            else:
+                res = op_brightness(act, arg(1))
+        elif cmd in {"notif", "notifications"}:
+            res = op_notif(arg(0, "list"), arg(1), arg(2))
+        elif cmd == "window":
+            res = op_window(arg(0, "list"), arg(1), arg(2), arg(3))
+        elif cmd == "workspace":
+            res = op_workspace(arg(0, "list"), arg(1), arg(2))
+        elif cmd == "monitor":
+            res = op_monitor(arg(0, "list"), arg(1), arg(2))
+        elif cmd == "look":
+            res = op_look(arg(0, "status"), arg(1))
+        elif cmd == "net":
+            res = op_net(arg(0, "status"), arg(1, "status"), arg(2))
+        elif cmd == "capture":
+            res = op_capture(
+                arg(0, "screen"),
+                geom=opts.get("geom"),
+                monitor=opts.get("monitor"),
+                output=opts.get("output"),
+                lang=opts.get("lang"),
+                to_clipboard="clipboard" in opts,
+            )
+        elif cmd == "clipboard":
+            res = op_clipboard(arg(0, "list"), " ".join(rest[1:]) if arg(0) == "copy" else arg(1))
+        elif cmd == "prefs":
+            res = op_prefs(arg(0, "list"), arg(1), arg(2))
+        elif cmd == "weather":
+            res = op_weather(arg(0, "status"))
+        elif cmd == "power":
+            if not rest:
+                raise HalError("power requires action: lock|screensaver|suspend|logout|reboot|poweroff", code=2)
+            res = op_power(rest[0], confirm=confirm)
+        elif cmd == "lock":
+            res = op_power("lock")
+        elif cmd == "eval":
+            if not rest:
+                raise HalError("eval requires a Lua expression", code=2)
+            res = {"output": hypr_eval(" ".join(rest))}
+        else:
+            raise HalError(f"unknown command: {cmd} (run 'hal --help')", code=2)
+
+        _print_result(cmd, res, as_json)
+        if cmd == "health" and isinstance(res, dict) and not res.get("healthy"):
+            return 1
+        return 0
+    except HalError as exc:
+        if as_json:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+        else:
+            print(f"hal: {exc}", file=sys.stderr)
+        return exc.code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

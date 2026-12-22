@@ -799,5 +799,54 @@ class TestAudioDevices(unittest.TestCase):
         self.assertEqual(self.ad.classify_icon(webcam_src, is_sink=False, uac_types=set()), "webcam")
 
 
+class TestHal(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.hal = load_module("hal_unit", BIN_DIR / "hal")
+
+    def test_monitors_valid_catches_overlaps_and_gaps(self):
+        a = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
+        b = {"name": "DP-6", "x": 1920, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
+        overlap = {"name": "DP-6", "x": 100, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
+        gap = {"name": "DP-6", "x": 2200, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
+        parked = {"name": "eDP-1", "x": -20000, "y": -20000, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
+        self.assertTrue(self.hal._monitors_valid([a, b])["valid"])
+        self.assertFalse(self.hal._monitors_valid([a, overlap])["valid"])
+        self.assertFalse(self.hal._monitors_valid([a, gap])["valid"])
+        self.assertTrue(self.hal._monitors_valid([parked, b])["valid"])
+
+    def test_power_destructive_requires_confirm(self):
+        with self.assertRaises(self.hal.HalError) as ctx:
+            self.hal.op_power("reboot", confirm=False)
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("--confirm", str(ctx.exception))
+
+    def test_extract_flags_and_mcp_protocol(self):
+        pos, as_json, confirm, opts = self.hal._extract_flags(
+            ["--json", "capture", "ocr", "--geom", "0,0 100x50", "--lang=pol+eng", "--clipboard", "--confirm"]
+        )
+        self.assertEqual(pos, ["capture", "ocr"])
+        self.assertTrue(as_json)
+        self.assertTrue(confirm)
+        self.assertEqual(opts, {"geom": "0,0 100x50", "lang": "pol+eng", "clipboard": "1"})
+
+        init = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
+        self.assertEqual(init["result"]["serverInfo"]["name"], "hal")
+        tools = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        names = {t["name"] for t in tools["result"]["tools"]}
+        self.assertEqual(
+            names,
+            {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_audio", "hal_notifications", "hal_system", "hal_capture"},
+        )
+        res_list = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
+        self.assertEqual({r["uri"] for r in res_list["result"]["resources"]}, {"hal://state", "hal://health"})
+        # Destructive power action via MCP returns isError=True without confirm=true.
+        denied = self.hal._mcp_handle_message(
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_system", "arguments": {"subsystem": "power", "action": "poweroff"}}}
+        )
+        self.assertTrue(denied["result"]["isError"])
+        self.assertIn("I'm sorry", denied["result"]["content"][0]["text"])
+
+
 if __name__ == "__main__":
     unittest.main()
