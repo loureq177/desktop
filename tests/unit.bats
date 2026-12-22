@@ -400,3 +400,40 @@ EOF
     unique_tokens=$(sort -u "$rundir/tokens.log" | wc -l)
     [[ "$unique_tokens" -eq 3 ]] || fail "expected 3 distinct overlay tokens, got $unique_tokens"
 }
+
+@test "dictation pauses only playing MPRIS players on start, resumes them on stop, and uses 4s silence default" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local log="$BATS_TEST_TMPDIR/playerctl.log"
+    mkdir -p "$fakebin" "$rundir"
+
+    cat >"$fakebin/playerctl" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "-a" ]]; then
+    printf 'spotify\tPlaying\n'
+    printf 'chromium.instance42\tPaused\n'
+    printf 'playerctld\tPlaying\n'
+    exit 0
+fi
+printf '%s\n' "$*" >>"$PLAYERCTL_LOG"
+EOF
+    chmod +x "$fakebin/playerctl"
+
+    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" PLAYERCTL_LOG="$log" \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/bin/dictation"
+            printf "SILENCE=%s\n" "$SILENCE"
+            pause_media
+            printf "PAUSED_FILE=%s\n" "$(cat "$PAUSED_MEDIA")"
+            resume_media
+            [[ ! -e "$PAUSED_MEDIA" ]] && echo "CLEAN=yes"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"SILENCE=4"* ]] || fail "expected SILENCE=4 default:" "$output"
+    [[ "$output" == *"PAUSED_FILE=spotify"* ]] || fail "expected only spotify paused:" "$output"
+    [[ "$output" == *"CLEAN=yes"* ]] || fail "expected paused file cleaned after resume:" "$output"
+    local actions
+    actions=$(cat "$log")
+    [[ "$actions" == $'-p spotify pause\n-p spotify play' ]] || fail "unexpected playerctl calls:" "$actions"
+}

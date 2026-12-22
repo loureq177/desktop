@@ -12,12 +12,14 @@ esac
 RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 PID_FILE="$RUN_DIR/dictation.pid"
 STATE_FILE="$RUN_DIR/dictation"
+BANDS_FILE="$RUN_DIR/dictation_bands"
 AUDIO_RAW="$RUN_DIR/dictation_raw.wav"
 AUDIO_CLEAN="$RUN_DIR/dictation_clean.wav"
 UNMUTED="$RUN_DIR/dictation_unmuted"
+PAUSED_MEDIA="$RUN_DIR/dictation_paused_media"
 CANCELLED="$RUN_DIR/dictation_cancelled"
 # Quiet this long ends a recording: typed after speech, dropped if nothing was said.
-SILENCE="${DICTATION_SILENCE:-10}"
+SILENCE="${DICTATION_SILENCE:-4}"
 MODEL="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/parakeet-tdt-0.6b-v3-onnx"
 # The model stays loaded in it between recordings; next to the script, through stow's links.
 SERVER="$(cd "$(dirname "$0")" && pwd)/../lib/dotfiles/dictation-model.py"
@@ -35,11 +37,44 @@ esc_cancels() {
 }
 
 # Before the lock: a transcription under way holds it, and drops its text on seeing this.
-if [[ "${1:-}" == "cancel" ]]; then
-    : >"$CANCELLED"
-fi
+run_dictation() {
+    if [[ "${1:-}" == "cancel" ]]; then
+        : >"$CANCELLED"
+    fi
 
-single_instance dictation
+    single_instance dictation
+
+    if [[ "${1:-}" == "cancel" ]]; then
+        cancel
+    elif [[ "${1:-}" == "stop" || -f "$PID_FILE" ]]; then
+        stop
+    else
+        start
+    fi
+}
+
+# Pause any playing MPRIS players while dictating, remembering exact instances to resume after.
+pause_media() {
+    rm -f "$PAUSED_MEDIA"
+    command -v playerctl >/dev/null 2>&1 || return 0
+    local player status
+    while IFS=$'\t' read -r player status; do
+        [[ "$status" == "Playing" && -n "$player" && "$player" != "playerctld" ]] || continue
+        if playerctl -p "$player" pause 200>&- >/dev/null 2>&1; then
+            printf '%s\n' "$player" >>"$PAUSED_MEDIA"
+        fi
+    done < <(playerctl -a --format $'{{playerInstance}}\t{{status}}' status 200>&- 2>/dev/null || true)
+}
+
+resume_media() {
+    [[ -f "$PAUSED_MEDIA" ]] || return 0
+    local player
+    while IFS= read -r player; do
+        [[ -n "$player" ]] || continue
+        playerctl -p "$player" play 200>&- >/dev/null 2>&1 || true
+    done <"$PAUSED_MEDIA"
+    rm -f "$PAUSED_MEDIA"
+}
 
 end_recording() {
     if [[ -f "$PID_FILE" ]]; then
@@ -55,16 +90,18 @@ end_recording() {
         fi
     fi
     mic_restore "$UNMUTED"
+    resume_media
+    rm -f "$BANDS_FILE"
 }
 
 cancel() {
     end_recording
-    rm -f "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$CANCELLED"
+    rm -f "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$BANDS_FILE" "$CANCELLED"
     esc_cancels false
 }
 
 stop() {
-    trap 'rm -f "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$CANCELLED"; esc_cancels false' EXIT
+    trap 'rm -f "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$BANDS_FILE" "$CANCELLED"; esc_cancels false' EXIT
     end_recording
 
     if [[ ! -f "$AUDIO_RAW" ]] || [[ $(stat -c%s "$AUDIO_RAW" 2>/dev/null || echo 0) -lt 8000 ]]; then
@@ -101,8 +138,9 @@ start() {
             "onnx-asr or the speech model is missing: install.sh installs them" 200>&- 2>/dev/null || true
         exit 1
     fi
+    pause_media
     mic_unmute "$UNMUTED"
-    rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN" "$CANCELLED"
+    rm -f "$PID_FILE" "$AUDIO_RAW" "$AUDIO_CLEAN" "$BANDS_FILE" "$CANCELLED"
     echo recording >"$STATE_FILE"
     pw-record --rate 16000 --channels 1 "$AUDIO_RAW" 200>&- >/dev/null 2>&1 &
     local pid=$!
@@ -114,10 +152,6 @@ start() {
     setsid -f "$(asr_python)" -I "$SERVER" serve 200>&- </dev/null >/dev/null 2>&1 || true
 }
 
-if [[ "${1:-}" == "cancel" ]]; then
-    cancel
-elif [[ "${1:-}" == "stop" || -f "$PID_FILE" ]]; then
-    stop
-else
-    start
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    run_dictation "${1:-}"
 fi

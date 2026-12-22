@@ -958,6 +958,8 @@ class TestHal(unittest.TestCase):
         self.assertEqual(self.hal._resolve_command("ws"), "workspace")
         self.assertEqual(self.hal._resolve_command("bri"), "brightness")
         self.assertEqual(self.hal._resolve_command("k"), "keys")
+        self.assertEqual(self.hal._resolve_command("r"), "reload")
+        self.assertIn("Usage: hal reload", self.hal._render_cmd_help("reload", self.hal.Style("never")))
         audio_help = self.hal._render_cmd_help("audio", self.hal.Style("never"))
         self.assertIn("Usage: hal audio", audio_help)
         self.assertIn("Aliases: a", audio_help)
@@ -965,6 +967,119 @@ class TestHal(unittest.TestCase):
         # Committed zsh completion stays in sync with `hal completions zsh`.
         comp_file = REPO / "home/.local/share/zsh/completions/_hal"
         self.assertEqual(comp_file.read_text(), self.hal.ZSH_COMPLETION)
+
+
+class TestPowerProfile(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.pp = load_module("power_profile", REPO / "home/.local/lib/dotfiles/power-profile.py")
+
+    def test_parse_list_orders_profiles_and_detects_degraded(self):
+        sample = (
+            "  performance:\n"
+            "    CpuDriver: amd_pstate\n"
+            "    Degraded: lap-detected\n\n"
+            "* balanced:\n"
+            "    CpuDriver: amd_pstate\n\n"
+            "  power-saver:\n"
+            "    CpuDriver: amd_pstate\n"
+        )
+        profiles, active, degraded = self.pp.parse_list(sample)
+        self.assertEqual(profiles, ["power-saver", "balanced", "performance"])
+        self.assertEqual(active, "balanced")
+        self.assertEqual(degraded, {"performance": "lap-detected"})
+
+    def test_cycle_skips_performance_when_rejected_by_rc_on_battery(self):
+        state = {"active": "balanced"}
+        calls = []
+
+        def fake_run(args):
+            calls.append(args)
+            if args == ["powerprofilesctl", "list"]:
+                return 0, "  performance:\n* balanced:\n  power-saver:\n", ""
+            if args == ["powerprofilesctl", "get"]:
+                return 0, state["active"] + "\n", ""
+            if args == ["powerprofilesctl", "set", "performance"]:
+                return 1, "", "Operation not supported on battery"
+            if args[:2] == ["powerprofilesctl", "set"]:
+                state["active"] = args[2]
+                return 0, "", ""
+            raise AssertionError(f"unexpected call {args}")
+
+        rc, res = self.pp.cycle_profile(run=fake_run, sleep=lambda _: None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(res["active"], "power-saver")
+        # Next cycle from power-saver returns to balanced.
+        rc2, res2 = self.pp.cycle_profile(run=fake_run, sleep=lambda _: None)
+        self.assertEqual(rc2, 0)
+        self.assertEqual(res2["active"], "balanced")
+
+    def test_cycle_skips_performance_when_firmware_silently_reverts(self):
+        state = {"active": "balanced"}
+
+        def fake_run(args):
+            if args == ["powerprofilesctl", "list"]:
+                return 0, "  performance:\n* balanced:\n  power-saver:\n", ""
+            if args == ["powerprofilesctl", "get"]:
+                return 0, state["active"] + "\n", ""
+            if args == ["powerprofilesctl", "set", "performance"]:
+                # Firmware accepts command with rc=0 but immediately reverts to balanced.
+                return 0, "", ""
+            if args[:2] == ["powerprofilesctl", "set"]:
+                state["active"] = args[2]
+                return 0, "", ""
+            raise AssertionError(f"unexpected call {args}")
+
+        rc, res = self.pp.cycle_profile(run=fake_run, sleep=lambda _: None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(res["active"], "power-saver")
+
+    def test_cycle_includes_performance_when_plugged_in(self):
+        state = {"active": "balanced"}
+
+        def fake_run(args):
+            if args == ["powerprofilesctl", "list"]:
+                return 0, "  performance:\n* balanced:\n  power-saver:\n", ""
+            if args == ["powerprofilesctl", "get"]:
+                return 0, state["active"] + "\n", ""
+            if args[:2] == ["powerprofilesctl", "set"]:
+                state["active"] = args[2]
+                return 0, "", ""
+            raise AssertionError(f"unexpected call {args}")
+
+        rc1, r1 = self.pp.cycle_profile(run=fake_run, sleep=lambda _: None)
+        rc2, r2 = self.pp.cycle_profile(run=fake_run, sleep=lambda _: None)
+        rc3, r3 = self.pp.cycle_profile(run=fake_run, sleep=lambda _: None)
+        self.assertEqual((rc1, r1["active"]), (0, "performance"))
+        self.assertEqual((rc2, r2["active"]), (0, "power-saver"))
+        self.assertEqual((rc3, r3["active"]), (0, "balanced"))
+
+
+class TestDictationSpectrum(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dm = load_module("dictation_model", REPO / "home/.local/lib/dotfiles/dictation-model.py")
+
+    def test_spectrum_bands_distinguishes_silence_low_and_high_voice_frequencies(self):
+        import math
+
+        rate = self.dm.SAMPLE_RATE
+        n = self.dm.SPECTRUM_WINDOW
+        silent = [0] * n
+        self.assertEqual(self.dm.spectrum_bands(silent), [0.0] * len(self.dm.BAND_FREQS))
+
+        low = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        low_bands = self.dm.spectrum_bands(low)
+        self.assertEqual(len(low_bands), 13)
+        self.assertEqual(low_bands.index(max(low_bands)), 2)  # 270 Hz band
+        self.assertGreater(low_bands[2], 0.5)
+        self.assertLess(low_bands[10], 0.2)
+
+        high = [int(14000 * math.sin(2 * math.pi * 3350 * i / rate)) for i in range(n)]
+        high_bands = self.dm.spectrum_bands(high)
+        self.assertEqual(high_bands.index(max(high_bands)), 10)  # 3350 Hz band
+        self.assertGreater(high_bands[10], 0.5)
+        self.assertLess(high_bands[2], 0.2)
 
 
 if __name__ == "__main__":
