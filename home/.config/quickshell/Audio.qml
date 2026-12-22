@@ -49,7 +49,13 @@ Singleton {
 	}
 
 	onPlayingChanged: syncOutputLevel()
-	onMutedChanged: syncOutputLevel()
+	onMutedChanged: {
+		if (muted) {
+			silenceHold.stop();
+			sinkAudible = false;
+		}
+		syncOutputLevel();
+	}
 
 	// A key pressed past 0 or 100: the OSD bounces that way.
 	signal atLimit(int direction)
@@ -165,10 +171,17 @@ Singleton {
 			qualifiedStreamIds = pruned;
 	}
 
+	// True when the stream's MPRIS player represents real media (playing or has a track title),
+	// not an idle browser MPRIS stub that only advertises canPlay=true.
+	function hasActiveMpris(node: var): bool {
+		var p = mprisFor(node);
+		return !!p && (p.isPlaying || String(p.trackTitle || "").trim() !== "");
+	}
+
 	// Qualified playback client streams: explicit media/game/call roles, active MPRIS players,
 	// voice-call apps capturing the mic, or unlabeled streams that proved sustained audible output.
 	readonly property var streams: (root.rawStreams ?? []).filter(n =>
-		AudioModel.isQualifiedStream(n, root.mprisFor(n) !== null, root.micAppKeys, root.qualifiedStreamIds)
+		AudioModel.isQualifiedStream(n, root.hasActiveMpris(n), root.micAppKeys, root.qualifiedStreamIds)
 	).sort((a, b) => streamTitle(a).localeCompare(streamTitle(b)) || a.id - b.id)
 
 	// Unlabeled non-MPRIS streams currently linked Active to a real sink; monitored briefly so
@@ -183,7 +196,7 @@ Singleton {
 			n.ready
 			&& activeIds[n.id]
 			&& !(n.audio?.muted ?? false)
-			&& !AudioModel.isQualifiedStream(n, root.mprisFor(n) !== null, root.micAppKeys, root.qualifiedStreamIds)
+			&& !AudioModel.isQualifiedStream(n, root.hasActiveMpris(n), root.micAppKeys, root.qualifiedStreamIds)
 		);
 	}
 
@@ -236,7 +249,7 @@ Singleton {
 		return linkActiveStreams.filter(n => {
 			var p = mprisFor(n);
 			if (root.muted)
-				return p ? p.isPlaying : true;
+				return p ? p.isPlaying : false;
 			if (root.sinkAudible) {
 				if (p && !p.isPlaying && anyMprisPlaying && streamPeers(n).length === 1)
 					return false;
@@ -523,7 +536,7 @@ Singleton {
 			readonly property Timer qualifyTimer: Timer {
 				interval: AudioModel.QUALIFY_MS
 				onTriggered: {
-					if (cand.streamId >= 0)
+					if (cand.streamId >= 0 && cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD)
 						root.markStreamQualified(cand.streamId);
 				}
 			}
@@ -566,12 +579,12 @@ Singleton {
 	}
 
 	onLinkActiveStreamsChanged: {
-		if (linkActiveStreams.length > 0) {
-			sinkAudible = true;
-			silenceHold.restart();
-		} else {
+		if (linkActiveStreams.length === 0 || root.muted) {
 			silenceHold.stop();
 			sinkAudible = false;
+		} else if (sinkPeak.peak > 0.002) {
+			sinkAudible = true;
+			silenceHold.restart();
 		}
 	}
 

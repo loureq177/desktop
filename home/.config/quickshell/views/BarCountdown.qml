@@ -14,6 +14,7 @@ Rectangle {
 	property color tone: Theme.accentBlue
 	property string overrideText: ""
 	property bool armed: false
+	property bool barBottom: false
 	readonly property bool hovered: area.containsMouse
 	readonly property bool last: secondsLeft <= 60
 	// Moves once a minute, as the text does.
@@ -98,7 +99,11 @@ Rectangle {
 
 	MouseArea {
 		id: area
-		anchors.fill: parent
+		anchors {
+			fill: parent
+			topMargin: root.barBottom ? 0 : -Theme.barMarginY
+			bottomMargin: root.barBottom ? -Theme.barMarginY : 0
+		}
 		hoverEnabled: true
 		cursorShape: Qt.PointingHandCursor
 		acceptedButtons: Qt.LeftButton | Qt.RightButton

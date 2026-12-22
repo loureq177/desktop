@@ -296,6 +296,8 @@ PanelWindow {
 		property bool shown: true
 		property int iconDay: 0
 		property int inset: 7
+		property bool edgeLeft: false
+		property bool edgeRight: false
 		// Optional hover hint shown beside the special icons.
 		property string hoverHint: ""
 		readonly property bool hovered: pillArea.containsMouse
@@ -374,7 +376,13 @@ PanelWindow {
 
 		MouseArea {
 			id: pillArea
-			anchors.fill: parent
+			anchors {
+				fill: parent
+				topMargin: bar.bottom ? 0 : -Theme.barMarginY
+				bottomMargin: bar.bottom ? -Theme.barMarginY : 0
+				leftMargin: pill.edgeLeft ? -Theme.barMarginX : 0
+				rightMargin: pill.edgeRight ? -Theme.barMarginX : 0
+			}
 			enabled: pill.interactive
 			hoverEnabled: true
 			cursorShape: Qt.PointingHandCursor
@@ -592,6 +600,7 @@ PanelWindow {
 
 			Pill {
 				shown: Prefs.values.barLauncher
+				edgeLeft: true
 				icon: "search"
 				textColor: isActive ? Theme.accentBlue : Theme.textMain
 				isActive: Panels.active === "launcher"
@@ -613,6 +622,7 @@ PanelWindow {
 
 					delegate: Item {
 						id: wsButton
+						required property int index
 						required property int modelData
 						readonly property bool active: bar.activeWorkspaceId === modelData
 						readonly property bool wanted: workspaceDots.values.includes(modelData)
@@ -651,7 +661,12 @@ PanelWindow {
 
 						MouseArea {
 							id: wsArea
-							anchors.fill: parent
+							anchors {
+								fill: parent
+								topMargin: bar.bottom ? 0 : -Theme.barMarginY
+								bottomMargin: bar.bottom ? -Theme.barMarginY : 0
+								leftMargin: !Prefs.values.barLauncher && wsButton.index === 0 ? -Theme.barMarginX : 0
+							}
 							hoverEnabled: true
 							cursorShape: Qt.PointingHandCursor
 							onPressed: wsPress.restart()
@@ -674,6 +689,7 @@ PanelWindow {
 					readonly property bool high: System.memoryPercent > 70
 
 					shown: high || Hypr.specials.includes("activity")
+					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces
 					interactive: Prefs.findSpecial("activity") !== null
 					icon: "memory-stick"
 					value: high ? System.memoryPercent + "%" : ""
@@ -750,10 +766,11 @@ PanelWindow {
 			id: timerStopConfirm
 		}
 
-		// The timer's time left, as the OSD draws a level; the OSD takes its place for the moment.
+		// The timer's time left, as the OSD draws a level; the OSD or dictation takes its place.
 		// Click twice (or right-click) to stop the timer.
 		BarCountdown {
-			wanted: Modes.timerLeft > 0 && Panels.osdScreen !== bar.screenName
+			wanted: Modes.timerLeft > 0 && Modes.dictation === "" && Panels.osdScreen !== bar.screenName
+			barBottom: bar.bottom
 			secondsLeft: Modes.timerLeft
 			total: Modes.timerEnd - Modes.timerStart
 			icon: "timer"
@@ -767,16 +784,133 @@ PanelWindow {
 			onRightClicked: Commands.script("timer stop")
 		}
 
-		// Focus that ends on its own counts down there too, while the timer is off.
+		// Focus that ends on its own counts down there too, while the timer & dictation are off.
 		// Click opens Focus controls; right-click turns Focus off.
 		BarCountdown {
-			wanted: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Panels.osdScreen !== bar.screenName
+			wanted: Modes.focusLeft > 0 && Modes.timerLeft === 0 && Modes.dictation === "" && Panels.osdScreen !== bar.screenName
+			barBottom: bar.bottom
 			secondsLeft: Modes.focusLeft
 			total: (Modes.focusUntil - Modes.focusFrom) / 1000
 			icon: "bell-off"
 			tone: Theme.warning
 			onActivated: Panels.toggle("actions", "focus")
 			onRightClicked: Modes.focus = false
+		}
+
+		// Centered dictation voice spectrum: 13 real speech-frequency bands (low fundamental/vowels
+		// at center, upper formants and consonants radiating outward) while recording; orbiting
+		// dots while transcribing. Wider than audioPill so live speech reads clearly at a glance.
+		Pill {
+			id: dictationPill
+			readonly property bool listening: Modes.dictation === "recording"
+			// Interleaved 13-band mapping: distinct real frequency bin per bar, bass/F1 centered.
+			readonly property var bandOrder: [12, 10, 8, 6, 4, 2, 0, 1, 3, 5, 7, 9, 11]
+			readonly property var fallbackShape: [0.22, 0.34, 0.48, 0.64, 0.80, 0.92, 1.0, 0.90, 0.78, 0.62, 0.46, 0.32, 0.20]
+
+			anchors.centerIn: parent
+			shown: Modes.dictation !== "" && Panels.osdScreen !== bar.screenName
+			custom: true
+			inset: 14
+			textColor: listening ? Theme.critical : Theme.textMain
+			tone: listening ? Theme.critical : Theme.accentBlue
+			isActive: true
+			interactive: listening
+			onActivated: Commands.script("dictation stop")
+			onRightClicked: Commands.script("dictation cancel")
+
+			Item {
+				anchors.verticalCenter: parent.verticalCenter
+				implicitWidth: listeningWave.visible ? listeningWave.implicitWidth : writing.implicitWidth
+				implicitHeight: 16
+
+				Row {
+					id: listeningWave
+					anchors.centerIn: parent
+					height: 16
+					visible: dictationPill.listening
+					spacing: 3
+
+					Repeater {
+						model: 13
+
+						Rectangle {
+							required property int index
+							readonly property int bandIdx: dictationPill.bandOrder[index]
+							readonly property real bandVal: bandIdx < Modes.dictationBands.length
+								? Modes.dictationBands[bandIdx]
+								: Audio.micLevel * dictationPill.fallbackShape[index]
+
+							anchors.verticalCenter: parent.verticalCenter
+							width: 3
+							height: Math.max(3, Math.min(16, 3 + 13 * bandVal))
+							radius: 1.5
+							color: dictationPill.textColor
+
+							Behavior on height {
+								NumberAnimation { duration: 60; easing.type: Easing.OutCubic }
+							}
+						}
+					}
+				}
+
+				// Writing it out: the dots slide onto a ring and orbit with a tail, blue to purple.
+				Item {
+					id: writing
+					property real t: 0
+					property real into: 0
+					readonly property color start: Theme.critical
+					readonly property color blue: Theme.accentBlue
+					readonly property color purple: Theme.accentPurple
+
+					function mix(a, b, k) {
+						return Qt.rgba(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, 1);
+					}
+
+					anchors.fill: parent
+					implicitWidth: 22
+					visible: !dictationPill.listening && Modes.dictation !== ""
+
+					NumberAnimation on into {
+						running: writing.visible
+						from: 0
+						to: 1
+						duration: 170
+						easing.type: Easing.OutCubic
+					}
+
+					// 40.8 s: a whole number of turns (0.85 s) and of colour sweeps (2.4 s).
+					NumberAnimation on t {
+						running: writing.visible
+						from: 0
+						to: 40.8
+						duration: 40800
+						loops: Animation.Infinite
+					}
+
+					Repeater {
+						model: 12
+
+						Rectangle {
+							required property int index
+							readonly property int dot: index % 3
+							readonly property int tail: Math.floor(index / 3)
+							readonly property real e: writing.into
+							readonly property real a: 2 * Math.PI * (writing.t / 0.85 - tail * 0.035 + dot / 3) - Math.PI / 2
+							readonly property real sweep: 0.5 - 0.5 * Math.cos(2 * Math.PI * (dot / 3 + writing.t / 2.4))
+
+							x: writing.width / 2 + (1 - e) * (dot - 1) * 7 + e * 5 * Math.cos(a) - width / 2
+							y: writing.height / 2 + e * 5 * Math.sin(a) - height / 2
+							z: -tail
+							width: tail === 0 ? 3.6 : 3.2 - tail * 0.5
+							height: width
+							radius: width / 2
+							visible: tail === 0 || e >= 0.6
+							opacity: tail === 0 ? 1 : 0.45 - tail * 0.1
+							color: writing.mix(writing.start, writing.mix(writing.blue, writing.purple, sweep), e)
+						}
+					}
+				}
+			}
 		}
 
 		// What comes and goes stands first: the row grows to the left, so the rest stays put.
@@ -820,111 +954,6 @@ PanelWindow {
 					MonoIcon {
 						source: trayPill.modelData ? trayPill.modelData.icon : ""
 						colored: trayPill.hovered || trayPill.modelData?.status === Status.NeedsAttention
-					}
-				}
-			}
-
-			Pill {
-				id: dictationPill
-				readonly property bool listening: Modes.dictation === "recording"
-
-				// Listening in red, a click stops it; then writing it out, until the text is typed.
-				shown: Modes.dictation !== ""
-				custom: true
-				textColor: listening ? Theme.critical : Theme.textMain
-				tone: listening ? Theme.critical : Theme.accentBlue
-				isActive: true
-				interactive: listening
-				onActivated: Commands.script("dictation stop")
-
-				Item {
-					anchors.verticalCenter: parent.verticalCenter
-					implicitWidth: listeningDots.visible ? listeningDots.implicitWidth : writing.implicitWidth
-					implicitHeight: 16
-
-					// Listening: three dots that stretch with the voice, the middle one most, each a
-					// moment after the last; dots again in a quiet room.
-					Row {
-						id: listeningDots
-						anchors.verticalCenter: parent.verticalCenter
-						visible: dictationPill.listening
-						spacing: 3
-
-						Repeater {
-							model: 3
-
-							Rectangle {
-								required property int index
-
-								anchors.verticalCenter: parent.verticalCenter
-								width: 4
-								height: 4 + (index === 1 ? 10 : 6) * Audio.micLevel
-								radius: 2
-								color: dictationPill.textColor
-
-								Behavior on height {
-									NumberAnimation { duration: 60 + 40 * index; easing.type: Easing.OutCubic }
-								}
-							}
-						}
-					}
-
-					// Writing it out: the dots slide onto a ring and orbit with a tail, blue to purple.
-					Item {
-						id: writing
-						property real t: 0
-						property real into: 0
-						readonly property color start: Theme.critical
-						readonly property color blue: Theme.accentBlue
-						readonly property color purple: Theme.accentPurple
-
-						function mix(a, b, k) {
-							return Qt.rgba(a.r + (b.r - a.r) * k, a.g + (b.g - a.g) * k, a.b + (b.b - a.b) * k, 1);
-						}
-
-						anchors.fill: parent
-						implicitWidth: 18
-						visible: !dictationPill.listening && Modes.dictation !== ""
-
-						NumberAnimation on into {
-							running: writing.visible
-							from: 0
-							to: 1
-							duration: 170
-							easing.type: Easing.OutCubic
-						}
-
-						// 40.8 s: a whole number of turns (0.85 s) and of colour sweeps (2.4 s).
-						NumberAnimation on t {
-							running: writing.visible
-							from: 0
-							to: 40.8
-							duration: 40800
-							loops: Animation.Infinite
-						}
-
-						Repeater {
-							model: 12
-
-							Rectangle {
-								required property int index
-								readonly property int dot: index % 3
-								readonly property int tail: Math.floor(index / 3)
-								readonly property real e: writing.into
-								readonly property real a: 2 * Math.PI * (writing.t / 0.85 - tail * 0.035 + dot / 3) - Math.PI / 2
-								readonly property real sweep: 0.5 - 0.5 * Math.cos(2 * Math.PI * (dot / 3 + writing.t / 2.4))
-
-								x: writing.width / 2 + (1 - e) * (dot - 1) * 7 + e * 5 * Math.cos(a) - width / 2
-								y: writing.height / 2 + e * 5 * Math.sin(a) - height / 2
-								z: -tail
-								width: tail === 0 ? 3.6 : 3.2 - tail * 0.5
-								height: width
-								radius: width / 2
-								visible: tail === 0 || e >= 0.6
-								opacity: tail === 0 ? 1 : 0.45 - tail * 0.1
-								color: writing.mix(writing.start, writing.mix(writing.blue, writing.purple, sweep), e)
-							}
-						}
 					}
 				}
 			}
@@ -1005,6 +1034,10 @@ PanelWindow {
 				readonly property bool soundOpen: Panels.active === "actions" && Panels.mode === "sound"
 				readonly property int extraSources: Math.max(0, Audio.playingStreams.length - Audio.playingIcons.length)
 				property real idlePhase: 0
+				property real smoothLevel: Audio.outputLevel
+				Behavior on smoothLevel {
+					NumberAnimation { duration: 75; easing.type: Easing.OutCubic }
+				}
 
 				shown: Prefs.values.barAudio && Audio.playing
 				custom: true
@@ -1079,9 +1112,10 @@ PanelWindow {
 						color: audioPill.textColor
 					}
 
-					// Wider 5-bar reactive green equalizer.
+					// Wider 5-bar reactive green equalizer inside fixed 15px height so Lit's FBO stays steady.
 					Row {
 						anchors.verticalCenter: parent.verticalCenter
+						height: 15
 						visible: !Audio.muted
 						spacing: 2.2
 
@@ -1093,19 +1127,16 @@ PanelWindow {
 								readonly property var shape: [0.55, 0.88, 1.0, 0.84, 0.58]
 								readonly property real env: shape[index]
 								readonly property real breath: 0.5 + 0.5 * Math.sin(audioPill.idlePhase + index * 1.15)
-								readonly property real baseH: 3 + env * 3
-								readonly property real reach: 4 + env * 6
-								readonly property real energy: Math.max(breath * 0.34, Audio.outputLevel * (0.68 + 0.32 * breath) * env)
+								readonly property real baseH: 3 + env * 2.5
+								readonly property real reach: 3.5 + env * 5
+								readonly property real energy: Math.max(breath * 0.34, audioPill.smoothLevel * (0.68 + 0.32 * breath) * env)
 
 								anchors.verticalCenter: parent.verticalCenter
 								width: 2.8
-								height: Math.round((baseH + reach * energy) * 2) / 2
+								height: Math.max(3, Math.min(14, baseH + reach * energy))
 								radius: 1.4
 								color: audioPill.textColor
 
-								Behavior on height {
-									NumberAnimation { duration: 65 + 22 * index; easing.type: Easing.OutCubic }
-								}
 								Behavior on color {
 									ColorAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic }
 								}
@@ -1258,6 +1289,7 @@ PanelWindow {
 				property int seen: 0
 
 				custom: true
+				edgeRight: true
 				// Room for the dot on the right, the same on the left: the text stays centred.
 				inset: 14
 				isActive: Panels.active === "notifications"

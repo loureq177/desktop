@@ -8,7 +8,8 @@ var IGNORED_ROLES = {
 	event: true,
 	notification: true,
 	alert: true,
-	test: true
+	test: true,
+	accessibility: true
 };
 
 var MEDIA_ROLES = {
@@ -18,11 +19,11 @@ var MEDIA_ROLES = {
 	game: true,
 	communication: true,
 	phone: true,
-	production: true,
-	stream: true
+	production: true
 };
 
 var IGNORED_NAME_RE = /^(pw-play|canberra|libcanberra|quickshell|record_mix|paplay|aplay|speech-dispatcher|spd-say|espeak|orca)|loopback/i;
+var IGNORED_MEDIA_NAME_RE = /^(notification|alert|event|bell|chime|ding|ring|sound[- ]?effect|ui[- ]?sound|system[- ]?sound)\b/i;
 var MIC_IGNORED_RE = /^pw-record$|^quickshell|loopback/i;
 
 // Per-stream cube-root peak threshold (~-78 dB linear) to ignore silent WebAudio contexts and
@@ -46,7 +47,10 @@ function isHardIgnored(node) {
 	var app = String(props["application.name"] || "");
 	var bin = String(props["application.process.binary"] || "");
 	var role = String(props["media.role"] || "").toLowerCase();
+	var mediaName = String(props["media.name"] || "").trim();
 	if (IGNORED_ROLES[role])
+		return true;
+	if (mediaName !== "" && IGNORED_MEDIA_NAME_RE.test(mediaName))
 		return true;
 	return IGNORED_NAME_RE.test(name) || IGNORED_NAME_RE.test(app) || IGNORED_NAME_RE.test(bin);
 }

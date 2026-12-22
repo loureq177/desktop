@@ -153,6 +153,15 @@ Singleton {
 	}
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
+	// 13 live voice-frequency band magnitudes (0..1) streamed by dictation-model.py while recording.
+	readonly property var dictationBands: {
+		if (dictation !== "recording" || !dictationBandsMarker.loaded || dictationBandsMarker.state === "")
+			return [];
+		return dictationBandsMarker.state.split(/\s+/).map(v => {
+			var n = Number(v);
+			return isFinite(n) ? Math.max(0, Math.min(1, n)) : 0;
+		});
+	}
 	property int screencasts: 0
 	// A screenshot is a capture too, over in a moment: a share is one that lasts a second.
 	// Hyprland ends and restarts a share whose screen stands still: a gap under half a second is none.
@@ -497,6 +506,7 @@ Singleton {
 		}
 	}
 	Marker { id: dictationMarker; path: root.runDir + "/dictation" }
+	Marker { id: dictationBandsMarker; path: root.runDir + "/dictation_bands" }
 	Marker { id: batteryCareMarker; path: root.runDir + "/battery_care" }
 	Marker { id: debugMarker; path: root.runDir + "/shell_debug" }
 	Marker { id: debugSummaryMarker; path: root.debugStateDir + "/summary.json" }

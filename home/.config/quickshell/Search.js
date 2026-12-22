@@ -97,10 +97,14 @@ function _tokenWordScore(words, t, allowTwoCharSubstr) {
 			s = 2;
 		else if (maxDist > 0) {
 			var headOk = w[0] === t[0] || (w.length > 1 && w[0] === t[1] && w[1] === t[0]);
-			if (headOk) {
+			var cp = _commonPrefix(t, w);
+			// Prefix edit-distance against a longer word requires sharing >=2 leading chars (or
+			// initial transposition) so "smile" matches "smiling" without matching "silence".
+			var prefixOk = w.length <= t.length || cp >= 2 || (w.length > 1 && w[0] === t[1] && w[1] === t[0]);
+			if (headOk && prefixOk) {
 				var d = _prefixEditDist(t, w, maxDist);
 				if (d <= maxDist)
-					s = 2 + d + (1 - _commonPrefix(t, w) / t.length) * 0.9;
+					s = 2 + d + (1 - cp / t.length) * 0.9;
 			}
 		}
 		if (s !== -1 && (best === -1 || s < best)) {
@@ -168,14 +172,18 @@ function matchScore(fields, q) {
 
 // Emoji keyword search: exact word (0), prefix (1), substring >=3 chars (2), Damerau-Levenshtein
 // prefix distance (3+ with common-prefix tie-break: "smile"->"smiling", "smiel"->"smile", "write"->"writing").
+// Folds accents/diacritics and searches every token across the full description.
 function emojiScore(keywords, q) {
-	var ql = (q || "").toLowerCase().trim();
+	var ql = _fold(q).trim();
 	if (ql === "")
 		return 0;
-	var words = String(keywords || "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w !== "");
+	var hay = _fold(keywords);
+	var words = hay.split(/[^a-z0-9]+/).filter(w => w !== "");
 	if (words.length === 0)
 		return -1;
-	var tokens = ql.split(/\s+/);
+	var tokens = ql.split(/[^a-z0-9]+/).filter(t => t !== "");
+	if (tokens.length === 0)
+		return -1;
 	var total = 0;
 	for (var i = 0; i < tokens.length; i++) {
 		var s = _tokenWordScore(words, tokens[i], false);

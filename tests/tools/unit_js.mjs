@@ -74,6 +74,30 @@ test("Search.emojiScore matches exact, prefix, Damerau-Levenshtein typos/inflect
 	// Unicode diacritic folding works across Latin locales (German, French, Polish).
 	assert.equal(Search.fieldScore("Überblick", "uber"), 0);
 	assert.equal(Search.fieldScore("Łódź", "lodz"), 0);
+	assert.equal(Search.emojiScore("flag: São Tomé & Príncipe", "sao tome"), 0);
+	// "smile" does not false-match unrelated longer words like "silence".
+	assert.equal(Search.emojiScore("shushing face silence shushing_face quiet", "smile"), -1);
+});
+
+test("Search.emojiScore full-text description search over emojis.json for 'haha' and 'smile'", () => {
+	const emojis = JSON.parse(fs.readFileSync(path.join(qs, "emojis.json"), "utf8"));
+
+	const hahaHits = new Set(emojis.filter((it) => Search.emojiScore(it.k, "haha") !== -1).map((it) => it.e));
+	const hahaInDesc = emojis.filter((it) => String(it.k || "").toLowerCase().includes("haha")).map((it) => it.e);
+	assert.ok(hahaInDesc.length >= 5, "expected multiple laughing emojis with 'haha' in description");
+	for (const e of hahaInDesc)
+		assert.ok(hahaHits.has(e), `emoji ${e} has 'haha' in description but was missed`);
+	for (const e of ["😃", "😄", "😆", "😂", "🤣"])
+		assert.ok(hahaHits.has(e), `expected laughing emoji ${e} in 'haha' results`);
+
+	const smileHits = new Set(emojis.filter((it) => Search.emojiScore(it.k, "smile") !== -1).map((it) => it.e));
+	const smileInDesc = emojis.filter((it) => /\bsmil(e|ey|ing)/i.test(String(it.k || ""))).map((it) => it.e);
+	assert.ok(smileInDesc.length >= 15, "expected smiling emojis in emojis.json");
+	for (const e of smileInDesc)
+		assert.ok(smileHits.has(e), `emoji ${e} has smile/smiling in description but was missed`);
+	for (const e of ["😀", "😃", "😄", "😊", "🙂", "😁", "😅", "😸"])
+		assert.ok(smileHits.has(e), `expected smiling emoji ${e} in 'smile' results`);
+	assert.ok(!smileHits.has("🤫"), "shushing/silence emoji should not match 'smile'");
 });
 
 test("Search.rank preserves stable ordering and tie-breakers", () => {
@@ -517,6 +541,11 @@ test("AudioModel hard-ignores non-playback nodes, system/event roles, and loopba
 	assert.equal(AudioModel.isHardIgnored(mkStream(4, "ping", { "media.role": "event" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(5, "warn", { "media.role": "alert" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(6, "spk", { "media.role": "test" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(61, "acc", { "media.role": "accessibility" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(62, "app-chime", { "media.name": "Notification sound" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(63, "app-bell", { "media.name": "Bell" })), true);
+	assert.equal(AudioModel.isHardIgnored(mkStream(64, "generic-stream", { "media.role": "stream" })), false);
+	assert.equal(AudioModel.hasIntrinsicMediaRole(mkStream(64, "generic-stream", { "media.role": "stream" })), false);
 	assert.equal(AudioModel.isHardIgnored(mkStream(7, "pw-play", { "application.name": "pw-play" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(8, "quickshell-peak", { "application.process.binary": "quickshell" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(9, "obs-loopback", {})), true);
