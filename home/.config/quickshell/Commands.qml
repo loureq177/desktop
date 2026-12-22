@@ -78,7 +78,25 @@ Singleton {
 		closeDelay.restart();
 	}
 
-	// Checks logind sleep block inhibitors before locking: when free, locks opaque immediately
+	// Wait for LockScreen's lock-in animation (0.78 * animNormal) to settle before entering sleep.
+	Timer {
+		id: suspendDelay
+		interval: Math.round(Theme.animNormal * 0.78) + 40
+		onTriggered: {
+			if (Panels.locked)
+				Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
+		}
+	}
+
+	Connections {
+		target: Panels
+		function onLockedChanged() {
+			if (!Panels.locked)
+				suspendDelay.stop();
+		}
+	}
+
+	// Checks logind sleep block inhibitors before locking: when free, plays the lock animation
 	// and runs plain `systemctl suspend` (passwordless via polkit); when blocked, tries `-i`
 	// (if a polkit rule allows it) and otherwise stays unlocked and notifies which app blocks sleep.
 	CommandRunner {
@@ -97,8 +115,12 @@ Singleton {
 				} catch (e) {}
 			}
 			if (blockers.length === 0) {
-				Panels.lockScreen(true);
-				Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
+				if (Panels.locked) {
+					Quickshell.execDetached(["systemctl", "suspend", "--no-ask-password"]);
+				} else {
+					Panels.lockScreen(false);
+					suspendDelay.restart();
+				}
 				return;
 			}
 			suspendForce.blockers = blockers;

@@ -360,9 +360,16 @@ SelectList {
 						}
 					}
 
+					Press {
+						id: tilePress
+						target: tile
+						depth: 0.94
+					}
+
 					MouseArea {
 						anchors.fill: parent
 						cursorShape: Qt.PointingHandCursor
+						onPressed: tilePress.restart()
 						onClicked: {
 							list.currentIndex = row.index;
 							list.tileIndex = tile.index;

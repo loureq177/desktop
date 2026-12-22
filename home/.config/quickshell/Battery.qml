@@ -101,7 +101,8 @@ Singleton {
 		printErrors: false
 		onLoaded: {
 			var m = String(this.path).match(/\/power_supply\/([^\/]+)\/type$/);
-			if (this.text().trim() === "Mains" && m) {
+			var kind = this.text().trim();
+			if ((kind === "Mains" || kind.startsWith("USB")) && m) {
 				chargerFile.path = "/sys/class/power_supply/" + m[1] + "/online";
 				chargerFile.reload();
 			}

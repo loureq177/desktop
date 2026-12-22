@@ -454,26 +454,35 @@ PanelWindow {
 		id: trayMenu
 	}
 
-	// One shared tooltip popup for system, Bluetooth, and tray pills (instead of 3 PopupWindows per monitor).
+	// One shared tooltip popup for bar modules and tray pills.
 	property Item trayHovered: null
 	property Item lastTipTarget: system
 	property string lastTipText: ""
 	readonly property Item activeTipTarget: trayHovered && !trayMenu.visible ? trayHovered
+		: launcherPill.hovered && Prefs.values.barLauncher && Panels.active !== "launcher" ? launcherPill
 		: recPill.hovered && Modes.recording && !(Panels.active === "actions" && Panels.mode === "record") ? recPill
+		: callPill.hovered && Modes.inCall ? callPill
 		: audioPill.hovered && Audio.playing && !(Panels.active === "actions" && Panels.mode === "sound") ? audioPill
+		: weatherPill.hovered && Weather.current !== null && Prefs.values.weather && Panels.active !== "weather" ? weatherPill
 		: awakePill.hovered && Modes.awake ? awakePill
 		: debugPill.hovered && Modes.debug ? debugPill
 		: btPill.hovered && System.btConnected.length > 0 && Panels.active !== "actions" ? btPill
-		: system.hovered && Battery.present && Panels.active !== "actions" ? system
+		: system.hovered && Panels.active !== "actions" ? system
 		: null
-	readonly property string activeTipText: activeTipTarget === recPill
+	readonly property string activeTipText: activeTipTarget === launcherPill
+		? (Keybinds.chordFor("Essential: Launcher") ? "Launcher · " + Keybinds.prose(Keybinds.chordFor("Essential: Launcher")) : "Launcher")
+		: activeTipTarget === recPill
 		? "Recording · click for controls · right-click to stop"
+		: activeTipTarget === callPill
+		? [Audio.micInUse ? (Audio.inputMuted ? "Mic muted · click to unmute" : "Mic active · click to mute") : "", Modes.camera ? "Camera active" : "", Modes.sharing ? "Screen shared" : ""].filter(t => t !== "").join("\n")
 		: activeTipTarget === audioPill
 		? Audio.playingStreams.map(n => {
 			var title = Audio.streamTitle(n);
 			var sub = Audio.streamSubtitle(n);
 			return sub !== "" ? title + " · " + sub : title;
 		}).concat(Audio.muted ? ["Muted"] : []).join("\n")
+		: activeTipTarget === weatherPill
+		? [Weather.location, Weather.current?.feelsLike ? "Feels like " + Weather.current.feelsLike : ""].filter(t => t !== "").join(" · ") || "Weather"
 		: activeTipTarget === awakePill
 		? "Keep awake · click to turn off"
 		: activeTipTarget === debugPill
@@ -484,7 +493,9 @@ PanelWindow {
 			return System.btName(d) + (pct >= 0 ? " · " + pct + "%" : "");
 		}).join("\n")
 		: activeTipTarget === system
-			? [Battery.summary, [Modes.awake ? "Keep awake" : "", Modes.batteryCare ? "Battery care" : ""].filter(t => t !== "").join(" · ")].filter(t => t !== "").join("\n")
+			? (Battery.present
+				? [Battery.summary, [Modes.awake ? "Keep awake" : "", Modes.batteryCare ? "Battery care" : ""].filter(t => t !== "").join(" · ")].filter(t => t !== "").join("\n")
+				: [System.wiredUp && !System.wifiUp ? "Ethernet" : System.wifi ? System.wifiStatus : (System.online ? "Ethernet" : "Disconnected"), Modes.awake ? "Keep awake" : ""].filter(t => t !== "").join(" · "))
 		: activeTipTarget === trayHovered && trayHovered?.modelData
 			? (trayHovered.modelData.tooltipTitle || trayHovered.modelData.title || trayHovered.modelData.id || "")
 		: ""
@@ -599,6 +610,7 @@ PanelWindow {
 			spacing: 6
 
 			Pill {
+				id: launcherPill
 				shown: Prefs.values.barLauncher
 				edgeLeft: true
 				icon: "search"
@@ -1177,6 +1189,7 @@ PanelWindow {
 			}
 
 			Pill {
+				id: weatherPill
 				shown: Weather.current !== null && Prefs.values.weather
 				icon: Weather.current?.icon ?? ""
 				value: Weather.current ? Weather.current.tempNum + "°" : ""

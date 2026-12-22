@@ -723,13 +723,10 @@ SubViewPage {
 				}
 			}
 
-			StyledText {
+			ErrorBanner {
 				visible: root.netError !== ""
 				Layout.fillWidth: true
-				text: root.netError
-				font.pixelSize: Theme.fontSizeTiny
-				color: Theme.critical
-				wrapMode: Text.Wrap
+				message: root.netError
 			}
 		}
 	}
@@ -819,12 +816,10 @@ SubViewPage {
 			}
 		}
 
-		StyledText {
+		ErrorBanner {
 			visible: devices.errorMessage !== ""
 			Layout.fillWidth: true
-			text: devices.errorMessage
-			font.pixelSize: Theme.fontSizeTiny
-			color: Theme.critical
+			message: devices.errorMessage
 		}
 	}
 
