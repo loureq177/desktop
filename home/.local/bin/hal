@@ -1341,7 +1341,7 @@ COMMANDS: list[dict[str, Any]] = [
     {
         "name": "mode",
         "aliases": [],
-        "summary": "Control desktop modes (focus, nightlight, awake, timer, record, debug)",
+        "summary": "Control desktop modes (focus, nightlight, awake, battery-care, timer, record, dictation, debug)",
         "usage": "hal mode <DOMAIN> [ACTION] [VALUE]",
         "actions": [
             ("status", "Show all active modes"),
@@ -1680,6 +1680,16 @@ ALIAS_MAP["bluetooth"] = "net"
 MODE_SHORTHANDS = {"focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation"}
 
 
+def _command_entries() -> list[tuple[str, str]]:
+    """Every name the CLI accepts for completion, in display order."""
+    entries = [(c["name"], c["summary"]) for c in COMMANDS]
+    entries.append(("help", "Show help for a specific command"))
+    for m in sorted(MODE_SHORTHANDS):
+        entries.append((m, f"Shorthand for mode {m}"))
+    entries.append(("lock", "Shorthand for power lock"))
+    return entries
+
+
 def _colorize_usage(text: str, s: Style) -> str:
     if not s.on:
         return text
@@ -1775,6 +1785,19 @@ def _render_cmd_help(cmd_name: str, s: Style) -> str:
             pad = " " * max(2, col - len(ex))
             lines.append(f"  {s.lit}{ex}{s.z}{pad}{s.d}# {desc}{s.z}")
     return "\n".join(lines) + "\n"
+
+
+def _render_target_help(raw: str, s: Style) -> str | None:
+    target = _resolve_command(raw)
+    if target in COMMAND_BY_NAME:
+        return _render_cmd_help(target, s)
+    if target in MODE_SHORTHANDS:
+        return _render_cmd_help("mode", s)
+    if target == "lock":
+        return _render_cmd_help("power", s)
+    if target == "help":
+        return _render_main_help(s)
+    return None
 
 
 def _render_list(s: Style) -> str:
@@ -2256,7 +2279,7 @@ def _complete_topic(topic: str) -> list[str]:
 
     try:
         if topic == "commands":
-            return [f"{c['name']}:{c['summary']}" for c in COMMANDS]
+            return [f"{esc(name)}:{esc(desc)}" for name, desc in _command_entries()]
         if topic == "panels":
             return [
                 "launcher:App launcher, clipboard, emoji, keys & settings",
@@ -2350,7 +2373,7 @@ def _complete_topic(topic: str) -> list[str]:
     return []
 
 
-ZSH_COMPLETION = r"""#compdef hal
+_ZSH_COMPLETION_TEMPLATE = r"""#compdef hal
 # Zsh completion for hal — Hyprland + Quickshell desktop CLI & MCP server.
 
 _hal_dyn() {
@@ -2370,42 +2393,7 @@ _hal() {
     '(-h --help)'{-h,--help}'[Print help]'
   )
   commands=(
-    'state:Show full live snapshot of shell & Hyprland'
-    'health:Check Hyprland, Lua, Quickshell IPC, monitors & systemd'
-    'panel:Open, close, toggle, or inspect Quickshell panels'
-    'mode:Control desktop modes (focus, nightlight, awake, timer, record, debug)'
-    'audio:Master/mic volume, per-app streams, output & input devices'
-    'media:Control MPRIS media playback (play, pause, next, prev, seek)'
-    'brightness:Get or set display backlight level'
-    'window:List, focus, move, float, pin, swap, resize, or close windows'
-    'workspace:Switch workspaces, step left/right, and manage specials'
-    'monitor:Inspect monitors, check layout validity, toggle DPMS, reload'
-    'notif:Read, dismiss, activate, invoke, or clear notifications'
-    'look:Switch themes, accents, wallpapers, and ui.toml tokens'
-    'net:Manage Wi-Fi, Bluetooth, DNS, Tailscale, and VPN'
-    'capture:Non-blocking screenshot (screen, window, region) & OCR'
-    'clipboard:Inspect, decode, copy, or wipe clipboard history'
-    'keys:Search Hyprland and shell keyboard shortcuts'
-    'cmd:List or execute Quickshell launcher commands'
-    'app:List/launch desktop applications and default app roles'
-    'debug:Track, inspect, scan, or clear runtime shell/system errors'
-    'prefs:Read, modify, or reset Quickshell preferences'
-    'weather:Show or refresh local weather forecast'
-    'cloud:List, mount, or remove rclone cloud drives'
-    'sys:System info, pending updates, battery details & reloads'
-    'reload:Reload HAL (Quickshell), Hyprland, or both'
-    'power:Lock, screensaver, suspend, logout, reboot, or poweroff'
-    'events:Stream live Hyprland socket2 events as NDJSON'
-    'eval:Evaluate a Lua expression inside running Hyprland'
-    'completions:Print shell completion script (zsh)'
-    'mcp:Run stdio MCP server for AI agents'
-    'help:Show help for a specific command'
-    'focus:Shorthand for mode focus'
-    'dnd:Shorthand for mode dnd'
-    'nightlight:Shorthand for mode nightlight'
-    'awake:Shorthand for mode awake'
-    'timer:Shorthand for mode timer'
-    'lock:Shorthand for power lock'
+@@COMMANDS@@
   )
 
   # Strip leading global flags to find the active subcommand and relative position.
@@ -2490,6 +2478,18 @@ _hal() {
       ;;
     timer)
       (( ${#pos} == 1 )) && compadd status stop 5m 10m 15m 25m 45m 1h
+      ;;
+    record)
+      if (( ${#pos} == 1 )); then
+        compadd status start stop audio mic cam
+      elif (( ${#pos} == 2 )) && [[ "$sub" == audio || "$sub" == mic || "$sub" == cam ]]; then
+        compadd on off
+      fi
+      ;;
+    dictation)
+      (( ${#pos} == 1 )) && compadd status toggle stop cancel
+      ;;
+    lock)
       ;;
     audio)
       case ${#pos} in
@@ -2680,6 +2680,16 @@ _hal "$@"
 """
 
 
+def _zsh_quote(text: str) -> str:
+    return text.replace("'", "'\\''")
+
+
+ZSH_COMPLETION = _ZSH_COMPLETION_TEMPLATE.replace(
+    "@@COMMANDS@@",
+    "\n".join(f"    '{_zsh_quote(name)}:{_zsh_quote(desc)}'" for name, desc in _command_entries()),
+)
+
+
 # --- Argument parsing & CLI entry point -------------------------------------
 
 
@@ -2752,12 +2762,9 @@ def main(argv: list[str]) -> int:
     if want_help:
         s = Style(color_mode)
         if pos:
-            target = _resolve_command(pos[0])
-            if target in COMMAND_BY_NAME:
-                print(_render_cmd_help(target, s), end="")
-                return 0
-            if target in MODE_SHORTHANDS:
-                print(_render_cmd_help("mode", s), end="")
+            rendered = _render_target_help(pos[0], s)
+            if rendered is not None:
+                print(rendered, end="")
                 return 0
         print(_render_main_help(s), end="")
         return 0
@@ -2771,12 +2778,9 @@ def main(argv: list[str]) -> int:
         if not rest:
             print(_render_main_help(s), end="")
             return 0
-        target = _resolve_command(rest[0])
-        if target in COMMAND_BY_NAME:
-            print(_render_cmd_help(target, s), end="")
-            return 0
-        if target in MODE_SHORTHANDS:
-            print(_render_cmd_help("mode", s), end="")
+        rendered = _render_target_help(rest[0], s)
+        if rendered is not None:
+            print(rendered, end="")
             return 0
         s_err = Style(color_mode, stream=sys.stderr)
         print(f"{s_err.err}error:{s_err.z} unknown command '{rest[0]}'", file=sys.stderr)

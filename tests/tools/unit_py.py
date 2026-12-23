@@ -1109,6 +1109,35 @@ class TestHal(unittest.TestCase):
         comp_file = REPO / "home/.local/share/zsh/completions/_hal"
         self.assertEqual(comp_file.read_text(), self.hal.ZSH_COMPLETION)
 
+    def test_help_covers_shorthands_and_completion_lists_every_command(self):
+        import io
+
+        for argv in (["help", "lock"], ["--help", "lock"]):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(self.hal.main(argv), 0)
+            self.assertIn("Usage: hal power", buf.getvalue())
+
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(self.hal.main(["help", "help"]), 0)
+        self.assertIn("Commands:", buf.getvalue())
+
+        entries = self.hal._command_entries()
+        names = {name for name, _ in entries}
+        self.assertLessEqual(set(self.hal.MODE_SHORTHANDS), names)
+        self.assertLessEqual({c["name"] for c in self.hal.COMMANDS}, names)
+        self.assertTrue({"help", "lock"} <= names)
+        for name in names:
+            self.assertIn(f"    '{name}:", self.hal.ZSH_COMPLETION)
+        completed = self.hal._complete_topic("commands")
+        self.assertEqual([line.split(":", 1)[0] for line in completed], [n for n, _ in entries])
+
+        plain = self.hal.Style("never")
+        self.assertIn("Usage: hal mode", self.hal._render_target_help("battery-care", plain))
+        self.assertIn("Usage: hal mode", self.hal._render_target_help("record", plain))
+        self.assertIsNone(self.hal._render_target_help("nope", plain))
+
 
 class TestDictationWave(unittest.TestCase):
     @classmethod

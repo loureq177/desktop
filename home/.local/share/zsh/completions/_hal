@@ -21,7 +21,7 @@ _hal() {
     'state:Show full live snapshot of shell & Hyprland'
     'health:Check Hyprland, Lua, Quickshell IPC, monitors & systemd'
     'panel:Open, close, toggle, or inspect Quickshell panels'
-    'mode:Control desktop modes (focus, nightlight, awake, timer, record, debug)'
+    'mode:Control desktop modes (focus, nightlight, awake, battery-care, timer, record, dictation, debug)'
     'audio:Master/mic volume, per-app streams, output & input devices'
     'media:Control MPRIS media playback (play, pause, next, prev, seek)'
     'brightness:Get or set display backlight level'
@@ -46,12 +46,15 @@ _hal() {
     'events:Stream live Hyprland socket2 events as NDJSON'
     'eval:Evaluate a Lua expression inside running Hyprland'
     'completions:Print shell completion script (zsh)'
-    'mcp:Run stdio MCP server for AI agents'
+    'mcp:Run stdio MCP server for AI agents (10 tools + live resources)'
     'help:Show help for a specific command'
-    'focus:Shorthand for mode focus'
-    'dnd:Shorthand for mode dnd'
-    'nightlight:Shorthand for mode nightlight'
     'awake:Shorthand for mode awake'
+    'battery-care:Shorthand for mode battery-care'
+    'dictation:Shorthand for mode dictation'
+    'dnd:Shorthand for mode dnd'
+    'focus:Shorthand for mode focus'
+    'nightlight:Shorthand for mode nightlight'
+    'record:Shorthand for mode record'
     'timer:Shorthand for mode timer'
     'lock:Shorthand for power lock'
   )
@@ -138,6 +141,18 @@ _hal() {
       ;;
     timer)
       (( ${#pos} == 1 )) && compadd status stop 5m 10m 15m 25m 45m 1h
+      ;;
+    record)
+      if (( ${#pos} == 1 )); then
+        compadd status start stop audio mic cam
+      elif (( ${#pos} == 2 )) && [[ "$sub" == audio || "$sub" == mic || "$sub" == cam ]]; then
+        compadd on off
+      fi
+      ;;
+    dictation)
+      (( ${#pos} == 1 )) && compadd status toggle stop cancel
+      ;;
+    lock)
       ;;
     audio)
       case ${#pos} in
