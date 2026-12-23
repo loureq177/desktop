@@ -96,6 +96,16 @@ Singleton {
 		dispatch("function() require(\"hyprland.util\").focus_app(" + quote(appClass) + ", " + quote(titleHint || "") + ") end");
 	}
 
+	// The window of a playing media source: candidate window classes, title hints, PIDs and an
+	// optional special workspace are resolved in Hyprland's window list by util.focus_source.
+	function focusSource(classes: var, titles: var, pids: var, special): void {
+		dispatch("function() require(\"hyprland.util\").focus_source("
+			+ quote((classes || []).join("\n")) + ", "
+			+ quote((titles || []).join("\n")) + ", "
+			+ quote((pids || []).join(",")) + ", "
+			+ quote(special || "") + ") end");
+	}
+
 	// Moving the cursor to where it already is hands the pointer to whatever lies under it.
 	// follow_mouse 2 for that moment: the keyboard stays, a pointer at rest has chosen nothing.
 	function refreshPointer(): void {

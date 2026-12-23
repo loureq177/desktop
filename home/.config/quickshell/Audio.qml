@@ -318,26 +318,118 @@ Singleton {
 			toggleMute();
 	}
 
+	// Desktop entry describing a player/stream (StartupWMClass, Exec), used for class
+	// candidates and special-workspace matching. A player's declared desktopEntry wins.
+	function desktopEntryFor(player, node): var {
+		var props = node?.properties ?? ({});
+		var raw = [];
+		if (player?.desktopEntry)
+			raw.push(player.desktopEntry);
+		if (player?.identity)
+			raw.push(player.identity);
+		if (node) {
+			raw.push(streamTitle(node));
+			if (props["application.process.binary"])
+				raw.push(props["application.process.binary"]);
+		}
+		var apps = DesktopEntries.applications.values ?? [];
+		for (var i = 0; i < raw.length; i++) {
+			var key = String(raw[i] || "").trim().toLowerCase();
+			if (key.slice(-8) === ".desktop")
+				key = key.slice(0, -8);
+			if (key === "")
+				continue;
+			for (var j = 0; j < apps.length; j++) {
+				if (String(apps[j]?.id || "").toLowerCase() === key)
+					return apps[j];
+			}
+			for (var k = 0; k < apps.length; k++) {
+				var e = apps[k];
+				var id = String(e?.id || "").toLowerCase();
+				if (String(e?.startupClass || "").toLowerCase() === key
+					|| String(e?.name || "").toLowerCase() === key
+					|| id.endsWith("." + key))
+					return e;
+			}
+		}
+		return null;
+	}
+
+	// The playback stream currently belonging to `player`, if PipeWire exposes one.
+	function streamForPlayer(player): var {
+		if (!player)
+			return null;
+		var dbus = String(player.dbusName || "");
+		if (dbus === "")
+			return null;
+		var list = root.streams ?? [];
+		var fallback = null;
+		for (var i = 0; i < list.length; i++) {
+			var s = list[i];
+			var m = mprisFor(s);
+			if (m && String(m.dbusName || "") === dbus) {
+				if (isStreamPlaying(s))
+					return s;
+				if (!fallback)
+					fallback = s;
+			}
+		}
+		return fallback;
+	}
+
+	// Window class candidates, title hints and PIDs for a player/stream, plus the
+	// configured special workspace (if any) that owns it.
+	function sourceFor(node, player): var {
+		var props = node?.properties ?? ({});
+		var p = player ?? (node ? mprisFor(node) : null);
+		var entry = desktopEntryFor(p, node);
+		var app = node ? streamTitle(node) : "";
+		var info = {
+			appName: app,
+			streamTitle: app,
+			binary: String(props["application.process.binary"] || ""),
+			identity: String(p?.identity || ""),
+			desktopEntry: String(p?.desktopEntry || ""),
+			desktopId: String(entry?.id || ""),
+			entryId: String(entry?.id || ""),
+			entryName: String(entry?.name || ""),
+			startupClass: String(entry?.startupClass || ""),
+			execString: String(entry?.execString || ""),
+		};
+		info.tokens = AudioModel.sourceTokens(info);
+		var sp = (Prefs.specials ?? []).find(s => AudioModel.specialMatches(s, info)) ?? null;
+		return {
+			special: sp,
+			classes: info.tokens,
+			titles: AudioModel.sourceTitleHints(p?.trackTitle ?? "", props),
+			pids: AudioModel.sourcePids(p?.dbusName ?? "", props),
+		};
+	}
+
+	function focusResolved(src: var): void {
+		if (!src)
+			return;
+		var special = String(src.special?.name || "");
+		if (special !== "")
+			Hypr.showSpecial(special);
+		Hypr.focusSource(src.classes, src.titles, src.pids, special);
+	}
+
+	// Focus the window (or special workspace) playing `node`: title hint first, then
+	// MPRIS/desktop-entry class candidates and PipeWire/MPRIS PIDs.
 	function focusStream(node: var): void {
 		if (!node)
 			return;
-		var props = node.properties ?? ({});
-		var bin = String(props["application.process.binary"] || "");
-		var app = streamTitle(node);
-		var sp = Prefs.specials.find(s => {
-			var n = String(s.name || "").toLowerCase();
-			var t = String(s.title || "").toLowerCase();
-			var p = String(s.player || "").toLowerCase();
-			var a = app.toLowerCase();
-			var b = bin.toLowerCase();
-			return (p !== "" && (a.includes(p) || b.includes(p)))
-				|| (t !== "" && t === a)
-				|| (n !== "" && (a === n || b === n));
-		});
-		if (sp)
-			Hypr.showSpecial(sp.name);
-		else
-			Hypr.focusApp(bin !== "" ? bin : app, streamSubtitle(node));
+		focusResolved(sourceFor(node, mprisFor(node)));
+	}
+
+	// Focus the selected MPRIS player's window/special, with its live stream metadata
+	// when available so browser windows/tabs resolve by title and PID too.
+	function focusPlayer(player: var): void {
+		if (!player)
+			return;
+		var node = streamForPlayer(player);
+		focusResolved(sourceFor(node, player));
 	}
 
 	function streamTitle(node: var): string {

@@ -609,6 +609,79 @@ test("AudioModel filters real output sink links and prunes departed qualified ID
 	same(AudioModel.pruneQualifiedIds({ 202: true }, []), {});
 });
 
+test("AudioModel derives source class tokens, title hints, and PIDs from MPRIS, desktop entries, and PipeWire", () => {
+	// Native app whose identity, desktop entry, and binary all agree produce one class token.
+	same(AudioModel.sourceTokens({
+		identity: "Ardia", desktopEntry: "ardia", startupClass: "ardia", binary: "ardia", appName: "Ardia", execString: "/usr/bin/ardia %U",
+	}), ["ardia"]);
+
+	// Flatpak Exec resolves the app id and command; generic trailing `.Client` is not a class token.
+	same(AudioModel.sourceTokens({
+		identity: "Spotify",
+		desktopEntry: "com.spotify.Client",
+		desktopId: "com.spotify.Client",
+		startupClass: "spotify",
+		execString: "/usr/bin/flatpak run --branch=stable --arch=x86_64 --command=spotify --file-forwarding com.spotify.Client @@u %U @@",
+	}), ["spotify", "com.spotify.client"]);
+	same(AudioModel.sourceTokens({
+		desktopEntry: "org.mozilla.firefox",
+		execString: "/usr/bin/flatpak run --branch=stable org.mozilla.firefox",
+	}), ["org.mozilla.firefox", "firefox"]);
+
+	// Exec skips env assignments and wrapper commands, keeping the actual binary.
+	const chrome = AudioModel.sourceTokens({
+		appName: "Google Chrome", binary: "chrome", execString: "env BAMF_DESKTOP_FILE_HINT=x /usr/bin/google-chrome-stable %U",
+	});
+	assert.ok(chrome.includes("chrome"));
+	assert.ok(chrome.includes("google-chrome-stable"));
+	assert.ok(!chrome.includes("env"));
+
+	// Track title beats generic PipeWire media names; generic/2-char names are skipped.
+	same(AudioModel.sourceTitleHints("Qwen 4 35B vs Claude Opus: Free Local AI Tested", { "media.name": "Playback" }), [
+		"Qwen 4 35B vs Claude Opus: Free Local AI Tested",
+	]);
+	same(AudioModel.sourceTitleHints("", { "media.name": "Playback" }), []);
+	same(AudioModel.sourceTitleHints("", { "media.name": "ALSA plug-in [mpv]" }), []);
+	same(AudioModel.sourceTitleHints("NDA", undefined), ["NDA"]);
+	same(AudioModel.sourceTitleHints("x", { "media.name": "Song\nName" }), ["Song Name"]);
+
+	// PIDs come from PipeWire and Chromium's `.instance<PID>` MPRIS dbus suffix.
+	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.chromium.instance538285", { "application.process.id": "542169" }), ["542169", "538285"]);
+	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.spotify", {}), []);
+	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.spotify.instance0", { "application.process.id": "abc" }), []);
+	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.foo.instance123_bus", { "application.process.id": "123" }), ["123"]);
+});
+
+test("AudioModel.specialMatches maps sources to configured specials without hardcoded names", () => {
+	const spotify = {
+		identity: "Spotify", desktopEntry: "spotify", desktopId: "com.spotify.client", entryId: "com.spotify.client", entryName: "spotify",
+		appName: "Spotify", binary: "spotify", streamTitle: "Spotify", tokens: ["spotify", "com.spotify.client"],
+	};
+	const ardia = {
+		identity: "Ardia", desktopEntry: "ardia", desktopId: "ardia", entryId: "ardia", entryName: "ardia",
+		appName: "Ardia", binary: "ardia", streamTitle: "Ardia", tokens: ["ardia"],
+	};
+	const music = { name: "music", app: "Spotify", title: "Music", player: "spotify", desktop: "com.spotify.Client" };
+	const messages = { name: "messages", app: "WhatsApp", title: "Messages" };
+
+	assert.equal(AudioModel.specialMatches(music, spotify), true);
+	assert.equal(AudioModel.specialMatches(messages, spotify), false);
+	// Browser streams match neither the music player nor the WhatsApp webapp special.
+	assert.equal(AudioModel.specialMatches(music, ardia), false);
+	assert.equal(AudioModel.specialMatches(messages, ardia), false);
+
+	// A webapp stream named after its PWA matches the app special.
+	assert.equal(AudioModel.specialMatches(messages, { tokens: ["whatsapp"], appName: "WhatsApp", streamTitle: "WhatsApp", binary: "" }), true);
+
+	// Explicit desktop id disagreement prevents an identity-only match.
+	const mismatched = Object.assign({}, spotify, { desktopEntry: "other", desktopId: "other.app", entryId: "other.app", tokens: ["other"] });
+	assert.equal(AudioModel.specialMatches(music, mismatched), false);
+
+	// Specials without structured ids match only exact name/title fallbacks.
+	assert.equal(AudioModel.specialMatches({ name: "mpv", title: "Video" }, { appName: "mpv", streamTitle: "mpv", binary: "mpv", tokens: ["mpv"] }), true);
+	assert.equal(AudioModel.specialMatches({ name: "mpv" }, { appName: "other", streamTitle: "other", binary: "other", tokens: ["other"] }), false);
+});
+
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
 	// Laptop on battery: skips performance (matches hardware Fn+Q).
 	const onBat = SettingsModel.powerProfileOrder(true, true, false, false);

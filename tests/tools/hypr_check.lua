@@ -879,6 +879,83 @@ do
 	end
 end
 
+-- 8b. util.focus_source resolves a media/app source by title, class, PID, and special workspace.
+do
+	local orig_get_windows = _G.hl.get_windows
+	local orig_get_layers = _G.hl.get_layers
+	local orig_dispatch = _G.hl.dispatch
+	local focused = nil
+	_G.hl.get_layers = function() return {} end
+	_G.hl.dispatch = function(cmd)
+		if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
+			focused = cmd.args[1].window
+		end
+	end
+
+	local ws_norm = { id = 4, name = "4", special = false }
+	local ws_special = { id = -99, name = "special:music", special = true }
+	local windows = {
+		{ address = "0xa3", class = "chrome-web.whatsapp.com__-Default", initial_class = "", title = "WhatsApp", pid = 538285, mapped = true, workspace = ws_norm, focus_history_id = 0 },
+		{ address = "0xa1", class = "chrome-youtube.com__-Default", initial_class = "", title = "Docs - YouTube", pid = 538285, mapped = true, workspace = ws_norm, focus_history_id = 1 },
+		{ address = "0xa2", class = "chrome-youtube.com__-Default", initial_class = "", title = "Qwen 4 35B vs Claude Opus: Free Local AI Tested - YouTube", pid = 538285, mapped = true, workspace = ws_norm, focus_history_id = 2 },
+		{ address = "0xa4", class = "spotify", initial_class = "", title = "Spotify Premium", pid = 777, mapped = true, workspace = ws_special, focus_history_id = 5 },
+		{ address = "0xa5", class = "spotify", initial_class = "", title = "Spotify Premium", pid = 777, mapped = true, workspace = ws_norm, focus_history_id = 1 },
+	}
+	_G.hl.get_windows = function(opts)
+		if type(opts) ~= "table" or opts.mapped == nil then return windows end
+		local out = {}
+		for _, w in ipairs(windows) do
+			if w.mapped == opts.mapped then table.insert(out, w) end
+		end
+		return out
+	end
+
+	-- Same window class and PID: the track title picks the YouTube window, not another tab/window.
+	util.focus_source("chrome-youtube.com__-default\nchrome", "Qwen 4 35B vs Claude Opus: Free Local AI Tested\nPlayback", "538285,999999", "")
+	if focused ~= "address:0xa2" then
+		die("util.focus_source did not pick the title-matching browser window, got " .. tostring(focused))
+	end
+
+	-- Title-only fallback still resolves when no class/PID metadata is known.
+	focused = nil
+	util.focus_source("unknown-app", "Free Local AI Tested", "", "")
+	if focused ~= "address:0xa2" then
+		die("util.focus_source title-only fallback did not focus matching window, got " .. tostring(focused))
+	end
+
+	-- A configured special workspace outranks the normal-workspace recency preference.
+	focused = nil
+	util.focus_source("spotify", "", "777", "music")
+	if focused ~= "address:0xa4" then
+		die("util.focus_source did not prefer window on requested special workspace, got " .. tostring(focused))
+	end
+
+	-- Without a special target, the normal-workspace window is preferred over a special one.
+	focused = nil
+	util.focus_source("spotify", "", "777", "")
+	if focused ~= "address:0xa5" then
+		die("util.focus_source did not prefer normal workspace over special, got " .. tostring(focused))
+	end
+
+	-- PID match resolves a browser window whose class differs from candidate tokens; oldest wins ties.
+	focused = nil
+	util.focus_source("ardia", "", "538285", "")
+	if focused ~= "address:0xa3" then
+		die("util.focus_source PID match did not focus the expected browser window, got " .. tostring(focused))
+	end
+
+	-- No matching window leaves focus alone.
+	focused = nil
+	util.focus_source("absent-class", "absent title", "424242", "")
+	if focused ~= nil then
+		die("util.focus_source focused something for an absent source: " .. tostring(focused))
+	end
+
+	_G.hl.get_windows = orig_get_windows
+	_G.hl.get_layers = orig_get_layers
+	_G.hl.dispatch = orig_dispatch
+end
+
 -- Invariant 1: No duplicate keybinds (same submap + mods + key + flags).
 local findings, seen_binds = {}, {}
 local function norm_mods(m)

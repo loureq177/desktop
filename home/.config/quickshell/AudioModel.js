@@ -153,3 +153,178 @@ function pruneQualifiedIds(qualifiedIds, liveNodes) {
 	}
 	return changed ? next : null;
 }
+
+// --- Source window resolution -------------------------------------------------
+// Turn whatever MPRIS/PipeWire/desktop-entry metadata we have into stable Hyprland
+// window class candidates, track title hints, and PIDs. No machine-specific names.
+
+var GENERIC_MEDIA_NAME_RE = /^(playback|audio ?stream|audio-stream|stream|media|app|application|unknown|untitled|alsa plug-in.*)$/i;
+var GENERIC_ID_SUFFIX_RE = /^(client|app|application|desktop|launcher)$/;
+
+function tokenBase(raw) {
+	var s = String(raw == null ? "" : raw).trim().toLowerCase();
+	if (s === "")
+		return "";
+	if ((s.charAt(0) === '"' && s.charAt(s.length - 1) === '"') || (s.charAt(0) === "'" && s.charAt(s.length - 1) === "'"))
+		s = s.slice(1, -1).trim();
+	if (s.slice(-8) === ".desktop")
+		s = s.slice(0, -8);
+	var slash = s.lastIndexOf("/");
+	if (slash >= 0)
+		s = s.slice(slash + 1);
+	return s;
+}
+
+// Unique lowercase class-like tokens from MPRIS identity/desktopEntry, the resolved
+// desktop file (StartupWMClass/Exec), and the PipeWire stream properties.
+function sourceTokens(info) {
+	var out = [];
+	var seen = {};
+	function pushBase(s) {
+		if (s === "" || seen[s])
+			return;
+		seen[s] = true;
+		out.push(s);
+	}
+	function push(raw) {
+		pushBase(tokenBase(raw));
+	}
+	function pushId(raw) {
+		var s = tokenBase(raw);
+		if (s === "")
+			return;
+		pushBase(s);
+		if (s.indexOf(".") >= 0 && !/\s/.test(s)) {
+			var parts = s.split(".");
+			var last = parts[parts.length - 1];
+			if (last.length >= 3 && !GENERIC_ID_SUFFIX_RE.test(last))
+				pushBase(last);
+		}
+	}
+	var it = info || {};
+	push(it.startupClass);
+	push(it.binary);
+	push(it.appName);
+	pushId(it.desktopEntry);
+	pushId(it.desktopId);
+	push(it.identity);
+	var exec = String(it.execString || "").trim();
+	if (exec !== "") {
+		var parts = exec.split(/\s+/);
+		for (var i = 0; i < parts.length; i++) {
+			var part = parts[i].replace(/^["']|["']$/g, "");
+			if (part === "" || /^[A-Za-z_][A-Za-z0-9_]*=/.test(part))
+				continue;
+			var base = tokenBase(part);
+			if (base === "env")
+				continue;
+			if (base === "flatpak") {
+				for (var j = i + 1; j < parts.length; j++) {
+					var next = parts[j].replace(/^["']|["']$/g, "");
+					if (next === "run" || next.charAt(0) === "-")
+						continue;
+					pushId(next);
+					break;
+				}
+				break;
+			}
+			if (base !== "" && base.charAt(0) !== "-")
+				pushBase(base);
+			break;
+		}
+	}
+	return out;
+}
+
+// Track titles are the precise hint for choosing the right browser window/tab;
+// generic PipeWire media names (Playback, ALSA plug-in…) are skipped.
+function sourceTitleHints(trackTitle, props) {
+	var out = [];
+	var seen = {};
+	function push(raw) {
+		var s = String(raw == null ? "" : raw).replace(/[\r\n]+/g, " ").trim();
+		if (s.length < 3 || GENERIC_MEDIA_NAME_RE.test(s))
+			return;
+		var key = s.toLowerCase();
+		if (seen[key])
+			return;
+		seen[key] = true;
+		out.push(s);
+	}
+	push(trackTitle);
+	if (props)
+		push(props["media.name"]);
+	return out;
+}
+
+// PIDs from the stream (application.process.id) and Chromium-style MPRIS dbus names
+// (org.mpris.MediaPlayer2.<app>.instance<PID>).
+function sourcePids(dbusName, props) {
+	var out = [];
+	var seen = {};
+	function push(raw) {
+		var s = String(raw == null ? "" : raw).trim();
+		if (!/^\d+$/.test(s) || s === "0" || seen[s])
+			return;
+		seen[s] = true;
+		out.push(s);
+	}
+	if (props)
+		push(props["application.process.id"]);
+	var m = String(dbusName || "").match(/instance(\d+)(?:$|[._])/);
+	if (m)
+		push(m[1]);
+	return out;
+}
+
+// Whether a configured special workspace (`Prefs.specials` entry: player/desktop/app/name/title)
+// belongs to a media source. Structured player/desktop ids are authoritative; a plain app
+// special matches the app/stream name or resolved tokens (e.g. WhatsApp webapp).
+function specialMatches(special, info) {
+	if (!special || !info)
+		return false;
+	var tokens = info.tokens || [];
+	function low(raw) {
+		return tokenBase(raw);
+	}
+	var identity = low(info.identity);
+	var desktopEntry = low(info.desktopEntry);
+	var desktopId = low(info.desktopId);
+	var entryId = low(info.entryId);
+	var entryName = low(info.entryName);
+	var appName = low(info.appName);
+	var binary = low(info.binary);
+	var streamTitle = low(info.streamTitle);
+	var player = low(special.player);
+	var desktop = low(special.desktop);
+	var app = low(special.app);
+	var name = low(special.name);
+	var title = low(special.title);
+
+	if (player !== "") {
+		var playerHit = identity === player || desktopEntry === player || desktopId === player
+			|| tokens.indexOf(player) >= 0
+			|| (identity !== "" && identity.indexOf(player) >= 0)
+			|| (desktopEntry !== "" && desktopEntry.indexOf(player) >= 0);
+		if (!playerHit)
+			return false;
+	}
+	if (desktop !== "") {
+		var desktopHit = desktopEntry === desktop || desktopId === desktop || entryId === desktop;
+		if (!desktopHit)
+			return false;
+	}
+	if (player !== "" || desktop !== "")
+		return true;
+
+	if (app !== "") {
+		var appHit = appName === app || entryName === app || identity === app
+			|| tokens.indexOf(app) >= 0
+			|| (appName !== "" && (appName.indexOf(app) >= 0 || app.indexOf(appName) >= 0));
+		return appHit;
+	}
+	// No structured identity: only exact name/title matches are safe.
+	return (streamTitle !== "" && (streamTitle === name || streamTitle === title))
+		|| (name !== "" && (appName === name || binary === name))
+		|| (title !== "" && (appName === title || entryName === title));
+}
