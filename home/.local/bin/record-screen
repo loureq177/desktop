@@ -26,6 +26,8 @@ CAM_PID_FILE="$RUN_DIR/recording_webcam.pid"
 MIX_MODULE_FILE="$RUN_DIR/recording_mix_module"
 AUDIO_LOOP_FILE="$RUN_DIR/recording_audio_loop"
 MIC_LOOP_FILE="$RUN_DIR/recording_mic_loop"
+MIC_SOURCE_FILE="$RUN_DIR/recording_mic_source"
+MIC_WATCH_PID_FILE="$RUN_DIR/recording_mic_watch.pid"
 MIC_UNMUTED="$RUN_DIR/recording_mic_unmuted"
 CAM_TITLE="WebcamOverlay"
 CAM_MARGIN=16
@@ -156,9 +158,11 @@ stop_webcam() {
 
 cleanup_extras() {
     stop_webcam
+    mic_watch_stop
     # Unload loopbacks before the null sink they feed.
     unload_module_file "$AUDIO_LOOP_FILE"
     unload_module_file "$MIC_LOOP_FILE"
+    rm -f "$MIC_SOURCE_FILE"
     unload_module_file "$MIX_MODULE_FILE"
     mic_restore "$MIC_UNMUTED"
     rm -f "$STATE_FILE" "$PORTAL_READY_FILE"
@@ -178,18 +182,80 @@ set_desktop_audio() {
     fi
 }
 
+mic_load_loopback() {
+    local source=$1 mod
+    [[ -n "$source" ]] || return 1
+    mic_unmute "$MIC_UNMUTED"
+    if mod=$(pactl load-module module-loopback source="$source" sink=record_mix latency_msec=20 2>/dev/null); then
+        echo "$mod" >"$MIC_LOOP_FILE"
+        printf '%s\n' "$source" >"$MIC_SOURCE_FILE"
+        return 0
+    fi
+    return 1
+}
+
+mic_watch_stop() {
+    local pid=""
+    [[ -f "$MIC_WATCH_PID_FILE" ]] && pid=$(<"$MIC_WATCH_PID_FILE")
+    rm -f "$MIC_WATCH_PID_FILE"
+    [[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true
+}
+
+# module-loopback pins its source when loaded, so a default-source change mid-recording
+# only takes effect if the loopback is unloaded and loaded again on the new source.
+mic_switch_source() {
+    local source=$1 cur mod
+    {
+        flock -w 2 200 || return 0
+        [[ -f "$MIC_LOOP_FILE" ]] || return 0
+        cur=""
+        [[ -f "$MIC_SOURCE_FILE" ]] && cur=$(<"$MIC_SOURCE_FILE")
+        [[ -n "$source" && "$source" != "$cur" ]] || return 0
+        mod=$(<"$MIC_LOOP_FILE")
+        rm -f "$MIC_LOOP_FILE" "$MIC_SOURCE_FILE"
+        [[ -z "$mod" ]] || pactl unload-module "$mod" 2>/dev/null || true
+        mic_load_loopback "$source" || true
+    } 200>"$RUN_DIR/record_ctrl.lock"
+}
+
+mic_watch_loop() {
+    local source
+    # Only the mic loopback's lifetime matters: set_mic_audio on also runs before
+    # wf-recorder starts, so recorder_running is still false here at that point.
+    while [[ -f "$MIC_LOOP_FILE" ]]; do
+        source=$(pactl get-default-source 2>/dev/null) || source=""
+        [[ -n "$source" ]] && mic_switch_source "$source"
+        sleep 0.5
+    done
+}
+
+mic_watch_start() {
+    local pid=""
+    [[ -f "$MIC_WATCH_PID_FILE" ]] && pid=$(<"$MIC_WATCH_PID_FILE")
+    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && return 0
+    (
+        exec 200>&-
+        mic_watch_loop
+    ) >/dev/null 2>&1 &
+    echo "$!" >"$MIC_WATCH_PID_FILE"
+    disown
+}
+
 set_mic_audio() {
-    local on=$1 source mod
+    local on=$1 source
     if [[ "$on" == on ]]; then
-        [[ ! -f "$MIC_LOOP_FILE" ]] || return 0
+        if [[ -f "$MIC_LOOP_FILE" ]]; then
+            mic_watch_start
+            return 0
+        fi
         source=$(pactl get-default-source 2>/dev/null) || source=""
         [[ -n "$source" ]] || return 0
-        mic_unmute "$MIC_UNMUTED"
-        if mod=$(pactl load-module module-loopback source="$source" sink=record_mix latency_msec=20 2>/dev/null); then
-            echo "$mod" >"$MIC_LOOP_FILE"
-        fi
+        mic_load_loopback "$source" || return 0
+        mic_watch_start
     else
+        mic_watch_stop
         unload_module_file "$MIC_LOOP_FILE"
+        rm -f "$MIC_SOURCE_FILE"
         mic_restore "$MIC_UNMUTED"
     fi
 }

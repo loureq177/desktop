@@ -489,6 +489,75 @@ EOF
     grep -q -- "+new-window -e yazi $BATS_TEST_TMPDIR/clip.mp4" "$open_log" || fail "reveal did not launch yazi on file:" "$(cat "$open_log")"
 }
 
+@test "record-screen mic loopback follows default source changes while recording" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local default="$BATS_TEST_TMPDIR/default_source"
+    local log="$BATS_TEST_TMPDIR/pactl.log"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+    printf 'micA\n' >"$default"
+    : >"$log"
+
+    cat >"$fakebin/pactl" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+get-default-source) cat "$DEFAULT_SOURCE_FILE" ;;
+load-module)
+    printf 'load %s\n' "$*" >>"$CALL_LOG"
+    echo 99
+    ;;
+unload-module)
+    printf 'unload %s\n' "$2" >>"$CALL_LOG"
+    ;;
+esac
+EOF
+    cat >"$fakebin/wpctl" <<'EOF'
+#!/usr/bin/env bash
+echo "Volume: 1.00"
+EOF
+    chmod +x "$fakebin"/*
+
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        DEFAULT_SOURCE_FILE="$default" CALL_LOG="$log" \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/bin/record-screen"
+            # At recording start set_mic_audio on runs before wf-recorder exists.
+            recorder_running() { return 1; }
+            watcher=""
+            trap '\''[[ -z "$watcher" ]] || kill "$watcher" 2>/dev/null || true'\'' EXIT
+            set_mic_audio on
+            watcher=$(<"$MIC_WATCH_PID_FILE")
+            echo "stored=$(<"$MIC_SOURCE_FILE")"
+            printf "micB\n" >"$DEFAULT_SOURCE_FILE"
+            for _ in $(seq 1 30); do
+                [[ "$(<"$MIC_SOURCE_FILE")" == micB ]] && break
+                sleep 0.1
+            done
+            sleep 0.6
+            echo "after=$(<"$MIC_SOURCE_FILE")"
+            echo "watcher_before_off=$(kill -0 "$watcher" 2>/dev/null && echo alive || echo dead)"
+            set_mic_audio off
+            sleep 0.2
+            echo "watcher_after_off=$(kill -0 "$watcher" 2>/dev/null && echo alive || echo dead)"
+            echo "loop_left=$([[ -e "$MIC_LOOP_FILE" ]] && echo yes || echo no)"
+            echo "source_left=$([[ -e "$MIC_SOURCE_FILE" ]] && echo yes || echo no)"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"stored=micA"* ]] || fail "initial source not stored:" "$output"
+    [[ "$output" == *"after=micB"* ]] || fail "source not updated after switch:" "$output"
+    [[ "$output" == *"watcher_before_off=alive"* ]] || fail "watcher died before recording started:" "$output"
+    [[ "$output" == *"watcher_after_off=dead"* ]] || fail "watcher survived mic off:" "$output"
+    [[ "$output" == *"loop_left=no"* ]] || fail "mic loop module left behind:" "$output"
+    [[ "$output" == *"source_left=no"* ]] || fail "mic source file left behind:" "$output"
+    local expected
+    expected=$'load load-module module-loopback source=micA sink=record_mix latency_msec=20\nunload 99\nload load-module module-loopback source=micB sink=record_mix latency_msec=20\nunload 99'
+    [[ "$(cat "$log")" == "$expected" ]] || fail "unexpected loopback reload sequence:" "$(cat "$log")"
+}
+
 @test "battery-care supports idempotent on/off/toggle/--sync actions" {
     local fakebin="$BATS_TEST_TMPDIR/bin"
     local rundir="$BATS_TEST_TMPDIR/run"
