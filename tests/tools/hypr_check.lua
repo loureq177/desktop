@@ -951,6 +951,64 @@ do
 		die("util.focus_source focused something for an absent source: " .. tostring(focused))
 	end
 
+	-- A browser window on the wrong tab: Ctrl+Tab cycles until the title carries the track.
+	local tabs = { "Inbox - Gmail", "Docs - YouTube", "Qwen 4 35B vs Claude Opus: Free Local AI Tested - YouTube", "Kaneo" }
+	local tab_idx = 1
+	local keys, timers = 0, {}
+	local browser = { address = "0xb1", class = "ardia", initial_class = "", title = tabs[1], pid = 1, mapped = true, workspace = ws_norm, focus_history_id = 0 }
+	windows = { browser }
+	local orig_timer, orig_active, orig_send = _G.hl.timer, _G.hl.get_active_window, _G.hl.dsp.send_shortcut
+	_G.hl.timer = function(fn) table.insert(timers, fn) return {} end
+	_G.hl.get_active_window = function() return browser end
+	_G.hl.dsp.send_shortcut = function(args) return { kind = "send_shortcut", args = { args } } end
+	local base_dispatch = _G.hl.dispatch
+	_G.hl.dispatch = function(cmd)
+		if type(cmd) == "table" and cmd.kind == "send_shortcut" then
+			if cmd.args[1].mods ~= "CTRL" or cmd.args[1].key ~= "Tab" then die("select_tab sent the wrong shortcut") end
+			keys = keys + 1
+			tab_idx = tab_idx % #tabs + 1
+			browser.title = tabs[tab_idx]
+			return
+		end
+		base_dispatch(cmd)
+	end
+	local function drain()
+		local n = 0
+		while #timers > 0 and n < 200 do
+			table.remove(timers, 1)()
+			n = n + 1
+		end
+	end
+	util.focus_source("ardia", "Qwen 4 35B vs Claude Opus: Free Local AI Tested", "", "", "1")
+	drain()
+	if browser.title ~= tabs[3] or keys ~= 2 then
+		die("util.focus_source did not cycle to the playing tab, title=" .. browser.title .. " keys=" .. keys)
+	end
+
+	-- Already on the playing tab: no keys are sent.
+	keys = 0
+	util.focus_source("ardia", "Qwen 4 35B vs Claude Opus: Free Local AI Tested", "", "", "1")
+	drain()
+	if keys ~= 0 then die("util.focus_source cycled tabs although the title already matched") end
+
+	-- Track in no tab: one lap, back on the original tab.
+	keys = 0
+	tab_idx = 2
+	browser.title = tabs[2]
+	util.focus_source("ardia", "Some other track", "", "", "1")
+	drain()
+	if browser.title ~= tabs[2] or keys ~= #tabs then
+		die("util.focus_source did not stop after one lap, title=" .. browser.title .. " keys=" .. keys)
+	end
+
+	-- Non-browser sources never get keys.
+	keys = 0
+	util.focus_source("ardia", "Some other track", "", "", "")
+	drain()
+	if keys ~= 0 then die("util.focus_source sent keys without the tabs flag") end
+
+	_G.hl.timer, _G.hl.get_active_window, _G.hl.dsp.send_shortcut = orig_timer, orig_active, orig_send
+	_G.hl.dispatch = base_dispatch
 	_G.hl.get_windows = orig_get_windows
 	_G.hl.get_layers = orig_get_layers
 	_G.hl.dispatch = orig_dispatch

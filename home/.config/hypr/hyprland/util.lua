@@ -92,19 +92,23 @@ end
 
 -- Focuses window `address` once no layer holds the keyboard: Hyprland refuses it the focus till
 -- then, and a closing panel lets go a frame or two after it was told.
-function M.focus_when_free(address, tries)
+function M.focus_when_free(address, tries, on_done)
 	tries = tries or 30
 	for _, l in ipairs(hl.get_layers() or {}) do
 		if l.keyboard_interactivity == 1 then
 			if tries > 0 then
 				hl.timer(function()
-					M.focus_when_free(address, tries - 1)
+					M.focus_when_free(address, tries - 1, on_done)
 				end, { timeout = 10, type = "oneshot" })
 			end
 			return
 		end
 	end
 	hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
+	if on_done ~= nil then
+		-- Let the compositor hand the keyboard over before keys are sent to the window.
+		hl.timer(on_done, { timeout = 150, type = "oneshot" })
+	end
 end
 
 -- Focuses a mapped window matching `app_class`, preferring one whose title contains `title_hint`
@@ -171,12 +175,57 @@ local function workspace_is_special(ws, name)
 	return wsname == name or wsname == "special:" .. name
 end
 
+local function window_by_address(address)
+	for _, w in ipairs(hl.get_windows({ mapped = true }) or {}) do
+		if w.address == address then
+			return w
+		end
+	end
+	return nil
+end
+
+local function title_has_hint(w, hints)
+	local title = type(w.title) == "string" and w.title:lower() or ""
+	for _, hint in ipairs(hints) do
+		if #hint >= 2 and title:find(hint, 1, true) ~= nil then
+			return true
+		end
+	end
+	return false
+end
+
+-- A browser window is titled after its active tab. Cycles tabs with Ctrl+Tab until the window
+-- title carries one of `hints` (the playing track), so the window opens on the playing tab
+-- whatever the browser. Stops on a match, after a full lap (leaving the original tab), when focus
+-- moves elsewhere, or after `max_steps`.
+function M.select_tab(address, hints, step, first_title, max_steps)
+	step = step or 0
+	max_steps = max_steps or 60
+	local w = window_by_address(address)
+	if w == nil or title_has_hint(w, hints) then
+		return
+	end
+	local active = hl.get_active_window()
+	if active == nil or active.address ~= address then
+		return
+	end
+	if step >= max_steps or (step >= 2 and w.title == first_title) then
+		return
+	end
+	local origin = first_title or w.title
+	hl.dispatch(hl.dsp.send_shortcut({ mods = "CTRL", key = "Tab" }))
+	hl.timer(function()
+		M.select_tab(address, hints, step + 1, origin, max_steps)
+	end, { timeout = 150, type = "oneshot" })
+end
+
 -- Focuses the best window for a media/app source described by candidate window classes
 -- (newline-separated), preferred title substrings (newline-separated), PIDs (commas) and an
 -- optional special workspace name. A PID match covers browser webapps/multi-profile windows;
 -- a title hint picks the right window/tab (e.g. the YouTube window) among the app's windows.
--- Waits for any exclusive panel layer to release the keyboard before focusing.
-function M.focus_source(class_list, title_list, pid_list, special)
+-- Waits for any exclusive panel layer to release the keyboard before focusing. With `tabs` set (a
+-- tabbed browser) and no window already titled after the track, cycles tabs to the playing one.
+function M.focus_source(class_list, title_list, pid_list, special, tabs)
 	local classes, class_order = {}, {}
 	for _, token in ipairs(split_list(class_list, "\n")) do
 		token = token:lower()
@@ -234,7 +283,14 @@ function M.focus_source(class_list, title_list, pid_list, special)
 		end
 	end
 	if best ~= nil and type(best.address) == "string" and best.address ~= "" then
-		M.focus_when_free(best.address)
+		local on_done = nil
+		if tabs ~= nil and tabs ~= "" and #hints > 0 and not title_has_hint(best, hints) then
+			local address = best.address
+			on_done = function()
+				M.select_tab(address, hints)
+			end
+		end
+		M.focus_when_free(best.address, nil, on_done)
 		return true
 	end
 	return false
