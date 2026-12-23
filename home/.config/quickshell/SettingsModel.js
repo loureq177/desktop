@@ -388,3 +388,17 @@ function normalizePlaces(draft) {
 		places[d.output] = (d.x - x0) + "x" + (d.y - y0);
 	return places;
 }
+
+// Power profiles eligible for switching right now: Performance is excluded on battery
+// (matching laptop EC/Fn+Q behavior) and whenever PPD reports thermal/lap degradation.
+function powerProfileOrder(hasPerformance, batteryPresent, plugged, degraded) {
+	var canPerf = !!hasPerformance && (!batteryPresent || !!plugged) && !degraded;
+	return canPerf ? ["power-saver", "balanced", "performance"] : ["power-saver", "balanced"];
+}
+
+function nextPowerProfile(current, order) {
+	if (!Array.isArray(order) || order.length < 2)
+		return current || "";
+	var i = order.indexOf(current);
+	return order[(i + 1) % order.length];
+}

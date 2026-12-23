@@ -282,8 +282,6 @@ Drawer {
 		pageShift.x = 0;
 		Brightness.read();
 		Modes.readNightLight();
-		if (Settings.powerProfiles.length > 1)
-			Settings.refreshPowerProfiles();
 		navRow = 0;
 		navCol = 0;
 		(pages[subView] ?? mainPage).forceActiveFocus();

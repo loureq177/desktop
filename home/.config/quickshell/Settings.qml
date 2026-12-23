@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Hyprland
 import Quickshell.Io
+import Quickshell.Services.UPower
 import QtQuick
 import "widgets"
 import "SettingsModel.js" as M
@@ -156,11 +157,6 @@ Singleton {
 		if (!bedtimeGet.running)
 			bedtimeGet.running = true;
 		defaultAppsGet.run([Commands.bin + "default-apps", "dump"]);
-		refreshPowerProfiles();
-	}
-
-	function refreshPowerProfiles(): void {
-		powerProfilesGet.run(["python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/power-profile.py", "get"]);
 	}
 
 	Component.onCompleted: refresh()
@@ -558,40 +554,39 @@ Singleton {
 		}
 	}))
 
-	property string powerProfile: ""
-	property var powerProfiles: []
+	property bool powerProfilesAvailable: false
+	readonly property string powerProfile: !powerProfilesAvailable ? ""
+		: PowerProfiles.profile === PowerProfile.PowerSaver ? "power-saver"
+		: PowerProfiles.profile === PowerProfile.Performance ? "performance"
+		: "balanced"
+	readonly property var powerProfileCycleOrder: !powerProfilesAvailable ? []
+		: M.powerProfileOrder(
+			PowerProfiles.hasPerformanceProfile,
+			Battery.present,
+			Battery.plugged,
+			PowerProfiles.degradationReason !== PerformanceDegradationReason.None
+		)
+	readonly property var powerProfiles: !powerProfilesAvailable ? []
+		: powerProfileCycleOrder.includes(powerProfile) || powerProfile === ""
+			? powerProfileCycleOrder
+			: powerProfileCycleOrder.concat([powerProfile])
 	readonly property var powerProfileLabels: ({ "power-saver": "Power saver", balanced: "Balanced", performance: "Performance" })
 	readonly property string powerProfileLabel: powerProfileLabels[powerProfile] ?? powerProfile
-	function applyPowerProfileState(out: string): var {
-		try {
-			var parsed = JSON.parse(out);
-			if (!parsed || typeof parsed !== "object")
-				return null;
-			if (Array.isArray(parsed.profiles))
-				root.powerProfiles = parsed.profiles;
-			if (typeof parsed.active === "string" && parsed.active !== "")
-				root.powerProfile = parsed.active;
-			return parsed;
-		} catch (e) {
-			return null;
-		}
-	}
 	function setPowerProfile(profile: string): void {
-		if (!profile || profile === root.powerProfile)
+		if (!powerProfilesAvailable || !profile || profile === root.powerProfile)
 			return;
-		powerProfileSet.run(["python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/power-profile.py", "set", profile], { key: "profile" });
+		if (profile === "performance" && !powerProfileCycleOrder.includes("performance")) {
+			root.lastError = "Performance mode is unavailable right now";
+			return;
+		}
+		PowerProfiles.profile = profile === "power-saver" ? PowerProfile.PowerSaver
+			: profile === "performance" ? PowerProfile.Performance
+			: PowerProfile.Balanced;
 	}
 	function cyclePowerProfile(): void {
-		if (root.powerProfiles.length < 2)
+		if (root.powerProfileCycleOrder.length < 2)
 			return;
-		powerProfileSet.run(["python3", Quickshell.env("HOME") + "/.local/lib/dotfiles/power-profile.py", "cycle"], { key: "profile" });
-	}
-	Connections {
-		target: Battery
-		function onPluggedChanged() {
-			if (root.powerProfiles.length > 0)
-				root.refreshPowerProfiles();
-		}
+		setPowerProfile(M.nextPowerProfile(root.powerProfile, root.powerProfileCycleOrder));
 	}
 	readonly property var powerProfileEntries: powerProfiles.length < 2 ? [] : [{
 		id: "power:profile", source: "power", name: "Power profile", section: "idle", sub: "Power",
@@ -826,22 +821,11 @@ Singleton {
 		onSettled: defaultAppsGet.run([Commands.bin + "default-apps", "dump"])
 	}
 
-	CommandRunner {
-		id: powerProfilesGet
-		mode: "replace"
-		onFinished: (code, out) => {
-			if (code === 0 && out.trim() !== "")
-				root.applyPowerProfileState(out);
-		}
-	}
-
-	CommandRunner {
-		id: powerProfileSet
-		onFinished: (code, out, err) => {
-			var parsed = out.trim() !== "" ? root.applyPowerProfileState(out) : null;
-			if (code !== 0)
-				root.lastError = (parsed?.error || err || out).trim() || "Could not switch power profile";
-		}
+	Process {
+		id: powerProfilesProbe
+		running: true
+		command: ["systemctl", "is-active", "--quiet", "power-profiles-daemon.service"]
+		onExited: code => { root.powerProfilesAvailable = code === 0; }
 	}
 
 	function setIdle(key: string, seconds: int): void {

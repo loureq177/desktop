@@ -609,4 +609,28 @@ test("AudioModel filters real output sink links and prunes departed qualified ID
 	same(AudioModel.pruneQualifiedIds({ 202: true }, []), {});
 });
 
+test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
+	// Laptop on battery: skips performance (matches hardware Fn+Q).
+	const onBat = SettingsModel.powerProfileOrder(true, true, false, false);
+	same(onBat, ["power-saver", "balanced"]);
+	assert.equal(SettingsModel.nextPowerProfile("balanced", onBat), "power-saver");
+	assert.equal(SettingsModel.nextPowerProfile("power-saver", onBat), "balanced");
+	// If unplugged while in performance, cycling drops cleanly to power-saver.
+	assert.equal(SettingsModel.nextPowerProfile("performance", onBat), "power-saver");
+
+	// Laptop plugged in (not degraded): includes performance.
+	const onAc = SettingsModel.powerProfileOrder(true, true, true, false);
+	same(onAc, ["power-saver", "balanced", "performance"]);
+	assert.equal(SettingsModel.nextPowerProfile("power-saver", onAc), "balanced");
+	assert.equal(SettingsModel.nextPowerProfile("balanced", onAc), "performance");
+	assert.equal(SettingsModel.nextPowerProfile("performance", onAc), "power-saver");
+
+	// Thermal/lap degradation excludes performance even on AC.
+	same(SettingsModel.powerProfileOrder(true, true, true, true), ["power-saver", "balanced"]);
+
+	// Desktop PC (no battery) with performance support includes performance.
+	same(SettingsModel.powerProfileOrder(true, false, false, false), ["power-saver", "balanced", "performance"]);
+	same(SettingsModel.powerProfileOrder(false, false, false, false), ["power-saver", "balanced"]);
+});
+
 console.log(`unit_js: ${passed} tests passed`);
