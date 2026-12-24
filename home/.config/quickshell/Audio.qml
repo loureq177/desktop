@@ -318,6 +318,11 @@ Singleton {
 			toggleMute();
 	}
 
+	CommandRunner {
+		id: mprisPidRunner
+		mode: "replace"
+	}
+
 	function focusStream(node: var): void {
 		if (!node)
 			return;
@@ -334,10 +339,46 @@ Singleton {
 				|| (t !== "" && t === a)
 				|| (n !== "" && (a === n || b === n));
 		});
-		if (sp)
+		if (sp) {
 			Hypr.showSpecial(sp.name);
+			return;
+		}
+		var pid = String(props["application.process.id"] || "").trim();
+		var title = mprisFor(node)?.trackTitle || streamSubtitle(node);
+		if (/^\d+$/.test(pid) && pid !== "0")
+			Hypr.focusPid(pid, title);
 		else
-			Hypr.focusApp(bin !== "" ? bin : app, streamSubtitle(node));
+			Hypr.focusApp(bin !== "" ? bin : app, title);
+	}
+
+	function focusPlayer(player: var): void {
+		if (!player)
+			return;
+		var id = String(player.identity || "").toLowerCase();
+		var de = String(player.desktopEntry || "").toLowerCase().replace(/\.desktop$/, "");
+		var sp = Prefs.specials.find(s => {
+			var p = String(s.player || "").toLowerCase();
+			var sd = String(s.desktop || "").toLowerCase().replace(/\.desktop$/, "");
+			return (sd !== "" && de === sd) || (p !== "" && (id.includes(p) || de.includes(p)));
+		});
+		if (sp) {
+			Hypr.showSpecial(sp.name);
+			return;
+		}
+		if (!player.dbusName)
+			return;
+		var title = String(player.trackTitle || "");
+		mprisPidRunner.run([
+			"busctl", "--user", "call",
+			"org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+			"GetConnectionUnixProcessID", "s", String(player.dbusName),
+		], {
+			done: (code, out) => {
+				var m = code === 0 && out.match(/\b(\d+)\b/);
+				if (m)
+					Hypr.focusPid(m[1], title);
+			},
+		});
 	}
 
 	function streamTitle(node: var): string {

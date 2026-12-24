@@ -879,6 +879,31 @@ do
 	end
 end
 
+-- 8b. util.focus_pid picks the non-special window matching PID and title hint.
+do
+	local focused = nil
+	local orig_get_windows = _G.hl.get_windows
+	local orig_get_layers = _G.hl.get_layers
+	local orig_dispatch = _G.hl.dispatch
+	local ws_norm = { id = 4, name = "4", special = false }
+	local w_other = { address = "0x1", class = "ardia", title = "Docs", pid = 200, workspace = ws_norm, focus_history_id = 0 }
+	local w_pwa = { address = "0x4", class = "chrome-youtube.com__-Default", title = "Track - YouTube", pid = 200, workspace = ws_norm, focus_history_id = 2 }
+	_G.hl.get_windows = function() return { w_other, w_pwa } end
+	_G.hl.get_layers = function() return {} end
+	_G.hl.dispatch = function(cmd)
+		if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
+			focused = cmd.args[1].window
+		end
+	end
+	util.focus_pid("200", "Track")
+	_G.hl.get_windows = orig_get_windows
+	_G.hl.get_layers = orig_get_layers
+	_G.hl.dispatch = orig_dispatch
+	if focused ~= "address:0x4" then
+		die("util.focus_pid did not focus the matching PID/title window, got " .. tostring(focused))
+	end
+end
+
 -- Invariant 1: No duplicate keybinds (same submap + mods + key + flags).
 local findings, seen_binds = {}, {}
 local function norm_mods(m)
