@@ -18,7 +18,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `hyprland/binds.lua`: keyboard/mouse binds; routes shell actions through `hl.dsp.global("shell:<name>")` and Lua helpers.
 - `hyprland/workspaces.lua` (+ `hyprland/layout.lua`): dynamic per-monitor workspace rows, display topology & geometry validation, lid/dock wake, focus/throw, drag-edge carry.
 - `hyprland/specials.lua`: special workspace show/hide/toggle and window-routing rules.
-- `hyprland/util.lua`: shared helpers (`set_bar_position`, `focus_dim`, cursor/monitor queries).
+- `hyprland/util.lua` (+ `hyprland/focus.lua`): shared helpers (`set_bar_position`, `focus_dim`, cursor/monitor queries) and window focus/tab-cycling orchestration.
 
 ### 2. Shell UI (`home/.config/quickshell/`)
 - `shell.qml`: root loader assembling views and singletons.
