@@ -52,6 +52,21 @@ detail_rows() {
     done
 }
 
+strip_ansi() {
+    sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g'
+}
+
+report_rows() {
+    local rows=$1 empty_label=${2:-Up to date} count=0
+    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
+    if ((count > 0)); then
+        detail_rows <<<"$rows"
+        echo "$count updated"
+    else
+        echo "$empty_label"
+    fi
+}
+
 step_pacman() {
     task_status "Syncing databases"
     local line
@@ -69,7 +84,7 @@ step_pacman() {
 
     command -v bat >/dev/null 2>&1 && bat cache --build >/dev/null 2>&1 || true
 
-    local changes="" count=0
+    local changes=""
     if [[ -f "$PACMAN_LOG" ]] && ((pacman_log_start > 0)); then
         changes=$(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
             awk '/\[ALPM\] (upgraded|installed|removed) / {
@@ -79,14 +94,8 @@ step_pacman() {
                 if (op == "upgraded") print pkg "\t" $0;
                 else print pkg "\t" op " " $0;
             }' || true)
-        [[ -z "$changes" ]] || count=$(grep -c . <<<"$changes" || true)
     fi
-    if ((count > 0)); then
-        detail_rows <<<"$changes"
-        echo "$count updated"
-    else
-        echo "Up to date"
-    fi
+    report_rows "$changes"
 }
 
 step_check_builds() {
@@ -124,7 +133,7 @@ step_build_pending() {
 
 step_flatpak() {
     task_status "Checking apps"
-    local out rows="" count=0
+    local out rows=""
     out=$(flatpak update -y --noninteractive 2>&1)
     printf '%s\n' "$out"
     rows=$(awk '
@@ -140,13 +149,7 @@ step_flatpak() {
             }
         }
     ' <<<"$out" || true)
-    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-    if ((count > 0)); then
-        detail_rows <<<"$rows"
-        echo "$count updated"
-    else
-        echo "Up to date"
-    fi
+    report_rows "$rows"
 }
 
 step_firmware() {
@@ -154,7 +157,7 @@ step_firmware() {
     fwupdmgr refresh >/dev/null 2>&1 || true
     if fwupdmgr get-updates --no-unreported-check >/dev/null 2>&1; then
         task_status "Installing firmware"
-        local out rows="" count=0
+        local out rows=""
         out=$(fwupdmgr update -y 2>&1)
         printf '%s\n' "$out"
         rows=$(awk '
@@ -164,8 +167,7 @@ step_firmware() {
                 print "firmware\t" line
             }
         ' <<<"$out" || true)
-        [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-        ((count > 0)) && detail_rows <<<"$rows"
+        [[ -z "$rows" ]] || detail_rows <<<"$rows"
         echo "Updated"
     else
         echo "Up to date"
@@ -176,12 +178,12 @@ step_zsh() {
     local zinit="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
     [[ -f "$zinit/zinit.zsh" ]] || { echo "Skipped"; return 0; }
     task_status "Updating plugins"
-    local out clean rows="" count=0
+    local out clean rows="" empty_label="Up to date"
     # Non-interactive (-fc): an interactive shell (-ic) leaves zinit's parallel jobs in its job
     # table and exits 1 with "warning: N jobs SIGHUPed".
     out=$(zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit" 2>&1)
     printf '%s\n' "$out"
-    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    clean=$(strip_ansi <<<"$out")
     rows=$(awk '
         /^[[:space:]]*Updating[[:space:]]+/ {
             sub(/^[[:space:]]*Updating[[:space:]]+/, "")
@@ -201,23 +203,16 @@ step_zsh() {
             cur = ""
         }
     ' <<<"$clean" || true)
-    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-    if ((count > 0)); then
-        detail_rows <<<"$rows"
-        echo "$count updated"
-    elif grep -qiE 'Updating |Fast-forward|Compiling ' <<<"$clean"; then
-        echo "Updated"
-    else
-        echo "Up to date"
-    fi
+    grep -qiE 'Updating |Fast-forward|Compiling ' <<<"$clean" && empty_label="Updated"
+    report_rows "$rows" "$empty_label"
 }
 
 step_nvim() {
     task_status "Syncing Lazy plugins"
-    local out clean rows="" count=0
+    local out clean rows=""
     out=$(nvim --headless "+Lazy! sync" +qa 2>&1)
     printf '%s\n' "$out"
-    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    clean=$(strip_ansi <<<"$out")
     rows=$(awk '
         /^\[[^]]+\][[:space:]]+checkout[[:space:]]+\|/ {
             name = $0
@@ -244,13 +239,7 @@ step_nvim() {
             if (!seen[name]++) print name "\tinstalled"
         }
     ' <<<"$clean" || true)
-    [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
-    if ((count > 0)); then
-        detail_rows <<<"$rows"
-        echo "$count updated"
-    else
-        echo "Up to date"
-    fi
+    report_rows "$rows"
 }
 
 step_uv() {
@@ -258,7 +247,7 @@ step_uv() {
     local out clean rows="" up_count=0 err_count=0 rc=0
     out=$(uv tool upgrade --all 2>&1) || rc=$?
     printf '%s\n' "$out"
-    clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
+    clean=$(strip_ansi <<<"$out")
     rows=$(awk '
         /^Updated / {
             line = $0
