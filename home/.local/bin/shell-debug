@@ -183,73 +183,84 @@ def cmd_log(limit: int, raw: bool, as_json: bool) -> int:
     return 0
 
 
-def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> int:
+def _scan_journal(since: str) -> list[dict[str, Any]]:
+    if not shutil.which("journalctl"):
+        return []
     events: list[dict[str, Any]] = []
-    if shutil.which("journalctl"):
-        qs = subprocess.run(
-            ["journalctl", "--user", "-u", "quickshell.service", "--since", since, "--no-pager", "-o", "cat"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        qs_assembler = QuickshellLogAssembler()
-        for line in qs.stdout.splitlines():
-            emitted, _ = qs_assembler.feed(line)
-            events.extend(emitted)
-        events.extend(qs_assembler.flush(force=True))
+    qs = subprocess.run(
+        ["journalctl", "--user", "-u", "quickshell.service", "--since", since, "--no-pager", "-o", "cat"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    qs_assembler = QuickshellLogAssembler()
+    for line in qs.stdout.splitlines():
+        emitted, _ = qs_assembler.feed(line)
+        events.extend(emitted)
+    events.extend(qs_assembler.flush(force=True))
 
-        sys_res = subprocess.run(
-            ["journalctl", "--user", "-p", "err", "--since", since, "--no-pager", "-o", "json"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        for line in sys_res.stdout.splitlines():
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            ev = parse_systemd_journal_entry(entry)
-            if ev:
-                events.append(ev)
-
-    hlog = find_hyprland_log()
-    if hlog:
+    sys_res = subprocess.run(
+        ["journalctl", "--user", "-p", "err", "--since", since, "--no-pager", "-o", "json"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    for line in sys_res.stdout.splitlines():
         try:
-            for line in hlog.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
-                ev = parse_hyprland_line(line)
-                if ev:
-                    events.append(ev)
-        except OSError:
-            pass
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if ev := parse_systemd_journal_entry(entry):
+            events.append(ev)
+    return events
 
-    events.extend(check_hypr_configerrors())
 
-    if shutil.which("systemctl"):
-        failed = subprocess.run(
-            ["systemctl", "--user", "--failed", "--no-legend", "--plain"],
-            capture_output=True,
-            text=True,
-            check=False,
+def _scan_hyprland_log() -> list[dict[str, Any]]:
+    hlog = find_hyprland_log()
+    if not hlog:
+        return []
+    events: list[dict[str, Any]] = []
+    try:
+        for line in hlog.read_text(encoding="utf-8", errors="replace").splitlines()[-2000:]:
+            if ev := parse_hyprland_line(line):
+                events.append(ev)
+    except OSError:
+        pass
+    return events
+
+
+def _scan_failed_units() -> list[dict[str, Any]]:
+    if not shutil.which("systemctl"):
+        return []
+    failed = subprocess.run(
+        ["systemctl", "--user", "--failed", "--no-legend", "--plain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    events: list[dict[str, Any]] = []
+    for line in failed.stdout.splitlines():
+        parts = line.split()
+        if not parts or parts[0] in SYSTEMD_SKIP_UNITS:
+            continue
+        unit = parts[0]
+        msg = f"systemd user unit failed: {line.strip()}"
+        events.append(
+            {
+                "ts": now_iso(),
+                "source": "systemd",
+                "severity": "error",
+                "location": unit,
+                "message": msg,
+                "fingerprint": make_fingerprint("systemd", unit, msg),
+                "raw": line.strip(),
+            }
         )
-        for line in failed.stdout.splitlines():
-            parts = line.split()
-            if not parts or parts[0] in SYSTEMD_SKIP_UNITS:
-                continue
-            unit = parts[0]
-            msg = f"systemd user unit failed: {line.strip()}"
-            events.append(
-                {
-                    "ts": now_iso(),
-                    "source": "systemd",
-                    "severity": "error",
-                    "location": unit,
-                    "message": msg,
-                    "fingerprint": make_fingerprint("systemd", unit, msg),
-                    "raw": line.strip(),
-                }
-            )
+    return events
 
+
+def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> int:
+    events = _scan_journal(since) + _scan_hyprland_log() + check_hypr_configerrors() + _scan_failed_units()
     grouped: OrderedDict[str, dict[str, Any]] = OrderedDict()
     for ev in events:
         fp = ev["fingerprint"]
@@ -275,6 +286,144 @@ def cmd_scan(since: str, as_json: bool, record: bool, fail_on_error: bool) -> in
     return 1 if (fail_on_error and any(r["severity"] == "error" for r in rows)) else 0
 
 
+class _HyprLogTailer:
+    """Follows the active Hyprland log across restarts and file truncation."""
+
+    def __init__(self) -> None:
+        self.path: Path | None = None
+        self.fh: Any = None
+        self.pos = 0
+        self._open(find_hyprland_log())
+
+    def _open(self, path: Path | None) -> None:
+        self.close()
+        self.path, self.pos = path, 0
+        if not path:
+            return
+        try:
+            self.fh = path.open("r", encoding="utf-8", errors="replace")
+            self.fh.seek(0, os.SEEK_END)
+            self.pos = self.fh.tell()
+        except OSError:
+            self.fh = None
+
+    def poll(self, handle: Any) -> None:
+        latest = find_hyprland_log()
+        if latest != self.path:
+            self._open(latest)
+        if not self.fh or not self.path:
+            return
+        try:
+            if self.path.stat().st_size < self.pos:
+                self.fh.seek(0)
+            for line in self.fh:
+                handle(parse_hyprland_line(line))
+            self.pos = self.fh.tell()
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        if self.fh:
+            self.fh.close()
+            self.fh = None
+
+
+def _dispatch_watch_line(
+    tag: str,
+    line: str,
+    qs_assembler: QuickshellLogAssembler,
+    batcher: NotificationBatcher,
+    store: EventStore,
+    handle: Any,
+) -> None:
+    if tag == "quickshell":
+        emitted, reloaded = qs_assembler.feed(line)
+        for ev in emitted:
+            handle(ev)
+        if reloaded:
+            batcher.drop_reload_errors()
+            store.resolve_reload_errors()
+    elif tag == "systemd":
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            return
+        handle(parse_systemd_journal_entry(entry))
+
+
+def _drain_selector(
+    sel: selectors.BaseSelector,
+    wait: float,
+    buffers: dict[str, str],
+    qs_assembler: QuickshellLogAssembler,
+    batcher: NotificationBatcher,
+    store: EventStore,
+    handle: Any,
+) -> None:
+    for key, _ in sel.select(timeout=wait):
+        tag = str(key.data)
+        try:
+            chunk = key.fileobj.read()  # type: ignore[union-attr]
+        except OSError:
+            chunk = ""
+        if not chunk:
+            continue
+        buffers[tag] += chunk
+        while "\n" in buffers[tag]:
+            line, buffers[tag] = buffers[tag].split("\n", 1)
+            _dispatch_watch_line(tag, line, qs_assembler, batcher, store, handle)
+
+
+def _spawn_journal_streams(sel: selectors.BaseSelector) -> list[subprocess.Popen[str]]:
+    streams = (
+        ("quickshell", ["journalctl", "--user", "-u", "quickshell.service", "-f", "-n", "0", "-o", "cat"]),
+        ("systemd", ["journalctl", "--user", "-p", "err", "-f", "-n", "0", "-o", "json"]),
+    )
+    procs: list[subprocess.Popen[str]] = []
+    for tag, argv in streams:
+        if not shutil.which(argv[0]):
+            continue
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        procs.append(proc)
+        assert proc.stdout is not None
+        os.set_blocking(proc.stdout.fileno(), False)
+        sel.register(proc.stdout, selectors.EVENT_READ, data=tag)
+    return procs
+
+
+def _poll_configerrors(seen_fps: set[str], handle: Any) -> set[str]:
+    cur_cfg = {ev["fingerprint"]: ev for ev in check_hypr_configerrors()}
+    for fp, ev in cur_cfg.items():
+        if fp not in seen_fps:
+            handle(ev)
+    return set(cur_cfg)
+
+
+def _terminate_procs(procs: list[subprocess.Popen[str]]) -> None:
+    for proc in procs:
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def _flush_watch(
+    qs_assembler: QuickshellLogAssembler,
+    batcher: NotificationBatcher,
+    store: EventStore,
+    no_notify: bool,
+    handle: Any,
+    *,
+    force: bool = False,
+) -> None:
+    for ev in qs_assembler.flush(force=force):
+        handle(ev)
+    ready_batch = batcher.pop_ready(force=force)
+    if ready_batch and not no_notify:
+        send_batch_notification(ready_batch, store.log_path)
+
+
 def cmd_watch(no_notify: bool) -> int:
     cooldown = float(os.environ.get("SHELL_DEBUG_COOLDOWN", DEFAULT_COOLDOWN_SEC))
     batch_ms = float(os.environ.get("SHELL_DEBUG_BATCH_MS", DEFAULT_BATCH_MS))
@@ -295,31 +444,9 @@ def cmd_watch(no_notify: bool) -> int:
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
-    procs: list[subprocess.Popen[str]] = []
     sel = selectors.DefaultSelector()
-
-    def _spawn(tag: str, argv: list[str]) -> None:
-        if not shutil.which(argv[0]):
-            return
-        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
-        procs.append(proc)
-        assert proc.stdout is not None
-        os.set_blocking(proc.stdout.fileno(), False)
-        sel.register(proc.stdout, selectors.EVENT_READ, data=tag)
-
-    _spawn("quickshell", ["journalctl", "--user", "-u", "quickshell.service", "-f", "-n", "0", "-o", "cat"])
-    _spawn("systemd", ["journalctl", "--user", "-p", "err", "-f", "-n", "0", "-o", "json"])
-
-    hlog = find_hyprland_log()
-    hfile = None
-    hpos = 0
-    if hlog:
-        try:
-            hfile = hlog.open("r", encoding="utf-8", errors="replace")
-            hfile.seek(0, os.SEEK_END)
-            hpos = hfile.tell()
-        except OSError:
-            hfile = None
+    procs = _spawn_journal_streams(sel)
+    tailer = _HyprLogTailer()
 
     def _handle(ev: dict[str, Any] | None) -> None:
         if not ev:
@@ -328,11 +455,7 @@ def cmd_watch(no_notify: bool) -> int:
         if should_notify and not no_notify:
             batcher.add(ev, count)
 
-    seen_cfg_fps: set[str] = set()
-    for ev in check_hypr_configerrors():
-        seen_cfg_fps.add(ev["fingerprint"])
-        _handle(ev)
-
+    seen_cfg_fps = _poll_configerrors(set(), _handle)
     buffers: dict[str, str] = {"quickshell": "", "systemd": ""}
     last_cfg_check = time.monotonic()
     last_hypr_poll = time.monotonic()
@@ -340,85 +463,20 @@ def cmd_watch(no_notify: bool) -> int:
     try:
         while not stop:
             wait = 0.15 if (qs_assembler.has_pending or batcher.has_pending) else 1.0
-            for key, _ in sel.select(timeout=wait):
-                tag = str(key.data)
-                try:
-                    chunk = key.fileobj.read()  # type: ignore[union-attr]
-                except OSError:
-                    chunk = ""
-                if not chunk:
-                    continue
-                buffers[tag] += chunk
-                while "\n" in buffers[tag]:
-                    line, buffers[tag] = buffers[tag].split("\n", 1)
-                    if tag == "quickshell":
-                        emitted, reloaded = qs_assembler.feed(line)
-                        for ev in emitted:
-                            _handle(ev)
-                        if reloaded:
-                            batcher.drop_reload_errors()
-                            store.resolve_reload_errors()
-                    elif tag == "systemd":
-                        try:
-                            entry = json.loads(line)
-                        except json.JSONDecodeError:
-                            continue
-                        _handle(parse_systemd_journal_entry(entry))
-
-            for ev in qs_assembler.flush():
-                _handle(ev)
-
-            ready_batch = batcher.pop_ready()
-            if ready_batch and not no_notify:
-                send_batch_notification(ready_batch, store.log_path)
-
+            _drain_selector(sel, wait, buffers, qs_assembler, batcher, store, _handle)
+            _flush_watch(qs_assembler, batcher, store, no_notify, _handle)
             now_m = time.monotonic()
             if now_m - last_hypr_poll >= 1.0:
                 last_hypr_poll = now_m
-                latest_hlog = find_hyprland_log()
-                if latest_hlog != hlog:
-                    if hfile:
-                        hfile.close()
-                    hlog, hfile, hpos = latest_hlog, None, 0
-                    if hlog:
-                        try:
-                            hfile = hlog.open("r", encoding="utf-8", errors="replace")
-                            hfile.seek(0, os.SEEK_END)
-                            hpos = hfile.tell()
-                        except OSError:
-                            hfile = None
-                if hfile and hlog:
-                    try:
-                        if hlog.stat().st_size < hpos:
-                            hfile.seek(0)
-                        for line in hfile:
-                            _handle(parse_hyprland_line(line))
-                        hpos = hfile.tell()
-                    except OSError:
-                        pass
-
+                tailer.poll(_handle)
             if now_m - last_cfg_check >= 15.0:
                 last_cfg_check = now_m
-                cur_cfg = {ev["fingerprint"]: ev for ev in check_hypr_configerrors()}
-                for fp, ev in cur_cfg.items():
-                    if fp not in seen_cfg_fps:
-                        _handle(ev)
-                seen_cfg_fps = set(cur_cfg)
+                seen_cfg_fps = _poll_configerrors(seen_cfg_fps, _handle)
     finally:
-        for ev in qs_assembler.flush(force=True):
-            _handle(ev)
-        final_batch = batcher.pop_ready(force=True)
-        if final_batch and not no_notify:
-            send_batch_notification(final_batch, store.log_path)
-        if hfile:
-            hfile.close()
+        _flush_watch(qs_assembler, batcher, store, no_notify, _handle, force=True)
+        tailer.close()
         sel.close()
-        for proc in procs:
-            proc.terminate()
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+        _terminate_procs(procs)
         marker.unlink(missing_ok=True)
     return 0
 
