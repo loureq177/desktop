@@ -312,59 +312,6 @@ SubViewPage {
 		color: Theme.textDim
 	}
 
-	component TransportBtn: Rectangle {
-		id: tBtn
-
-		property string icon: ""
-		property bool primary: false
-		property bool active: false
-		property bool interactive: true
-		property bool focused: false
-		signal triggered()
-
-		implicitWidth: primary ? 46 : 40
-		implicitHeight: primary ? 46 : 40
-		radius: primary ? 23 : Theme.roundingElement
-		opacity: interactive ? 1 : 0.35
-		scale: focused ? 1.07 : 1.0
-		color: primary
-			? (active ? (tArea.containsMouse || focused ? Theme.hoverOn(Theme.accentBlue) : Theme.accentBlue)
-				: (tArea.containsMouse || focused ? Theme.tintHover(Theme.accentBlue) : Theme.tint(Theme.accentBlue)))
-			: (tArea.containsMouse || focused ? Theme.selectionBg : "transparent")
-		border.color: focused ? (primary ? Theme.textStrong : Theme.accentBlue)
-			: primary ? (active ? "transparent" : Theme.tintBorder(Theme.accentBlue))
-			: (tArea.containsMouse ? Theme.tileBorderHover : "transparent")
-		border.width: focused ? 2 : Theme.hairline
-
-		Behavior on color { ColorAnimation { duration: Theme.animFast } }
-		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-		Behavior on scale { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
-
-		Press {
-			id: tPress
-			target: tBtn
-			depth: 0.90
-		}
-
-		LineIcon {
-			anchors.centerIn: parent
-			anchors.horizontalCenterOffset: tBtn.icon === "play" ? 1 : 0
-			name: tBtn.icon
-			size: tBtn.primary ? 21 : 19
-			color: tBtn.primary ? (tBtn.active ? Theme.bgMain : Theme.accentBlue) : (tBtn.focused ? Theme.textStrong : Theme.textMain)
-		}
-
-		MouseArea {
-			id: tArea
-			anchors.fill: parent
-			enabled: tBtn.interactive
-			hoverEnabled: true
-			cursorShape: Qt.PointingHandCursor
-			onPressed: tPress.restart()
-			onClicked: tBtn.triggered()
-		}
-	}
-
 	component AppRow: Rectangle {
 		id: appRow
 
@@ -631,61 +578,6 @@ SubViewPage {
 					root.navRow = appRow.rowIdx;
 					Audio.setStreamVolume(appRow.modelData, Math.max(0, Math.min(100, appRow.vol - 2 * delta)));
 				}
-			}
-		}
-	}
-
-	component DeviceRow: Rectangle {
-		id: dev
-
-		required property var modelData
-		required property int index
-		property bool sink: false
-		property int row: 0
-		readonly property bool current: (modelData?.value ?? -1) === (sink ? Audio.sink?.id : Audio.source?.id)
-
-		Layout.fillWidth: true
-		Layout.preferredHeight: Theme.rowHeightDrawer
-		radius: Theme.roundingElement
-		color: current ? Theme.tint(Theme.accentBlue) : Theme.raised
-		border.color: current ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
-		border.width: Theme.hairline
-
-		Behavior on color { ColorAnimation { duration: Theme.animFast } }
-		Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
-
-		ListHighlight { selected: root.navRow === dev.row }
-		HoverSelect { onSelected: root.navRow = dev.row }
-
-		MouseArea {
-			anchors.fill: parent
-			cursorShape: Qt.PointingHandCursor
-			onClicked: root.pick(dev.row, false)
-		}
-
-		RowLayout {
-			anchors.fill: parent
-			anchors.leftMargin: 12
-			anchors.rightMargin: 12
-			spacing: 10
-
-			LineIcon {
-				name: dev.modelData?.icon || (dev.sink ? "speaker" : "mic")
-				size: 16
-				color: dev.current ? Theme.accentBlue : Theme.textDim
-			}
-
-			StyledText {
-				Layout.fillWidth: true
-				text: dev.modelData?.label ?? ""
-				font.bold: dev.current
-				elide: Text.ElideRight
-			}
-
-			LineIcon {
-				visible: dev.current
-				name: "check"
-				color: Theme.accentBlue
 			}
 		}
 	}
@@ -1099,7 +991,7 @@ SubViewPage {
 							anchors.centerIn: parent
 							spacing: 16
 
-							TransportBtn {
+							TransportButton {
 								anchors.verticalCenter: parent.verticalCenter
 								icon: "skip-back"
 								focused: root.navRow === root.transportRow && root.transportCol === 0
@@ -1111,7 +1003,7 @@ SubViewPage {
 								}
 							}
 
-							TransportBtn {
+							TransportButton {
 								anchors.verticalCenter: parent.verticalCenter
 								primary: true
 								active: heroCard.p?.isPlaying ?? false
@@ -1125,7 +1017,7 @@ SubViewPage {
 								}
 							}
 
-							TransportBtn {
+							TransportButton {
 								anchors.verticalCenter: parent.verticalCenter
 								icon: "skip-forward"
 								focused: root.navRow === root.transportRow && root.transportCol === 2
@@ -1184,9 +1076,12 @@ SubViewPage {
 				id: outRepeater
 				model: root.outputs
 
-				DeviceRow {
+				SoundDeviceRow {
+					required property int index
 					sink: true
-					row: root.outputsStart + index
+					selected: root.navRow === root.outputsStart + index
+					onHovered: root.navRow = root.outputsStart + index
+					onActivated: root.pick(root.outputsStart + index, false)
 				}
 			}
 
@@ -1222,8 +1117,11 @@ SubViewPage {
 				id: inRepeater
 				model: root.inputs
 
-				DeviceRow {
-					row: root.micRow + 1 + index
+				SoundDeviceRow {
+					required property int index
+					selected: root.navRow === root.micRow + 1 + index
+					onHovered: root.navRow = root.micRow + 1 + index
+					onActivated: root.pick(root.micRow + 1 + index, false)
 				}
 			}
 		}
