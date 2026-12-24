@@ -191,8 +191,11 @@ end
 
 -- A swipe skips hide_special_on_workspace_change (hyprland.lua): the special goes as with the keys.
 hl.on("workspace.active", function(ws)
+	if ws == nil or ws.id == nil then
+		return
+	end
 	local showing, current = hl.get_active_special_workspace(), hl.get_active_workspace()
-	if showing ~= nil and current ~= nil and current.id == ws.id then
+	if showing ~= nil and current ~= nil and current.id ~= nil and current.id == ws.id then
 		toggle(name_of(showing))
 	end
 end)
@@ -201,6 +204,9 @@ end)
 -- focus, once the opening is done (that hands the focus back first). The rule's tag is
 -- only there this early.
 hl.on("window.open_early", function(w)
+	if w == nil then
+		return
+	end
 	local m = w.monitor
 	local showing = m and m.active_special_workspace
 	if w.workspace == nil or w.workspace.special or showing == nil then
@@ -228,6 +234,9 @@ end)
 -- A special workspace opened empty starts its app. The event comes once the
 -- workspace is set up, so one that a window was sent to is not empty.
 hl.on("workspace.created", function(ws)
+	if ws == nil then
+		return
+	end
 	local name = ws.special and ws.is_empty and name_of(ws) or nil
 	local app = name and specials[name]
 	if app and find_regular_window(name) == nil then
