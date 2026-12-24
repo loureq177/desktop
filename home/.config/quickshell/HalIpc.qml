@@ -1,6 +1,7 @@
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "HalIpcModel.js" as HalIpcModel
 
 // Unified JSON IPC bridge (`qs ipc call hal <fn> [args...]`) for the `hal` CLI & MCP server.
 Scope {
@@ -15,24 +16,7 @@ Scope {
 	}
 
 	function parseBool(raw): var {
-		var s = String(raw || "").trim().toLowerCase();
-		if (s === "on" || s === "true" || s === "1" || s === "yes")
-			return true;
-		if (s === "off" || s === "false" || s === "0" || s === "no")
-			return false;
-		return null;
-	}
-
-	function extractActions(raw): var {
-		var out = [];
-		if (!raw)
-			return out;
-		var len = typeof raw.count === "number" ? raw.count : (raw.length || 0);
-		for (var i = 0; i < len; i++) {
-			var a = typeof raw.get === "function" ? raw.get(i) : raw[i];
-			out.push({ id: String(a.identifier ?? ""), text: String(a.text ?? "") });
-		}
-		return out;
+		return HalIpcModel.parseBool(raw);
 	}
 
 	function audioSnapshot(): var {
@@ -372,18 +356,9 @@ Scope {
 				return root.ok({ mutedForCall: Audio.mutedForCall, inputMuted: Audio.inputMuted });
 			}
 			if (act === "stream-volume" || act === "stream-mute" || act === "stream-focus") {
-				var list = Audio.streams || [];
-				var needle = String(target || "").trim().toLowerCase();
-				if (needle === "") return root.err("audio stream target required");
-				var idNum = parseInt(needle, 10);
-				var match = null;
-				for (var i = 0; i < list.length; i++) {
-					var n = list[i];
-					if (n && ((!isNaN(idNum) && n.id === idNum) || Audio.streamTitle(n).toLowerCase().indexOf(needle) >= 0)) {
-						match = n;
-						break;
-					}
-				}
+				if (String(target || "").trim() === "")
+					return root.err("audio stream target required");
+				var match = HalIpcModel.findByIdOrLabel(Audio.streams, target, n => n.id, n => Audio.streamTitle(n));
 				if (!match)
 					return root.err("audio stream not found: " + target);
 				if (act === "stream-focus") {
@@ -391,14 +366,12 @@ Scope {
 					return root.ok({ focused: match.id, title: Audio.streamTitle(match) });
 				}
 				if (act === "stream-volume") {
-					var rawSv = String(value || "").trim();
-					var sv = parseInt(rawSv, 10);
-					if (isNaN(sv))
+					var nextSv = HalIpcModel.parseRelativeNumber(value, Audio.streamVolume(match), 0, 100, false);
+					if (nextSv === null)
 						return root.err("invalid stream volume");
-					var nextSv = (rawSv.startsWith("+") || rawSv.startsWith("-")) ? (Audio.streamVolume(match) + sv) : sv;
-					Audio.setStreamVolume(match, Math.max(0, Math.min(100, nextSv)));
+					Audio.setStreamVolume(match, nextSv);
 				} else {
-					var sm = root.parseBool(value);
+					var sm = HalIpcModel.parseBool(value);
 					var curMuted = !!(match.audio && match.audio.muted);
 					if (sm === null || curMuted !== sm)
 						Audio.toggleStreamMute(match);
@@ -406,17 +379,9 @@ Scope {
 				return root.ok({ id: match.id, title: Audio.streamTitle(match), volume: Audio.streamVolume(match), muted: !!(match.audio && match.audio.muted) });
 			}
 			if (act === "sink" || act === "source") {
-				var devs = Audio.devices(act === "sink") || [];
-				var q = String(target || "").trim().toLowerCase();
-				if (q === "") return root.err(act + " device target required");
-				var did = parseInt(q, 10);
-				var chosen = null;
-				for (var j = 0; j < devs.length; j++) {
-					if ((!isNaN(did) && devs[j].value === did) || String(devs[j].label || "").toLowerCase().indexOf(q) >= 0) {
-						chosen = devs[j];
-						break;
-					}
-				}
+				if (String(target || "").trim() === "")
+					return root.err(act + " device target required");
+				var chosen = HalIpcModel.findByIdOrLabel(Audio.devices(act === "sink"), target, d => d.value, d => d.label);
 				if (!chosen)
 					return root.err(act + " device not found: " + target);
 				Audio.choose(chosen.value);
@@ -435,13 +400,11 @@ Scope {
 						return root.err("no active media player");
 					if (!pl.canSeek)
 						return root.err("player does not support seeking");
-					var rawSec = String(value || "").trim();
-					var sec = parseFloat(rawSec);
-					if (isNaN(sec))
-						return root.err("invalid seek seconds: " + value);
-					var dest = (rawSec.startsWith("+") || rawSec.startsWith("-")) ? ((pl.position || 0) + sec) : sec;
 					var maxLen = pl.length || 0;
-					pl.position = maxLen > 0 ? Math.max(0, Math.min(maxLen, dest)) : Math.max(0, dest);
+					var dest = HalIpcModel.parseRelativeNumber(value, pl.position || 0, 0, maxLen > 0 ? maxLen : null, true);
+					if (dest === null)
+						return root.err("invalid seek seconds: " + value);
+					pl.position = dest;
 					return root.ok({ identity: String(pl.identity ?? ""), position: Math.round(pl.position || 0), length: Math.round(maxLen) });
 				}
 				if (ma === "prev")
@@ -490,7 +453,7 @@ Scope {
 						body: String(r.body ?? ""),
 						urgency: r.urgency,
 						time: r.time,
-						actions: root.extractActions(r.actions)
+						actions: HalIpcModel.extractActions(r.actions)
 					});
 				}
 				return root.ok({ count: items.length, toastsCount: Notifications.toasts.count, items: items });
@@ -551,15 +514,8 @@ Scope {
 					}
 					return root.ok({ enabled: System.wifiOn, status: System.wifiStatus, networks: nets });
 				}
-				var wwant = root.parseBool(act);
-				if (act === "toggle")
-					System.toggleWifi();
-				else if (wwant !== null) {
-					if (System.wifiOn !== wwant)
-						System.toggleWifi();
-				} else if (act !== "status") {
+				if (!HalIpcModel.applyBoolToggle(act, System.wifiOn, () => System.toggleWifi()))
 					return root.err("unknown wifi action: " + act);
-				}
 				return root.ok({ wifiOn: System.wifiOn, wifiStatus: System.wifiStatus });
 			}
 			if (dom === "bt" || dom === "bluetooth") {
@@ -580,23 +536,10 @@ Scope {
 					}
 					return root.ok({ enabled: System.btEnabled, status: System.btStatus, devices: out });
 				}
-				var bwant = root.parseBool(act);
-				if (act === "toggle") {
-					System.toggleBt();
-				} else if (bwant !== null) {
-					if (System.btEnabled !== bwant)
-						System.toggleBt();
-				} else if (act === "connect" || act === "disconnect") {
-					var q = String(target || "").trim().toLowerCase();
-					if (q === "") return root.err("bluetooth device target required");
-					var found = null;
-					for (var k = 0; k < devs.length; k++) {
-						var bd = devs[k];
-						if (bd && (String(bd.address ?? "").toLowerCase() === q || System.btName(bd).toLowerCase().indexOf(q) >= 0)) {
-							found = bd;
-							break;
-						}
-					}
+				if (act === "connect" || act === "disconnect") {
+					if (String(target || "").trim() === "")
+						return root.err("bluetooth device target required");
+					var found = HalIpcModel.findByIdOrLabel(devs, target, bd => bd.address, bd => System.btName(bd));
 					if (!found)
 						return root.err("bluetooth device not found: " + target);
 					if (act === "connect")
@@ -604,9 +547,9 @@ Scope {
 					else
 						found.disconnect();
 					return root.ok({ action: act, name: System.btName(found), address: String(found.address ?? "") });
-				} else if (act !== "status") {
-					return root.err("unknown bluetooth action: " + act);
 				}
+				if (!HalIpcModel.applyBoolToggle(act, System.btEnabled, () => System.toggleBt()))
+					return root.err("unknown bluetooth action: " + act);
 				return root.ok({ btEnabled: System.btEnabled, btStatus: System.btStatus });
 			}
 			return root.err("unknown net domain: " + dom);
@@ -708,22 +651,7 @@ Scope {
 		}
 
 		function keybinds(filter: string): string {
-			var q = String(filter || "").trim().toLowerCase();
-			var items = [];
-			var list = Keybinds.entries || [];
-			for (var i = 0; i < list.length; i++) {
-				var e = list[i];
-				if (!e)
-					continue;
-				var hay = (String(e.category || "") + " " + String(e.action || "") + " " + String(e.chord || "")).toLowerCase();
-				if (q && hay.indexOf(q) < 0)
-					continue;
-				items.push({
-					category: String(e.category ?? ""),
-					action: String(e.action ?? ""),
-					chord: String(e.chord ?? "")
-				});
-			}
+			var items = HalIpcModel.filterKeybinds(Keybinds.entries, filter);
 			return root.ok({ count: items.length, items: items });
 		}
 
@@ -762,57 +690,14 @@ Scope {
 		function apps(action: string, query: string): string {
 			var act = String(action || "list").toLowerCase();
 			var all = DesktopEntries.applications.values ?? [];
-			var hidden = Prefs.hiddenAppIds || [];
 			if (act === "list") {
-				var q = String(query || "").trim().toLowerCase();
-				var out = [];
-				for (var i = 0; i < all.length; i++) {
-					var e = all[i];
-					if (!e)
-						continue;
-					var eid = String(e.id ?? "");
-					var ename = String(e.name ?? "");
-					var ecom = String(e.comment ?? "");
-					if (q && (eid + " " + ename + " " + ecom).toLowerCase().indexOf(q) < 0)
-						continue;
-					out.push({
-						id: eid,
-						name: ename,
-						comment: ecom,
-						hidden: hidden.indexOf(eid) >= 0
-					});
-				}
-				out.sort((a, b) => a.name.localeCompare(b.name));
+				var out = HalIpcModel.filterApps(all, Prefs.hiddenAppIds, query);
 				return root.ok({ count: out.length, items: out });
 			}
 			if (act === "launch") {
 				if (!query)
 					return root.err("app id or name required");
-				var exact = DesktopEntries.byId(query);
-				var chosen = exact;
-				if (!chosen) {
-					var needle = String(query).toLowerCase();
-					for (var j = 0; j < all.length; j++) {
-						var cand = all[j];
-						if (!cand)
-							continue;
-						if (String(cand.id ?? "").toLowerCase() === needle || String(cand.name ?? "").toLowerCase() === needle) {
-							chosen = cand;
-							break;
-						}
-					}
-					if (!chosen) {
-						for (var k = 0; k < all.length; k++) {
-							var cand2 = all[k];
-							if (!cand2)
-								continue;
-							if (String(cand2.id ?? "").toLowerCase().indexOf(needle) >= 0 || String(cand2.name ?? "").toLowerCase().indexOf(needle) >= 0) {
-								chosen = cand2;
-								break;
-							}
-						}
-					}
-				}
+				var chosen = HalIpcModel.findDesktopEntry(all, query, DesktopEntries.byId(query));
 				if (!chosen)
 					return root.err("app not found: " + query);
 				Hypr.exec(Commands.entryCommand(chosen));

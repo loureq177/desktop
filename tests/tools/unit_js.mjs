@@ -745,4 +745,41 @@ test("NotificationModel groups history, compares actions, and picks dismiss neig
 	assert.equal(NotifModel.pickNeighborBeforeDismissApp(vis, "Chat"), 11);
 });
 
+// --- HalIpcModel.js ----------------------------------------------------------
+const HalIpcModel = loadQmlJs("HalIpcModel.js");
+
+test("HalIpcModel parses booleans, relative numbers, toggles, lookups, and filters", () => {
+	assert.equal(HalIpcModel.parseBool("ON"), true);
+	assert.equal(HalIpcModel.parseBool("0"), false);
+	assert.equal(HalIpcModel.parseBool("maybe"), null);
+
+	assert.equal(HalIpcModel.parseRelativeNumber("+15", 50, 0, 100, false), 65);
+	assert.equal(HalIpcModel.parseRelativeNumber("-80", 50, 0, 100, false), 0);
+	assert.equal(HalIpcModel.parseRelativeNumber("120", 50, 0, 100, false), 100);
+	assert.equal(HalIpcModel.parseRelativeNumber("bad", 50, 0, 100, false), null);
+
+	let toggles = 0;
+	assert.equal(HalIpcModel.applyBoolToggle("on", false, () => toggles++), true);
+	assert.equal(toggles, 1);
+	assert.equal(HalIpcModel.applyBoolToggle("on", true, () => toggles++), true);
+	assert.equal(toggles, 1);
+	assert.equal(HalIpcModel.applyBoolToggle("toggle", true, () => toggles++), true);
+	assert.equal(toggles, 2);
+	assert.equal(HalIpcModel.applyBoolToggle("bogus", true, () => toggles++), false);
+
+	const devs = [{ value: 42, label: "Headphones" }, { value: 7, label: "HDMI Out" }];
+	assert.equal(HalIpcModel.findByIdOrLabel(devs, "42", d => d.value, d => d.label).label, "Headphones");
+	assert.equal(HalIpcModel.findByIdOrLabel(devs, "hdmi", d => d.value, d => d.label).value, 7);
+
+	const apps = [{ id: "org.example.Editor", name: "Text Editor", comment: "Code" }, { id: "org.example.Mail", name: "Mail", comment: "" }];
+	assert.equal(HalIpcModel.findDesktopEntry(apps, "mail", null).id, "org.example.Mail");
+	assert.equal(HalIpcModel.findDesktopEntry(apps, "edit", null).id, "org.example.Editor");
+	same(HalIpcModel.filterApps(apps, ["org.example.Mail"], "").map(a => [a.id, a.hidden]), [
+		["org.example.Mail", true],
+		["org.example.Editor", false],
+	]);
+	same(HalIpcModel.filterKeybinds([{ category: "Nav", action: "Focus", chord: "Super+H" }], "super+h").length, 1);
+	same(HalIpcModel.extractActions([{ identifier: "a", text: "Act" }]), [{ id: "a", text: "Act" }]);
+});
+
 console.log(`unit_js: ${passed} tests passed`);
