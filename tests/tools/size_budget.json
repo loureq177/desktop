@@ -6,7 +6,6 @@
     "home/.config/quickshell/widgets/LineIcons.js"
   ],
   "ceilings": {
-    "home/.local/bin/hal": 2914,
     "home/.config/hypr/hyprland/workspaces.lua": 1472,
     "home/.config/quickshell/views/Bar.qml": 1430,
     "home/.config/quickshell/views/ActionsDrawer.qml": 1373,

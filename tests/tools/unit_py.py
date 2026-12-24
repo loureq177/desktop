@@ -1173,8 +1173,8 @@ class TestHalRegressions(unittest.TestCase):
 
     def test_window_float_accepts_mode_before_or_after_selector(self):
         dispatched: list[str] = []
-        with mock.patch.object(self.hal, "_resolve_window_address", side_effect=lambda s: f"address:{s or 'active'}"), \
-             mock.patch.object(self.hal, "hypr_dispatch", side_effect=dispatched.append):
+        with mock.patch.object(self.hal.ops_wm, "_resolve_window_address", side_effect=lambda s: f"address:{s or 'active'}"), \
+             mock.patch.object(self.hal.ops_wm, "hypr_dispatch", side_effect=dispatched.append):
             self.assertEqual(self.hal.op_window("float", "on", "firefox")["float"], "enable")
             self.assertEqual(self.hal.op_window("float", "on", "firefox")["window"], "address:firefox")
             self.assertEqual(self.hal.op_window("float", "firefox", "off")["float"], "disable")
@@ -1185,7 +1185,7 @@ class TestHalRegressions(unittest.TestCase):
                 self.hal.op_window("float", "bogus", "firefox")
 
     def test_mcp_handle_message_catches_unexpected_tool_exceptions(self):
-        with mock.patch.object(self.hal, "_mcp_dispatch_tool", side_effect=ValueError("bad int")):
+        with mock.patch.object(self.hal.mcp, "_mcp_dispatch_tool", side_effect=ValueError("bad int")):
             reply = self.hal._mcp_handle_message({
                 "jsonrpc": "2.0",
                 "id": 7,
@@ -1205,8 +1205,8 @@ class TestHalRegressions(unittest.TestCase):
         fake_stdin = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")
         out_buf = io.BytesIO()
         fake_stdout = io.TextIOWrapper(out_buf, encoding="utf-8")
-        with mock.patch.object(self.hal.sys, "stdin", fake_stdin), \
-             mock.patch.object(self.hal.sys, "stdout", fake_stdout):
+        with mock.patch.object(self.hal.mcp.sys, "stdin", fake_stdin), \
+             mock.patch.object(self.hal.mcp.sys, "stdout", fake_stdout):
             self.hal.run_mcp_stdio()
         raw = out_buf.getvalue()
         self.assertIn(b"Content-Length:", raw)
@@ -1220,8 +1220,8 @@ class TestHalRegressions(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, stdout=b"/etc/foo.conf.pacnew\n", stderr=b"")
             raise AssertionError(f"unexpected call {argv}")
 
-        with mock.patch.object(self.hal.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
-             mock.patch.object(self.hal, "_run", side_effect=fake_run):
+        with mock.patch.object(self.hal.ops_sys.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
+             mock.patch.object(self.hal.ops_sys, "_run", side_effect=fake_run):
             res = self.hal.op_sys("updates")
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)

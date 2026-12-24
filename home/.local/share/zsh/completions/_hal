@@ -248,7 +248,7 @@ _hal() {
           case "$sub" in
             wifi) compadd status list on off toggle ;;
             bt|bluetooth) compadd status list on off toggle connect disconnect ;;
-            dns) compadd status auto cloudflare quad9 ;;
+            dns) compadd status auto cloudflare quad9 mullvad google ;;
             tailscale) compadd toggle ;;
           esac
           ;;
