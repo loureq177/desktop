@@ -30,7 +30,7 @@ UNITS="home/.config/systemd/user"
 }
 
 @test "catalog.toml has free keys and the shell's icons, and apply-apps renders all of it" {
-    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" apps "$REPO"
+    run python3 "$BATS_TEST_DIRNAME/tools/apps_check.py" "$REPO"
     assert_status 0
 }
 

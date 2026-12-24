@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, catalog/apps, and dead code.
+"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, and dead code.
 
-Usage: qml_check.py <lint|refs|seam|dead|apps> REPO
+Usage: qml_check.py <lint|refs|seam|dead> REPO
 """
 
-import importlib.machinery
-import importlib.util
-import json
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -496,99 +492,17 @@ def check_dead(repo: Path) -> list[str]:
     return problems
 
 
-# --- apps --------------------------------------------------------------------
-
-
-def check_apps(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    problems: list[str] = []
-    with open(repo / "home/.config/apps/catalog.toml", "rb") as f:
-        catalog = tomllib.load(f)
-
-    known_icons = {name for _, name in line_icons(qs)}
-    reserved = set(catalog["reserved"])
-
-    for b in catalog["browsers"]:
-        if b.get("engine") not in ("firefox", "chromium"):
-            problems.append(f"browser {b['id']}: engine is firefox or chromium")
-        if not any(b.get(s) for s in ("pacman", "flatpak", "pkgbuild")):
-            problems.append(f"browser {b['id']}: no package")
-
-    for item in catalog["browsers"] + [a for c in catalog["category"] for a in c["apps"]]:
-        for name in item.get("pkgbuild", []):
-            if not (repo / "home/.local/share/pkgbuilds" / name / "PKGBUILD").is_file():
-                problems.append(f"{item.get('id', item.get('name'))}: no PKGBUILD for {name}")
-
-    ids: set[str] = set()
-    keys: dict[str, str] = {}
-    for c in catalog["category"]:
-        where = f"category {c['id']}"
-        if c["id"] in ids:
-            problems.append(f"{where}: twice")
-        ids.add(c["id"])
-        key = c.get("key", "")
-        if not re.fullmatch(r"[A-Z]", key) or key in reserved:
-            problems.append(f"{where}: key {key!r} is not a free letter")
-        elif key in keys:
-            problems.append(f"{where}: key {key} is {keys[key]}'s too")
-        keys[key] = c["id"]
-        for icon in [c.get("icon", "")] + [a.get("icon", "") for a in c["apps"]]:
-            if icon and icon not in known_icons:
-                problems.append(f"{where}: {icon} is not in LineIcons.js")
-        for a in c["apps"]:
-            if len([k for k in ("url", "term", "exec") if k in a]) != 1:
-                problems.append(f"{where}: {a['name']} needs one of url, term, exec")
-            if "exec" in a and "class" not in a:
-                problems.append(f"{where}: {a['name']} runs a program but names no window class")
-            if a.get("app_icon", "").startswith("icons/") and not (qs / a["app_icon"]).is_file():
-                problems.append(f"{where}: {a['app_icon']} is not in the repo")
-
-    tmp = tempfile.mkdtemp(prefix="apps-check-")
-    old_xdg = os.environ.get("XDG_CONFIG_HOME")
-    os.environ["XDG_CONFIG_HOME"] = tmp
-    try:
-        loader = importlib.machinery.SourceFileLoader("apply_apps", str(repo / "home/.local/bin/apply-apps"))
-        spec = importlib.util.spec_from_loader("apply_apps", loader)
-        assert spec is not None
-        apps = importlib.util.module_from_spec(spec)
-        loader.exec_module(apps)
-        specials = []
-        for c in catalog["category"]:
-            for i, a in enumerate(c["apps"]):
-                s = apps.special(c, a, c["key"])
-                s["name"] = f"{c['id']}-{i}"
-                specials.append(s)
-        for b in catalog["browsers"]:
-            apps.render(catalog, {"browser": b["id"], "special": specials})
-            lua = Path(tmp) / "apps/apps.lua"
-            if shutil.which("luac"):
-                run = subprocess.run(["luac", "-p", str(lua)], capture_output=True, text=True)
-                if run.returncode:
-                    problems.append(f"apps.lua for {b['id']}: {run.stderr.strip()}")
-            shell = json.loads((Path(tmp) / "apps/apps.json").read_text())
-            if len(shell["specials"]) != len(specials):
-                problems.append(f"apps.json for {b['id']}: specials missing")
-    finally:
-        if old_xdg is None:
-            os.environ.pop("XDG_CONFIG_HOME", None)
-        else:
-            os.environ["XDG_CONFIG_HOME"] = old_xdg
-        shutil.rmtree(tmp, ignore_errors=True)
-    return problems
-
-
 CHECKS = {
     "lint": check_lint,
     "refs": check_refs,
     "seam": check_seam,
     "dead": check_dead,
-    "apps": check_apps,
 }
 
 
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[1] not in CHECKS:
-        sys.exit("usage: qml_check.py <lint|refs|seam|dead|apps> REPO")
+        sys.exit("usage: qml_check.py <lint|refs|seam|dead> REPO")
     problems = CHECKS[sys.argv[1]](Path(sys.argv[2]).resolve())
     if problems:
         sys.exit("\n".join(sorted(set(problems))))
