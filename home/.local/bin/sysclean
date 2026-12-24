@@ -105,7 +105,8 @@ step_system() {
 
 step_caches() {
     task_status "Clearing user caches"
-    rm -rf "$HOME/.cache/pkgbuilds" "$HOME/.cache/thumbnails/"* "$HOME/.cache/debuginfod_client/"* 2>/dev/null || true
+    local cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+    rm -rf "$cache/pkgbuilds" "$cache/thumbnails/"* "$cache/debuginfod_client/"* 2>/dev/null || true
     echo "Builds, thumbnails, debuginfod"
 }
 

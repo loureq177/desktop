@@ -2,6 +2,7 @@
 Description=Cliphist image clipboard watcher
 PartOf=hyprland-session.target
 After=hyprland-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
 ExecStart=/usr/bin/wl-paste --type image --watch cliphist -max-items 100 store
