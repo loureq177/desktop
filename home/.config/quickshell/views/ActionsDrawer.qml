@@ -1,6 +1,5 @@
 import ".."
 import "../widgets"
-import "../widgets/Input.js" as ListNav
 import "./actionmenu"
 import QtQuick
 import QtQuick.Controls
@@ -21,6 +20,13 @@ Drawer {
 	property bool editInAvailable: false
 	property int editIndex: 0
 	property string dragId: ""
+
+	onEditInAvailableChanged: {
+		if (editInAvailable)
+			mainFlick.contentY = Math.max(0, mainFlick.contentHeight - mainFlick.height);
+		else
+			mainFlick.contentY = 0;
+	}
 
 	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
 	tall: subView === "sound"
@@ -768,8 +774,10 @@ Drawer {
 			case Qt.Key_Space:
 				if (win.navRow === 0)
 					event.key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
-				else if (win.navRow < win.sliders.length)
-					event.key === Qt.Key_Space || briRow.pageRequested();
+				else if (win.navRow < win.sliders.length) {
+					if (event.key !== Qt.Key_Space)
+						briRow.pageRequested();
+				}
 				else if (tile)
 					event.key === Qt.Key_Space ? tile.flip() : tile.open();
 				break;
@@ -1294,50 +1302,11 @@ Drawer {
 		onBackRequested: win.subView = "main"
 	}
 
-	SubViewPage {
+	NightLightSubView {
 		id: nightPage
 		anchors.fill: parent
 		visible: win.subView === "nightlight"
-		title: "Warm light"
-		subtitle: "From " + Modes.nightStart + " to " + Modes.dayStart
-		enabledState: Modes.nightLight
-		tone: Theme.warning
-		toggleKey: "W"
 		onBackRequested: win.subView = "main"
-		onToggleRequested: Modes.toggleNightLight()
-
-		Keys.onPressed: event => {
-			var key = event.key;
-			if (key === Qt.Key_H || key === Qt.Key_Left) {
-				Modes.setNightLightKelvin(Math.min(Modes.nightLightWeakest, Modes.nightLightKelvin + 100));
-			} else if (key === Qt.Key_L || key === Qt.Key_Right) {
-				Modes.setNightLightKelvin(Math.max(Modes.nightLightStrongest, Modes.nightLightKelvin - 100));
-			} else if (key === Qt.Key_Space || key === Qt.Key_W) {
-				event.isAutoRepeat || Modes.toggleNightLight();
-			} else if (key === Qt.Key_O) {
-				event.isAutoRepeat || Panels.open("launcher", "settings", { section: "desktop", back: { panel: "actions", mode: "nightlight" } });
-			} else if (ListNav.back(event)) {
-				nightPage.backRequested();
-			} else {
-				return;
-			}
-			event.accepted = true;
-		}
-
-		SliderRow {
-			current: false
-			icon: "moon"
-			label: Modes.nightLightStrength + "%"
-			ready: true
-			muted: !Modes.nightLight
-			tone: Theme.warning
-			value: Modes.nightLightStrength
-			iconInteractive: true
-			onIconClicked: Modes.toggleNightLight()
-			onScrubbed: v => Modes.setNightLightKelvin(Modes.kelvinFor(v))
-			pageName: "Warm light schedule"
-			onPageRequested: Panels.open("launcher", "settings", { section: "desktop", back: { panel: "actions", mode: "nightlight" } })
-		}
 	}
 
 	FocusSubView {
