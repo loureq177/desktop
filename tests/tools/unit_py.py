@@ -10,6 +10,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -1088,6 +1089,10 @@ class TestHal(unittest.TestCase):
 
         comp_file = REPO / "home/.local/share/zsh/completions/_hal"
         self.assertEqual(comp_file.read_text(), self.completions.ZSH_COMPLETION)
+        for alias, target in self.spec.ALIAS_MAP.items():
+            if alias != target:
+                pattern = rf"(?m)^\s+(?:[^)\n]*\|)?{re.escape(alias)}(?:\|[^)\n]*)?\)\s+cmd={re.escape(target)}\b"
+                self.assertRegex(self.completions.ZSH_COMPLETION, pattern)
 
     def test_help_covers_shorthands_and_completion_lists_every_command(self):
         import io

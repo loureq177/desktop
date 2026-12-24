@@ -8,6 +8,7 @@ from typing import Any
 
 from hal.spec import COMMAND_BY_NAME, COMMANDS, MODE_SHORTHANDS, _resolve_command
 
+
 class Style:
     def __init__(self, mode: str = "auto", *, stream: Any = None) -> None:
         target = stream if stream is not None else sys.stdout
@@ -42,18 +43,10 @@ class Style:
 def _colorize_usage(text: str, s: Style) -> str:
     if not s.on:
         return text
-    parts = text.split()
-    out: list[str] = []
-    for i, tok in enumerate(parts):
-        if i <= 1 and not tok.startswith(("[", "<", "-")):
-            out.append(f"{s.lit}{tok}{s.z}")
-        elif tok.startswith(("[", "<")):
-            out.append(f"{s.ph}{tok}{s.z}")
-        elif tok.startswith("-"):
-            out.append(f"{s.lit}{tok}{s.z}")
-        else:
-            out.append(f"{s.lit}{tok}{s.z}")
-    return " ".join(out)
+    return " ".join(
+        f"{s.ph}{tok}{s.z}" if tok.startswith(("[", "<")) else f"{s.lit}{tok}{s.z}"
+        for tok in text.split()
+    )
 
 
 def _colorize_spec(spec: str, s: Style) -> str:

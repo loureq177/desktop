@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 
 from hal.ipc import _bin, _run, hypr_json, qs_hal
-from hal.spec import _command_entries
+from hal.spec import ALIAS_MAP, _command_entries
+
 
 def _complete_topic(topic: str) -> list[str]:
     """Emit fast 'value:description' lines for zsh _describe; never raise."""
@@ -161,10 +162,7 @@ _hal() {
 
   # Resolve short aliases
   case "$cmd" in
-    s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
-    bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
-    n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
+@@ALIASES@@
   esac
 
   case "$cmd" in
@@ -420,8 +418,21 @@ def _zsh_quote(text: str) -> str:
     return text.replace("'", "'\\''")
 
 
-ZSH_COMPLETION = _ZSH_COMPLETION_TEMPLATE.replace(
-    "@@COMMANDS@@",
-    "\n".join(f"    '{_zsh_quote(name)}:{_zsh_quote(desc)}'" for name, desc in _command_entries()),
+def _zsh_alias_cases() -> str:
+    by_target: dict[str, list[str]] = {}
+    for alias, target in ALIAS_MAP.items():
+        if alias != target:
+            by_target.setdefault(target, []).append(alias)
+    return "\n".join(
+        f"    {'|'.join(aliases)}) cmd={target} ;;"
+        for target, aliases in by_target.items()
+    )
+
+
+ZSH_COMPLETION = (
+    _ZSH_COMPLETION_TEMPLATE.replace(
+        "@@COMMANDS@@",
+        "\n".join(f"    '{_zsh_quote(name)}:{_zsh_quote(desc)}'" for name, desc in _command_entries()),
+    ).replace("@@ALIASES@@", _zsh_alias_cases())
 )
 

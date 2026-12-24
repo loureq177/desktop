@@ -88,10 +88,22 @@ _hal() {
 
   # Resolve short aliases
   case "$cmd" in
-    s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
-    bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
-    n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
+    s) cmd=state ;;
+    h) cmd=health ;;
+    p) cmd=panel ;;
+    a) cmd=audio ;;
+    bri|b) cmd=brightness ;;
+    w) cmd=window ;;
+    ws) cmd=workspace ;;
+    m) cmd=monitor ;;
+    n|notifications) cmd=notif ;;
+    l) cmd=look ;;
+    c) cmd=capture ;;
+    cb) cmd=clipboard ;;
+    k) cmd=keys ;;
+    cfg) cmd=prefs ;;
+    r) cmd=reload ;;
+    bluetooth) cmd=net ;;
   esac
 
   case "$cmd" in

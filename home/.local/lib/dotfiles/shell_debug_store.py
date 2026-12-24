@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
 import contextlib
 import fcntl
 import json
 import os
-from pathlib import Path
 import shlex
 import shutil
 import subprocess
 import threading
 import time
+from collections import OrderedDict
+from pathlib import Path
 from typing import Any
 
 from shell_debug_parsers import is_reload_error_event, make_fingerprint, now_iso
@@ -327,11 +327,6 @@ def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) ->
             pass
 
     threading.Thread(target=_dispatch, daemon=True).start()
-
-
-def send_notification(ev: dict[str, Any], count: int, log_path: Path) -> None:
-    urgency, title, body, snippet = format_batch_notification([(ev, count)], log_path)
-    _dispatch_notification(urgency, title, body, snippet)
 
 
 def send_batch_notification(items: list[tuple[dict[str, Any], int]], log_path: Path) -> None:

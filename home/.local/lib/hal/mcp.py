@@ -125,7 +125,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "hal_system",
-        "description": "Control look (status/dump/themes/theme/accent/wallpapers/wallpaper/set/reset), network/Bluetooth (status/wifi/bt/dns/tailscale/vpn), shell prefs (list/get/set/reset/hidden-apps/hide-app/unhide-app), clipboard (list/get/copy/wipe), weather (status/refresh), debug (status/on/off/toggle/log/scan/clear), keys (filter), cmd (list/run), app (list/launch/defaults/default), cloud (list/add/remove), sys (info/battery/updates/reload), Hyprland Lua eval, and power (lock/screensaver; suspend/logout/reboot/poweroff require confirm=true).",
+        "description": "Control look (status/dump/themes/theme/accent/wallpapers/wallpaper/set/reset), network/Bluetooth (status/wifi/bt/dns/tailscale/vpn), shell prefs (list/get/set/reset/hidden-apps/hide-app/unhide-app), clipboard (list/get/copy/wipe), weather (status/refresh), debug (status/on/off/toggle/log/scan/clear), keys (filter), cmd (list/run), app (list/launch/defaults/default), cloud (list/add/remove), sys (info/battery/updates/reload), and power (lock/screensaver; suspend/logout/reboot/poweroff require confirm=true).",
         "inputSchema": {
             "type": "object",
             "properties": {

@@ -9,16 +9,16 @@ summary.json) with deduplicated desktop notifications.
 from __future__ import annotations
 
 import argparse
-from collections import OrderedDict
 import json
 import os
-from pathlib import Path
 import selectors
 import shutil
 import signal
 import subprocess
 import sys
 import time
+from collections import OrderedDict
+from pathlib import Path
 from typing import Any
 
 _LIB_DIR = str(Path(__file__).resolve().parent.parent / "lib/dotfiles")
@@ -29,43 +29,31 @@ from shell_debug_parsers import (  # noqa: E402
     SYSTEMD_SKIP_UNITS,
     UNIT_NAME,
     QuickshellLogAssembler,
-    clean_quickshell_message,
-    is_quickshell_reload_ok,
-    is_reload_error_event,
     make_fingerprint,
     now_iso,
     parse_hyprland_line,
     parse_quickshell_line,
     parse_systemd_journal_entry,
-    strip_ansi,
 )
 from shell_debug_store import (  # noqa: E402
     DEFAULT_BATCH_MS,
     DEFAULT_COOLDOWN_SEC,
     EventStore,
     NotificationBatcher,
-    format_agent_snippet,
     format_batch_notification,
     send_batch_notification,
-    send_notification,
 )
 
 __all__ = [
     "EventStore",
     "NotificationBatcher",
     "QuickshellLogAssembler",
-    "clean_quickshell_message",
-    "format_agent_snippet",
     "format_batch_notification",
-    "is_quickshell_reload_ok",
-    "is_reload_error_event",
     "make_fingerprint",
     "parse_hyprland_line",
     "parse_quickshell_line",
     "parse_systemd_journal_entry",
     "send_batch_notification",
-    "send_notification",
-    "strip_ansi",
 ]
 
 
