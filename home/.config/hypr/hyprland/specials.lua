@@ -2,6 +2,7 @@
 -- with SUPER + SHIFT. Chosen with apply-apps (apps/apps.lua via hyprland/util.lua).
 
 local util = require("hyprland.util")
+local focus = require("hyprland.focus")
 local specials = util.apps.specials
 
 -- A window opened over a special workspace goes to the one under it. Its app's own stay,
@@ -98,43 +99,27 @@ local function find_regular_window(name)
 	return nil
 end
 
-local function has_exclusive_layer()
-	for _, l in ipairs(hl.get_layers() or {}) do
-		if l.keyboard_interactivity == 1 then
-			return true
-		end
-	end
-	return false
-end
-
 -- Opening a special while an exclusive Quickshell panel is up lets the panel close via
 -- `activespecial`, but Hyprland's refocusLastWindow can immediately pull focus back to the
 -- underlying workspace window and bounce the special shut (e.g. cursor over the bar).
 -- Once no exclusive layer holds the keyboard, ensure `name` stays open and focused.
 local function settle_open(name, tries)
-	tries = tries or 30
-	if has_exclusive_layer() then
-		if tries > 0 then
-			hl.timer(function()
-				settle_open(name, tries - 1)
-			end, { timeout = 10, type = "oneshot" })
+	focus.when_layers_free(function()
+		local showing = hl.get_active_special_workspace()
+		if showing == nil or name_of(showing) ~= name then
+			hl.dispatch(hl.dsp.workspace.toggle_special(name))
+			return
 		end
-		return
-	end
-	local showing = hl.get_active_special_workspace()
-	if showing == nil or name_of(showing) ~= name then
-		hl.dispatch(hl.dsp.workspace.toggle_special(name))
-		return
-	end
-	local active = hl.get_active_window()
-	if active == nil or active.workspace == nil or not active.workspace.special or name_of(active.workspace) ~= name then
-		for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
-			if w.mapped then
-				hl.dispatch(hl.dsp.focus({ window = w }))
-				return
+		local active = hl.get_active_window()
+		if active == nil or active.workspace == nil or not active.workspace.special or name_of(active.workspace) ~= name then
+			for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
+				if w.mapped then
+					hl.dispatch(hl.dsp.focus({ window = w }))
+					return
+				end
 			end
 		end
-	end
+	end, tries)
 end
 
 -- Hiding one over an empty workspace leaves the keyboard on its window, and the next
@@ -162,7 +147,7 @@ local function toggle(name, monitor_name)
 			return
 		end
 	end
-	local exclusive = opening and has_exclusive_layer()
+	local exclusive = opening and focus.has_exclusive_layer()
 	if opening or ws == nil or ws.windows > 0 then
 		hl.dispatch(hl.dsp.workspace.toggle_special(name))
 		if exclusive then

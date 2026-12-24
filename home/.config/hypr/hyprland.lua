@@ -42,20 +42,28 @@ local function integrated(card)
 	return vendor == "0x1002" and read_file(card .. "/device/mem_info_vram_vendor") == ""
 end
 
-local function has_nvidia()
+local function drm_cards()
+	local cards = {}
 	local p = io.popen("ls -d /sys/class/drm/card[0-9]* 2>/dev/null")
 	if p == nil then
-		return false
+		return cards
 	end
-	local found = false
 	for card in p:lines() do
-		if card:match("/card%d+$") and read_file(card .. "/device/vendor") == "0x10de" then
-			found = true
-			break
+		if card:match("/card%d+$") then
+			table.insert(cards, card)
 		end
 	end
 	p:close()
-	return found
+	return cards
+end
+
+local function has_nvidia()
+	for _, card in ipairs(drm_cards()) do
+		if read_file(card .. "/device/vendor") == "0x10de" then
+			return true
+		end
+	end
+	return false
 end
 
 local function file_exists(path)
@@ -70,18 +78,12 @@ end
 -- With an iGPU + dGPU, render the session on the iGPU; the dGPU is for what asks for it.
 local function prefer_integrated()
 	local igpu, others = nil, {}
-	local p = io.popen("ls -d /sys/class/drm/card[0-9]* 2>/dev/null")
-	if p ~= nil then
-		for card in p:lines() do
-			if card:match("/card%d+$") then
-				if igpu == nil and integrated(card) then
-					igpu = card
-				else
-					table.insert(others, card)
-				end
-			end
+	for _, card in ipairs(drm_cards()) do
+		if igpu == nil and integrated(card) then
+			igpu = card
+		else
+			table.insert(others, card)
 		end
-		p:close()
 	end
 	if igpu == nil or others[1] == nil then
 		return

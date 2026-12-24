@@ -67,24 +67,36 @@ local function score_window(w, classes, class_order, hints, pids, target_special
 	return score
 end
 
+function M.has_exclusive_layer()
+	for _, l in ipairs(hl.get_layers() or {}) do
+		if l.keyboard_interactivity == 1 then return true end
+	end
+	return false
+end
+
+-- Runs `fn` once no exclusive layer holds the keyboard (retrying at 10ms intervals).
+function M.when_layers_free(fn, tries)
+	tries = tries or 30
+	if M.has_exclusive_layer() then
+		if tries > 0 then
+			hl.timer(function()
+				M.when_layers_free(fn, tries - 1)
+			end, { timeout = 10, type = "oneshot" })
+		end
+		return
+	end
+	fn()
+end
+
 -- Focuses window `address` once no exclusive layer holds the keyboard.
 function M.focus_when_free(address, tries, on_done)
-	tries = tries or 30
-	for _, l in ipairs(hl.get_layers() or {}) do
-		if l.keyboard_interactivity == 1 then
-			if tries > 0 then
-				hl.timer(function()
-					M.focus_when_free(address, tries - 1, on_done)
-				end, { timeout = 10, type = "oneshot" })
-			end
-			return
+	M.when_layers_free(function()
+		hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
+		if on_done ~= nil then
+			-- Let the compositor hand the keyboard over before keys are sent to the window.
+			hl.timer(on_done, { timeout = 150, type = "oneshot" })
 		end
-	end
-	hl.dispatch(hl.dsp.focus({ window = "address:" .. address }))
-	if on_done ~= nil then
-		-- Let the compositor hand the keyboard over before keys are sent to the window.
-		hl.timer(on_done, { timeout = 150, type = "oneshot" })
-	end
+	end, tries)
 end
 
 -- Focuses a mapped window matching `app_class`, preferring title hits and non-special workspaces.
