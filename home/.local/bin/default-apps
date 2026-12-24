@@ -114,7 +114,7 @@ def parse_desktop_file(path):
             name = v
         elif k == "MimeType":
             mimes = [m.strip() for m in v.split(";") if m.strip()]
-        elif k == "Hidden" and v.lower() == "true":
+        elif k in ("Hidden", "NoDisplay") and v.lower() == "true":
             hidden = True
     if hidden or not name:
         return None
