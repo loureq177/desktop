@@ -3,7 +3,6 @@ import "../../widgets"
 import "../../widgets/Input.js" as ListNav
 import "."
 import Quickshell
-import Quickshell.Io
 import Quickshell.Networking
 import QtQuick
 import QtQuick.Layouts
@@ -211,8 +210,8 @@ SubViewPage {
 			certField.text = kept.cert;
 		}
 		promptItem = item;
-		if (item.enterprise && !certFind.running)
-			certFind.running = true;
+		if (item.enterprise)
+			certFind.run();
 		var fields = item.enterprise ? [userField, passField, certField] : [passField];
 		(fields.find(f => f.text === "") ?? fields[fields.length - 1]).focusInput();
 	}
@@ -346,17 +345,16 @@ SubViewPage {
 		onTriggered: root.scanning = false
 	}
 
-	Process {
+	CommandRunner {
 		id: certFind
+		mode: "latest"
 		command: ["fd", "--type", "f", "-e", "pem", "-e", "crt", "-e", "cer", "-e", "der", "--max-results", "300", ".", root.home]
-		stdout: StdioCollector {
-			onStreamFinished: {
-				var prefix = root.home + "/";
-				root.certFiles = this.text.split("\n").filter(l => l !== "").map(full => ({
-					full: full,
-					rel: "~/" + (full.startsWith(prefix) ? full.slice(prefix.length) : full)
-				})).sort((a, b) => a.rel.split("/").length - b.rel.split("/").length || a.rel.localeCompare(b.rel));
-			}
+		onFinished: (code, out) => {
+			var prefix = root.home + "/";
+			root.certFiles = out.split("\n").filter(l => l !== "").map(full => ({
+				full: full,
+				rel: "~/" + (full.startsWith(prefix) ? full.slice(prefix.length) : full)
+			})).sort((a, b) => a.rel.split("/").length - b.rel.split("/").length || a.rel.localeCompare(b.rel));
 		}
 	}
 

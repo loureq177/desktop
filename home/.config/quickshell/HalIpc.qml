@@ -27,16 +27,10 @@ Scope {
 		var out = [];
 		if (!raw)
 			return out;
-		if (typeof raw.count === "number" && typeof raw.get === "function") {
-			for (var i = 0; i < raw.count; i++) {
-				var a = raw.get(i);
-				out.push({ id: String(a.identifier ?? ""), text: String(a.text ?? "") });
-			}
-		} else if (Array.isArray(raw)) {
-			for (var j = 0; j < raw.length; j++) {
-				var b = raw[j];
-				out.push({ id: String(b.identifier ?? ""), text: String(b.text ?? "") });
-			}
+		var len = typeof raw.count === "number" ? raw.count : (raw.length || 0);
+		for (var i = 0; i < len; i++) {
+			var a = typeof raw.get === "function" ? raw.get(i) : raw[i];
+			out.push({ id: String(a.identifier ?? ""), text: String(a.text ?? "") });
 		}
 		return out;
 	}

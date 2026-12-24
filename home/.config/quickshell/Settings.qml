@@ -695,11 +695,7 @@ Singleton {
 
 	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, defaultAppEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
-	function inputText(e: var): string { return M.inputText(e); }
-	function range(e: var): string { return M.range(e); }
-	function describe(e: var): string { return M.describe(e); }
 	function changed(e: var): bool { return e.isChanged ? e.isChanged() : false; }
-	function stepped(e: var, delta: int): var { return M.stepped(e, delta); }
 	function clearError(): void { root.lastError = ""; }
 
 	// View-ready descriptor for ResultList so it stays decoupled from Settings.

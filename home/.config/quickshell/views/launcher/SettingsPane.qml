@@ -1,5 +1,6 @@
 import "../.."
 import "../../Search.js" as Search
+import "../../SettingsModel.js" as SettingsModel
 import QtQuick
 
 // Pages as other systems have them (Settings.pages), typing searches them all: Enter edits,
@@ -33,7 +34,7 @@ LauncherPane {
 	editable: mode !== "arrange"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
 		: mode === "choose" ? "Pick " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
-		: mode === "type" ? "A value for " + (editing?.label ?? "").toLowerCase() + (editing ? Settings.range(editing) : "")
+		: mode === "type" ? "A value for " + (editing?.label ?? "").toLowerCase() + (editing ? SettingsModel.range(editing) : "")
 		: !Settings.loaded ? "Loading settings…"
 		: section !== "" ? "Search " + sectionLabel.toLowerCase() + "…"
 		: "Search settings…"
@@ -66,8 +67,9 @@ LauncherPane {
 		}
 		// A value steps; elsewhere → goes in (a page, the choices, a value to type), ← out.
 		var e = mode === "browse" ? current : null;
-		if (e && !e.stepless && Settings.stepped(e, delta) !== undefined) {
-			list.keepIndex(() => Settings.set(e, Settings.stepped(e, delta)));
+		var next = e && !e.stepless ? SettingsModel.stepped(e, delta) : undefined;
+		if (next !== undefined) {
+			list.keepIndex(() => Settings.set(e, next));
 			return;
 		}
 		if (repeat)
@@ -215,7 +217,7 @@ LauncherPane {
 		mode = e.kind === "enum" ? "choose" : "type";
 		list.currentIndex = 0;
 		Settings.clearError();
-		pane.queryRequested(mode === "type" ? Settings.inputText(e) : "");
+		pane.queryRequested(mode === "type" ? SettingsModel.inputText(e) : "");
 		if (mode === "type")
 			Qt.callLater(() => pane.selectAllRequested());
 	}
@@ -352,7 +354,7 @@ LauncherPane {
 			return links.concat(pages, shown.map(e => ({
 				label: e.label,
 				subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
-				desc: pane.mode === "browse" ? Settings.describe(e) : "",
+				desc: pane.mode === "browse" ? SettingsModel.describe(e) : "",
 				alwaysDesc: pane.mode === "browse",
 				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
 				lineIcon: e.icon,

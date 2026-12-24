@@ -259,16 +259,11 @@ Singleton {
 	function playerIcon(player: var): string {
 		if (!player)
 			return "";
-		var de = String(player.desktopEntry || "").toLowerCase();
-		var id = String(player.identity || "").toLowerCase();
-		var entry = (DesktopEntries.applications.values ?? []).find(e => {
-			var eid = (e.id || "").toLowerCase();
-			var name = (e.name || "").toLowerCase();
-			return (de !== "" && (eid === de || eid.endsWith("." + de)))
-				|| (id !== "" && (name === id || eid === id || eid.endsWith("." + id)));
-		});
+		var entry = desktopEntryFor(player, null);
 		if (entry?.icon)
 			return Commands.iconSource(entry.icon);
+		var de = String(player.desktopEntry || "").toLowerCase();
+		var id = String(player.identity || "").toLowerCase();
 		var sp = Prefs.specials.find(s => {
 			var p = String(s.player || "").toLowerCase();
 			var t = String(s.title || "").toLowerCase();
@@ -482,16 +477,7 @@ Singleton {
 			if (resolved !== "")
 				return resolved;
 		}
-		var bin = String(props["application.process.binary"] || "").toLowerCase();
-		var app = streamTitle(node).toLowerCase();
-		var mprisDe = String(mprisFor(node)?.desktopEntry || "").toLowerCase();
-		var entry = (DesktopEntries.applications.values ?? []).find(e => {
-			var id = (e.id || "").toLowerCase();
-			var name = (e.name || "").toLowerCase();
-			return (bin !== "" && (id === bin || id.endsWith("." + bin)))
-				|| (mprisDe !== "" && (id === mprisDe || id.endsWith("." + mprisDe)))
-				|| name === app;
-		});
+		var entry = desktopEntryFor(mprisFor(node), node);
 		return entry?.icon ? Commands.iconSource(entry.icon) : "";
 	}
 
