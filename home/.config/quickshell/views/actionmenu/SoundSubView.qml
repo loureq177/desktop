@@ -8,12 +8,12 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 
-// Unified Sound & Media view with full keyboard reachability across inline player switcher,
-// time scrubber, transport buttons, per-app sliders, output volume & devices, and input volume & devices.
+// Unified Sound & Media view with full keyboard reachability across all controls.
 SubViewPage {
 	id: root
 
-	showHeader: false
+	title: "Sound & Media"
+	showHeader: true
 	showToggle: false
 	spacing: 6
 	fillHeight: true
