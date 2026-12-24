@@ -38,7 +38,10 @@ enable_user_unit() {
 if command -v flatpak &>/dev/null; then
     _log_info "Configuring Flatpak and installing applications..."
     flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-    { pkglist flatpak.txt; picked flatpak; } | xargs -r -d '\n' flatpak install --user -y --or-update flathub
+    {
+        pkglist flatpak.txt
+        picked flatpak
+    } | xargs -r -d '\n' flatpak install --user -y --or-update flathub
     _log_ok "Flatpaks installed."
 fi
 
@@ -55,11 +58,6 @@ while IFS= read -r name; do
     pkgbuild_install "$name" "$(pkgbuild_latest "$name" 2>/dev/null || true)" || _log_warn "Could not build $name."
 done < <(pkgbuild_names)
 
-# Anthropic's installer, when a special runs Claude Code: claude in ~/.local/bin.
-if grep -qx 'term = "claude"' "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" 2>/dev/null && ! command -v claude &>/dev/null; then
-    _log_info "Installing Claude Code..."
-    curl -fsSL https://claude.ai/install.sh | bash || _log_warn "Could not install Claude Code."
-fi
 # Google's installer, when a special runs the Antigravity CLI: agy in ~/.local/bin.
 if grep -qx 'term = "agy"' "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" 2>/dev/null && ! command -v agy &>/dev/null; then
     _log_info "Installing the Antigravity CLI..."
@@ -129,6 +127,12 @@ if ! err="$(stow --simulate --restow --target ~ home 2>&1)"; then
 fi
 stow --verbose --restow --target ~ home
 
+# With --no-dotfiles, ensure Ghostty still loads hal's arch.conf and theme (ui.conf).
+if [ ! -e "$cfg_dir/ghostty/config" ]; then
+    mkdir -p "$cfg_dir/ghostty"
+    printf 'config-file = arch.conf\n' >"$cfg_dir/ghostty/config"
+fi
+
 _log_info "Rendering the browser and the apps..."
 "$HOME/.local/bin/apply-apps" --no-reload || _log_warn "Failed to render ~/.config/apps/apps.toml."
 
@@ -173,7 +177,7 @@ systemctl --user daemon-reload 2>/dev/null || true
 # units in ~/.config/systemd/user are somebody else's business.
 while IFS= read -r unit; do
     base="$(basename "$unit")"
-    [[ "$base" == *@.* ]] && continue
+    [[ "$base" == *@.* || "$base" == "shell-debug.service" ]] && continue
     enable_user_unit "$base"
 done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket,path} 2>/dev/null | sort)
 # Shipped by their packages, configured here; the session starts them.

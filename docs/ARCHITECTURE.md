@@ -24,13 +24,19 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `shell.qml`: root loader assembling views and singletons.
 - **State singletons**: `Theme.qml`, `Prefs.qml`, `Panels.qml`, `Hypr.qml`, `Audio.qml`, `Battery.qml`, `Brightness.qml`, `Modes.qml`, `Notifications.qml`, `Settings.qml`, `Commands.qml`, `Keybinds.qml`, `System.qml`, `Weather.qml`.
 - **IPC seam**: `HalIpc.qml` (`IpcHandler { target: "hal" }`) is the single JSON RPC surface between external callers (`hal`) and Quickshell state/actions.
-- **Primitives**: `widgets/` (`CommandRunner`, `Drawer`, `ModalWindow`, `SelectList`, `LineIcon`, `StyledText`, etc.) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
+- **Primitives**: `widgets/` (`CommandRunner`, `Drawer`, `GradientRing`, `SectionDivider`, `SelectList`, `LineIcon`, `StyledText`, etc.) and `views/bar/` (`BarLit`, `BatteryIcon`, `BarMonoIcon`) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
 - **Views**: `views/` (`Bar`, `ActionsDrawer`, `LockScreen`, `Screensaver`, `LookView`, `NotificationCenter`, `NotificationToasts`, `Osd`, `PowerView`, `RecordOverlay`, `SpecialOverlay`, `WeatherView`, `launcher/*`, `actionmenu/*`).
 
 ### 3. CLI, MCP & User Scripts (`home/.local/bin/`, `home/.local/lib/`)
-- `home/.local/bin/hal` (+ `home/.local/lib/hal/`): unified JSON-first CLI, MCP stdio server (`hal mcp`), live inspection (`state`, `health`, `events`), and shell/compositor control.
+- `home/.local/bin/hal` + `home/.local/lib/hal/` (`ipc`, `ops_shell`, `ops_wm`, `ops_sys`, `mcp`, `spec`, `help_fmt`, `fmt`, `completions`, `cli`): unified JSON-first CLI, MCP stdio server (`hal mcp`), live inspection (`state`, `health`, `events`), and shell/compositor control.
+- `home/.local/bin/shell-debug` + `home/.local/lib/dotfiles/shell_debug_{parsers,store}.py`: locked JSONL/summary runtime error tracker.
 - `home/.local/bin/apply-ui` & `home/.local/bin/apply-apps`: single-source-of-truth config renderers.
-- Feature scripts: `screenshot`, `record-screen` (+ `record-portal.py`, `webcam-overlay.py`), `dictation` (+ `dictation-model.py`), `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `shell-debug`, `sysupdate`, `sysclean`.
+- Feature scripts: `screenshot`, `record-screen` (+ `record-portal.py`, `webcam-overlay.py`), `dictation` (+ `dictation-model.py`), `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `sysupdate`, `sysclean`.
+
+### 4. Architecture Decision Records (`docs/adr/`)
+- [0001-cli-mcp-package.md](./adr/0001-cli-mcp-package.md) — `hal` CLI/MCP stdlib package & security boundary.
+- [0002-special-workspaces.md](./adr/0002-special-workspaces.md) — Special workspaces product options (`HAL-111`).
+- [0003-settings-simplification.md](./adr/0003-settings-simplification.md) — Settings layout & backend split (`HAL-61`/`HAL-77`).
 
 ### 4. Single Sources of Truth
 | Source | Renderer | Rendered outputs |
