@@ -1,0 +1,28 @@
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "B", "E4", "E7", "E9", "W", "UP", "SIM", "I", "N", "C901"]
+# Explicit if/else often reads clearer than long inline ternaries.
+ignore = ["SIM108"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.per-file-ignores]
+# D-Bus and GTK/GObject bindings mandate PascalCase method/module names.
+"home/.local/bin/bt-agent" = ["N802", "C901"]
+"tests/tools/unit_py.py" = ["N802", "N806"]
+
+# Legacy complexity/import ratchet: shrink this list as each file is refactored; never add new files.
+"home/.local/bin/apply-apps" = ["C901"]
+"home/.local/bin/apply-ui" = ["C901"]
+"home/.local/bin/cloud-drive" = ["C901"]
+"home/.local/bin/hal" = ["C901", "I001"]
+"home/.local/bin/network" = ["C901"]
+"home/.local/bin/shell-debug" = ["C901", "I001"]
+"home/.local/lib/dotfiles/audio-devices.py" = ["C901", "I001"]
+"home/.local/lib/dotfiles/dictation-model.py" = ["C901"]
+"home/.local/lib/dotfiles/record-portal.py" = ["C901"]
+"tests/tools/qml_check.py" = ["C901"]

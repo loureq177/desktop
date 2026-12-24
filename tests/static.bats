@@ -55,7 +55,7 @@ check_each() {
     run python3 -c 'import sys; [compile(open(f, encoding="utf-8").read(), f, "exec") for f in sys.argv[1:]]' "${files[@]}"
     assert_status 0
     command -v ruff >/dev/null || skip "lint part needs ruff"
-    run ruff check --no-cache --quiet --select F,B,E4,E7,E9,W,UP,SIM "${files[@]}"
+    run ruff check --no-cache --quiet --config "$REPO/pyproject.toml" "${files[@]}"
     assert_status 0
 }
 
