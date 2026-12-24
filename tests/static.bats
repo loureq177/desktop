@@ -154,20 +154,17 @@ hyprland_verify() {
     mkdir -p "$HOME/.config" "$HOME/.local" "$XDG_RUNTIME_DIR"
     cp -r "$REPO/home/.config/hypr" "$HOME/.config/hypr"
     cp -r "$REPO/home/.local/bin" "$HOME/.local/bin"
-    # Hyprland 0.57.2's --verify-config segfaults on any hl.timer; probe once per file.
-    local probe="$BATS_FILE_TMPDIR/hypr-verify-probe"
-    if [[ ! -f "$probe" ]]; then
-        echo 'hl.timer(function() end, { timeout = 100, type = "repeat" })' >"$BATS_TEST_TMPDIR/timer.lua"
-        if timeout 30 Hyprland --verify-config --config "$BATS_TEST_TMPDIR/timer.lua" >/dev/null 2>&1; then
-            echo ok >"$probe"
-        else
-            echo skip >"$probe"
-        fi
-    fi
-    [[ "$(<"$probe")" == ok ]] || skip "this Hyprland's --verify-config crashes on hl.timer"
     rm -f "$HOME/.config/hypr/local.lua"
     [[ -z "${1:-}" ]] || cp "$1" "$HOME/.config/hypr/local.lua"
-    run timeout 30 Hyprland --verify-config --config "$HOME/.config/hypr/hyprland.lua"
+    # Hyprland 0.57.2's --verify-config segfaults tearing down any hl.timer (and leaves a
+    # coredump per run), so load the real config through a copy of hl with timers stubbed.
+    cat >"$HOME/.config/hypr/verify.lua" <<'LUA'
+local timer = { set_enabled = function() end, set_timeout = function() end }
+hl.timer = function() return timer end
+dofile(os.getenv("HOME") .. "/.config/hypr/hyprland.lua")
+LUA
+    run timeout 30 Hyprland --verify-config --config "$HOME/.config/hypr/verify.lua"
+    ((status < 128)) || fail "Hyprland --verify-config crashed ($status): $output"
     [[ "$output" == *"config ok"* ]] || fail "$output"
 }
 
