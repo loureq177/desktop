@@ -11,6 +11,8 @@ import os
 import secrets
 import signal
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import gi
@@ -278,6 +280,101 @@ def write_marker(path: str, text: str) -> None:
     tmp.replace(p)
 
 
+@dataclass
+class _RunState:
+    abort_before_run: bool = False
+    stop_cb: Callable[[], bool] | None = None
+    stopping: bool = False
+    started_notified: bool = False
+    exit_code: int = 0
+
+
+def _wait_for_go(state: _RunState, ready_file: str) -> bool:
+    wait_loop = GLib.MainLoop()
+    go_flag = False
+
+    def on_go() -> bool:
+        nonlocal go_flag
+        go_flag = True
+        wait_loop.quit()
+        return False
+
+    def on_abort() -> bool:
+        state.abort_before_run = True
+        wait_loop.quit()
+        return False
+
+    state.stop_cb = on_abort
+    s_usr = GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_go)
+    write_marker(ready_file, "READY")
+    try:
+        if not state.abort_before_run:
+            wait_loop.run()
+    finally:
+        GLib.source_remove(s_usr)
+    return go_flag and not state.abort_before_run
+
+
+def _handle_bus_msg(
+    pipeline: Gst.Pipeline,
+    run_loop: GLib.MainLoop,
+    state: _RunState,
+    ready_file: str,
+    msg: Gst.Message,
+) -> None:
+    if msg.type == Gst.MessageType.STATE_CHANGED and msg.src == pipeline:
+        _old, new, _pending = msg.parse_state_changed()
+        if new == Gst.State.PLAYING and not state.started_notified:
+            state.started_notified = True
+            write_marker(ready_file, "STARTED")
+    elif msg.type == Gst.MessageType.EOS:
+        run_loop.quit()
+    elif msg.type == Gst.MessageType.ERROR:
+        err, dbg = msg.parse_error()
+        print(f"record-portal: {err} ({dbg})", file=sys.stderr, flush=True)
+        if not state.started_notified:
+            write_marker(ready_file, f"ERROR:{err}")
+        state.exit_code = 1
+        run_loop.quit()
+
+
+def _run_pipeline(pipeline: Gst.Pipeline, state: _RunState, ready_file: str) -> int:
+    run_loop = GLib.MainLoop()
+
+    def stop_recording() -> bool:
+        if not state.stopping:
+            state.stopping = True
+            pipeline.send_event(Gst.Event.new_eos())
+            GLib.timeout_add(4000, lambda: run_loop.quit() or False)
+        return False
+
+    state.stop_cb = stop_recording
+
+    gst_bus = pipeline.get_bus()
+    assert gst_bus is not None
+    gst_bus.add_signal_watch()
+    gst_bus.connect("message", lambda _b, msg: _handle_bus_msg(pipeline, run_loop, state, ready_file, msg))
+
+    if state.abort_before_run:
+        gst_bus.remove_signal_watch()
+        return EXIT_CANCELLED
+
+    ret = pipeline.set_state(Gst.State.PLAYING)
+    if ret == Gst.StateChangeReturn.FAILURE:
+        gst_bus.remove_signal_watch()
+        write_marker(ready_file, "ERROR:Failed to start GStreamer pipeline")
+        return 1
+    if ret in (Gst.StateChangeReturn.SUCCESS, Gst.StateChangeReturn.NO_PREROLL) and not state.started_notified:
+        state.started_notified = True
+        write_marker(ready_file, "STARTED")
+    try:
+        run_loop.run()
+    finally:
+        gst_bus.remove_signal_watch()
+        pipeline.set_state(Gst.State.NULL)
+    return state.exit_code
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Record a PipeWire portal stream (window, workspace, region, or monitor)")
     parser.add_argument("--output", required=True)
@@ -297,45 +394,20 @@ def main(argv: list[str]) -> int:
     try:
         # Keep SIGINT/SIGTERM handled continuously through --wait-go and GStreamer setup so
         # a stop signal never kills the process mid-launch without closing the portal session.
-        abort_before_run = [False]
-        stop_cb: list = [None]
+        state = _RunState()
 
         def on_sig() -> bool:
-            cb = stop_cb[0]
-            if cb is not None:
-                return cb()
-            abort_before_run[0] = True
+            if state.stop_cb is not None:
+                return state.stop_cb()
+            state.abort_before_run = True
             return False
 
         s_int = GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, on_sig)
         s_term = GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, on_sig)
         try:
-            if args.wait_go:
-                wait_loop = GLib.MainLoop()
-                go_flag = [False]
-
-                def on_go() -> bool:
-                    go_flag[0] = True
-                    wait_loop.quit()
-                    return False
-
-                def on_abort() -> bool:
-                    abort_before_run[0] = True
-                    wait_loop.quit()
-                    return False
-
-                stop_cb[0] = on_abort
-                s_usr = GLibUnix.signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, on_go)
-                write_marker(args.ready_file, "READY")
-                try:
-                    if not abort_before_run[0]:
-                        wait_loop.run()
-                finally:
-                    GLib.source_remove(s_usr)
-                if not go_flag[0] or abort_before_run[0]:
-                    return EXIT_CANCELLED
-
-            if abort_before_run[0]:
+            if args.wait_go and not _wait_for_go(state, args.ready_file):
+                return EXIT_CANCELLED
+            if state.abort_before_run:
                 return EXIT_CANCELLED
 
             desc = build_pipeline_desc(
@@ -348,59 +420,7 @@ def main(argv: list[str]) -> int:
             pipeline = Gst.parse_launch(desc)
             assert isinstance(pipeline, Gst.Pipeline)
             attach_even_crop_probe(pipeline)
-
-            run_loop = GLib.MainLoop()
-            stopping = [False]
-            started_notified = [False]
-            exit_code = [0]
-
-            def stop_recording() -> bool:
-                if not stopping[0]:
-                    stopping[0] = True
-                    pipeline.send_event(Gst.Event.new_eos())
-                    GLib.timeout_add(4000, lambda: run_loop.quit() or False)
-                return False
-
-            stop_cb[0] = stop_recording
-
-            def on_bus_msg(_bus: Gst.Bus, msg: Gst.Message) -> None:
-                if msg.type == Gst.MessageType.STATE_CHANGED and msg.src == pipeline:
-                    _old, new, _pending = msg.parse_state_changed()
-                    if new == Gst.State.PLAYING and not started_notified[0]:
-                        started_notified[0] = True
-                        write_marker(args.ready_file, "STARTED")
-                elif msg.type == Gst.MessageType.EOS:
-                    run_loop.quit()
-                elif msg.type == Gst.MessageType.ERROR:
-                    err, dbg = msg.parse_error()
-                    print(f"record-portal: {err} ({dbg})", file=sys.stderr, flush=True)
-                    if not started_notified[0]:
-                        write_marker(args.ready_file, f"ERROR:{err}")
-                    exit_code[0] = 1
-                    run_loop.quit()
-
-            gst_bus = pipeline.get_bus()
-            assert gst_bus is not None
-            gst_bus.add_signal_watch()
-            gst_bus.connect("message", on_bus_msg)
-
-            if abort_before_run[0]:
-                gst_bus.remove_signal_watch()
-                return EXIT_CANCELLED
-
-            ret = pipeline.set_state(Gst.State.PLAYING)
-            if ret == Gst.StateChangeReturn.FAILURE:
-                write_marker(args.ready_file, "ERROR:Failed to start GStreamer pipeline")
-                return 1
-            if ret in (Gst.StateChangeReturn.SUCCESS, Gst.StateChangeReturn.NO_PREROLL) and not started_notified[0]:
-                started_notified[0] = True
-                write_marker(args.ready_file, "STARTED")
-            try:
-                run_loop.run()
-            finally:
-                gst_bus.remove_signal_watch()
-                pipeline.set_state(Gst.State.NULL)
-            return exit_code[0]
+            return _run_pipeline(pipeline, state, args.ready_file)
         finally:
             GLib.source_remove(s_int)
             GLib.source_remove(s_term)
