@@ -113,12 +113,40 @@ def find_qmllint() -> str | None:
     return None
 
 
-def check_lint(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    qml, js = load_qs(qs)
+def _lint_qml_line(path: Path, rel: str, lineno: int, line: str) -> list[str]:
     problems: list[str] = []
-    for p, txt in {**qml, **js}.items():
-        rel = p.relative_to(qs).as_posix()
+    if path.name != "Theme.qml":
+        if re.search(r'"#[0-9a-fA-F]{3,8}"', line):
+            problems.append(f"{rel}:{lineno}: hardcoded hex color outside Theme.qml")
+        if re.search(r"bezierCurve\s*:\s*\[", line):
+            problems.append(f"{rel}:{lineno}: hardcoded bezierCurve outside Theme.qml (use Theme.easeOutQuint)")
+    if "XDG_CONFIG_HOME" not in line and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.config\b', line):
+        problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.config" ignores XDG_CONFIG_HOME')
+    if path.name != "Commands.qml" and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.local/bin\b', line):
+        problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.local/bin" (use Commands.bin)')
+    if re.search(r"\.lastIpcObject\.", line):
+        problems.append(f"{rel}:{lineno}: unguarded .lastIpcObject. access (guard with ?. for hotplug/startup safety)")
+    if re.search(r"\bAudio\.(?:sink|source)\.(?:audio|ready)\b", line) and not re.search(r"Audio\.(?:sink|source)\?\.", line):
+        problems.append(f"{rel}:{lineno}: unguarded Audio.sink/source member access (use ?. because default PipeWire node is nullable)")
+    m_typed = re.match(r"^\s*(?:readonly\s+)?property\s+(?:int|real|double|bool|string)\s+\w+\s*:\s*(.+)$", line)
+    if m_typed:
+        expr = m_typed.group(1).strip()
+        if (
+            "?." in expr
+            and "??" not in expr
+            and "||" not in expr
+            and not re.search(r"\s\?\s", expr)
+            and not re.search(r"===|!==|<=|>=|[<>]|!!|\b(?:Math|Number|String|Boolean|isFinite)\b|\.", expr.split("?.", 1)[0])
+            and not re.search(r"===|!==|<=|>=|\?", expr.split("?.", 1)[1])
+        ):
+            problems.append(f"{rel}:{lineno}: typed property bound to optional chain without ?? fallback (may assign undefined)")
+    return problems
+
+
+def _lint_static_hygiene(qs: Path, qml: dict[Path, str], js: dict[Path, str]) -> list[str]:
+    problems: list[str] = []
+    for path, txt in {**qml, **js}.items():
+        rel = path.relative_to(qs).as_posix()
         for lineno, line in enumerate(txt.splitlines(), 1):
             if re.search(r"\bconsole\.(log|debug|info)\b", line):
                 problems.append(f"{rel}:{lineno}: debug logging left in QML/JS")
@@ -126,49 +154,23 @@ def check_lint(repo: Path) -> list[str]:
                 problems.append(f"{rel}:{lineno}: illegal QML method name (reserved in strict JS/QML)")
             if re.search(r"\.(matchAll|replaceAll|findLast|findLastIndex|toSorted|toReversed)\(|Object\.(fromEntries|hasOwn)|structuredClone\(", line):
                 problems.append(f"{rel}:{lineno}: ES2020+ JS API unsupported by Qt V4 engine")
-            if p.suffix != ".qml":
-                continue
-            if p.name != "Theme.qml":
-                if re.search(r'"#[0-9a-fA-F]{3,8}"', line):
-                    problems.append(f"{rel}:{lineno}: hardcoded hex color outside Theme.qml")
-                if re.search(r"bezierCurve\s*:\s*\[", line):
-                    problems.append(f"{rel}:{lineno}: hardcoded bezierCurve outside Theme.qml (use Theme.easeOutQuint)")
-            if "XDG_CONFIG_HOME" not in line and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.config\b', line):
-                problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.config" ignores XDG_CONFIG_HOME')
-            if p.name != "Commands.qml" and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.local/bin\b', line):
-                problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.local/bin" (use Commands.bin)')
-            # Runtime null/undefined safety guards (patterns that silently pass qmllint).
-            if re.search(r"\.lastIpcObject\.", line):
-                problems.append(f"{rel}:{lineno}: unguarded .lastIpcObject. access (guard with ?. for hotplug/startup safety)")
-            if re.search(r"\bAudio\.(?:sink|source)\.(?:audio|ready)\b", line) and not re.search(r"Audio\.(?:sink|source)\?\.", line):
-                problems.append(f"{rel}:{lineno}: unguarded Audio.sink/source member access (use ?. because default PipeWire node is nullable)")
-            m_typed = re.match(r"^\s*(?:readonly\s+)?property\s+(?:int|real|double|bool|string)\s+\w+\s*:\s*(.+)$", line)
-            if m_typed:
-                expr = m_typed.group(1).strip()
-                if (
-                    "?." in expr
-                    and "??" not in expr
-                    and "||" not in expr
-                    and not re.search(r"\s\?\s", expr)
-                    and not re.search(r"===|!==|<=|>=|[<>]|!!|\b(?:Math|Number|String|Boolean|isFinite)\b|\.", expr.split("?.", 1)[0])
-                    and not re.search(r"===|!==|<=|>=|\?", expr.split("?.", 1)[1])
-                ):
-                    problems.append(f"{rel}:{lineno}: typed property bound to optional chain without ?? fallback (may assign undefined)")
+            if path.suffix == ".qml":
+                problems.extend(_lint_qml_line(path, rel, lineno, line))
+    return problems
 
-    qmllint = find_qmllint()
-    if not qmllint:
-        return problems
 
+def _run_qmllint(qs: Path, qmllint: str) -> list[str]:
+    problems: list[str] = []
     tmp = Path(tempfile.mkdtemp(prefix="qmllint-"))
     try:
         dst = tmp / "quickshell"
         shutil.copytree(qs, dst)
         dirs = [dst] + sorted(p for p in dst.rglob("*") if p.is_dir() and p.name not in ("icons", "shaders"))
         for d in dirs:
-            entries = []
-            for f in sorted(d.glob("*.qml")):
-                prefix = "singleton " if SINGLETON_RE.search(f.read_text(encoding="utf-8")) else ""
-                entries.append(f"{prefix}{f.stem} 1.0 {f.name}")
+            entries = [
+                f"{'singleton ' if SINGLETON_RE.search(f.read_text(encoding='utf-8')) else ''}{f.stem} 1.0 {f.name}"
+                for f in sorted(d.glob("*.qml"))
+            ]
             entries.extend(f"{f.stem} 1.0 {f.name}" for f in sorted(d.glob("*.js")))
             if entries:
                 (d / "qmldir").write_text("\n".join(entries) + "\n", encoding="utf-8")
@@ -197,12 +199,20 @@ def check_lint(repo: Path) -> list[str]:
     return problems
 
 
+def check_lint(repo: Path) -> list[str]:
+    qs = repo / "home/.config/quickshell"
+    qml, js = load_qs(qs)
+    problems = _lint_static_hygiene(qs, qml, js)
+    qmllint = find_qmllint()
+    if qmllint:
+        problems.extend(_run_qmllint(qs, qmllint))
+    return problems
+
+
 # --- refs --------------------------------------------------------------------
 
 
-def check_refs(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    qml, js = load_qs(qs)
+def _collect_owners(qml: dict[Path, str], js: dict[Path, str]) -> dict[str, tuple[Path, set[str]]]:
     owners: dict[str, tuple[Path, set[str]]] = {}
     for path, text in qml.items():
         if SINGLETON_RE.search(text):
@@ -216,9 +226,12 @@ def check_refs(repo: Path) -> list[str]:
             module = (path.parent / file_name).resolve()
             if module in js:
                 owners[alias] = (module, set(re.findall(r"^(?:function|var)\s+(\w+)", js[module], re.M)))
+    return owners
 
+
+def _check_member_refs(qs: Path, sources: dict[Path, str], owners: dict[str, tuple[Path, set[str]]]) -> list[str]:
     problems, checked = [], 0
-    for path, text in {**qml, **js}.items():
+    for path, text in sources.items():
         for lineno, line in enumerate(text.splitlines(), 1):
             if re.match(r"\s*import\b", line):
                 continue
@@ -234,9 +247,12 @@ def check_refs(repo: Path) -> list[str]:
     print(f"checked {checked} member uses of {', '.join(sorted(owners))}")
     if checked == 0:
         problems.append("found nothing to check: the scan is broken")
+    return problems
 
+
+def _check_icon_refs(qs: Path, qml: dict[Path, str]) -> list[str]:
     known = {name for _, name in line_icons(qs)}
-    icon_checked = 0
+    problems, icon_checked = [], 0
     for path, text in qml.items():
         named = re.findall(r"\b(?:icon|lineIcon|offIcon)\s*:\s*([^\n,]+)", text)
         named += re.findall(r"\bLineIcon\s*\{[^{}]*?\bname\s*:\s*([^\n,]+)", text)
@@ -249,6 +265,13 @@ def check_refs(repo: Path) -> list[str]:
     if icon_checked == 0:
         problems.append("found no icon names: the scan is broken")
     return problems
+
+
+def check_refs(repo: Path) -> list[str]:
+    qs = repo / "home/.config/quickshell"
+    qml, js = load_qs(qs)
+    owners = _collect_owners(qml, js)
+    return _check_member_refs(qs, {**qml, **js}, owners) + _check_icon_refs(qs, qml)
 
 
 # --- seam (Hyprland <-> Quickshell control plane) ----------------------------
@@ -283,54 +306,49 @@ def _qml_global_shortcuts(qml: dict[Path, str]) -> set[str]:
     return names
 
 
-def check_seam(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    qml, _ = load_qs(qs)
-    problems: list[str] = []
-
-    # 1. GlobalShortcut handlers in QML <-> panel(...) / hl.dsp.global("shell:...") in binds.lua
+def _seam_global_shortcuts(repo: Path, qml: dict[Path, str]) -> tuple[list[str], int]:
     qml_shortcuts = _qml_global_shortcuts(qml)
     binds_txt = (repo / "home/.config/hypr/hyprland/binds.lua").read_text(encoding="utf-8")
     lua_shortcuts = set(re.findall(r'\bpanel\("([^"]+)"\)', binds_txt))
     lua_shortcuts.update(re.findall(r'hl\.dsp\.global\("shell:([^"]+)"\)', binds_txt))
-    for name in sorted(lua_shortcuts - qml_shortcuts):
-        problems.append(f"binds.lua: GlobalShortcut 'shell:{name}' has no handler in quickshell")
-    for name in sorted(qml_shortcuts - lua_shortcuts):
-        problems.append(f"quickshell: GlobalShortcut 'shell:{name}' is never bound in binds.lua")
+    problems = [f"binds.lua: GlobalShortcut 'shell:{name}' has no handler in quickshell" for name in sorted(lua_shortcuts - qml_shortcuts)]
+    problems.extend(f"quickshell: GlobalShortcut 'shell:{name}' is never bound in binds.lua" for name in sorted(qml_shortcuts - lua_shortcuts))
+    return problems, len(lua_shortcuts)
 
-    # 2. QML bind-description foreign keys <-> live descriptions registered by hyprland.lua
-    if shutil.which("lua"):
-        tmp = tempfile.mkdtemp(prefix="seam-hypr-")
-        try:
-            env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": str(Path(tmp) / ".config")}
-            (Path(tmp) / ".config/hypr").mkdir(parents=True, exist_ok=True)
-            res = subprocess.run(
-                ["lua", str(repo / "tests/tools/hypr_check.lua"), str(repo), "--dump-binds"],
-                capture_output=True,
-                text=True,
-                env=env,
-            )
-            if res.returncode != 0:
-                problems.append(f"hypr_check.lua --dump-binds failed: {res.stderr.strip()}")
-            else:
-                known_binds = {line.strip() for line in res.stdout.splitlines() if line.strip()}
-                refs: list[tuple[str, str]] = []
-                for path, text in qml.items():
-                    rel = path.relative_to(qs).as_posix()
-                    for m in re.finditer(r'\b(?:bind:\s*|chordFor\(|desc\s*===\s*)"([^"]+: [^"]+)"', text):
-                        refs.append((rel, m.group(1)))
-                    if path.name == "KeysPane.qml":
-                        am = re.search(r"actionIcons:\s*\(\{([^}]*)\}\)", text, re.S)
-                        if am:
-                            for key in re.findall(r'"([^"]+: [^"]+)":', am.group(1)):
-                                refs.append((rel, key))
-                for rel, desc in refs:
-                    if desc not in known_binds:
-                        problems.append(f'{rel}: bind description "{desc}" is not registered by hyprland/binds.lua')
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
 
-    # 3. Hyprland Lua eval call sites (`require("hyprland.<mod>").<fn>`) exist as exported functions
+def _seam_bind_descriptions(repo: Path, qs: Path, qml: dict[Path, str]) -> list[str]:
+    if not shutil.which("lua"):
+        return []
+    problems: list[str] = []
+    tmp = tempfile.mkdtemp(prefix="seam-hypr-")
+    try:
+        env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": str(Path(tmp) / ".config")}
+        (Path(tmp) / ".config/hypr").mkdir(parents=True, exist_ok=True)
+        res = subprocess.run(
+            ["lua", str(repo / "tests/tools/hypr_check.lua"), str(repo), "--dump-binds"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        if res.returncode != 0:
+            return [f"hypr_check.lua --dump-binds failed: {res.stderr.strip()}"]
+        known_binds = {line.strip() for line in res.stdout.splitlines() if line.strip()}
+        for path, text in qml.items():
+            rel = path.relative_to(qs).as_posix()
+            refs = [m.group(1) for m in re.finditer(r'\b(?:bind:\s*|chordFor\(|desc\s*===\s*)"([^"]+: [^"]+)"', text)]
+            if path.name == "KeysPane.qml":
+                am = re.search(r"actionIcons:\s*\(\{([^}]*)\}\)", text, re.S)
+                if am:
+                    refs.extend(re.findall(r'"([^"]+: [^"]+)":', am.group(1)))
+            for desc in refs:
+                if desc not in known_binds:
+                    problems.append(f'{rel}: bind description "{desc}" is not registered by hyprland/binds.lua')
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return problems
+
+
+def _hypr_module_exports(repo: Path) -> dict[str, set[str]]:
     hypr_mods: dict[str, set[str]] = {}
     for lp in (repo / "home/.config/hypr/hyprland").glob("*.lua"):
         txt = lp.read_text(encoding="utf-8")
@@ -339,30 +357,40 @@ def check_seam(repo: Path) -> list[str]:
         if ret:
             exports.update(re.findall(r"\b(\w+)\s*=", ret.group(1)))
         hypr_mods[lp.stem] = exports
+    return hypr_mods
+
+
+def _check_lua_ref(rel: str, mod: str, fn: str, hypr_mods: dict[str, set[str]]) -> str | None:
+    if mod not in hypr_mods:
+        return f"{rel}: require('hyprland.{mod}') does not exist"
+    if fn not in hypr_mods[mod]:
+        return f"{rel}: hyprland.{mod}.{fn} is not exported"
+    return None
+
+
+def _seam_lua_evals(repo: Path) -> tuple[list[str], int]:
+    hypr_mods = _hypr_module_exports(repo)
+    problems: list[str] = []
     for path in repo_files(repo):
         rel = path.relative_to(repo).as_posix()
-        if rel.startswith("tests/"):
-            continue
-        txt = read_text(path)
-        if txt is None:
+        if rel.startswith("tests/") or (txt := read_text(path)) is None:
             continue
         for mod, fn in re.findall(r'require\(\\?["\']hyprland\.(\w+)\\?["\']\)\.(\w+)', txt):
-            if mod not in hypr_mods:
-                problems.append(f"{rel}: require('hyprland.{mod}') does not exist")
-            elif fn not in hypr_mods[mod]:
-                problems.append(f"{rel}: hyprland.{mod}.{fn} is not exported")
+            if err := _check_lua_ref(rel, mod, fn, hypr_mods):
+                problems.append(err)
         for m in re.finditer(r'local\s+(\w+)\s*=\s*require\(\\?["\']hyprland\.(\w+)\\?["\']\)([^\n]*)', txt):
             alias, mod, tail = m.group(1), m.group(2), m.group(3)
             if mod not in hypr_mods:
                 problems.append(f"{rel}: require('hyprland.{mod}') does not exist")
                 continue
             for fn in re.findall(rf"\b{re.escape(alias)}\.(\w+)\(", tail):
-                if fn not in hypr_mods[mod]:
-                    problems.append(f"{rel}: hyprland.{mod}.{fn} is not exported")
+                if err := _check_lua_ref(rel, mod, fn, hypr_mods):
+                    problems.append(err)
+    return problems, len(hypr_mods)
 
-    # 4. hal CLI (`qs_hal("fn", ...)`) <-> HalIpc.qml (`IpcHandler { target: "hal" }`)
-    hal_ipc_path = qs / "HalIpc.qml"
-    hal_ipc_txt = qml.get(hal_ipc_path, "")
+
+def _seam_hal_ipc(repo: Path, qs: Path, qml: dict[Path, str]) -> tuple[list[str], int]:
+    hal_ipc_txt = qml.get(qs / "HalIpc.qml", "")
     ipc_handlers: set[str] = set()
     for m in re.finditer(r"\bIpcHandler\s*\{", hal_ipc_txt):
         block = _brace_block(hal_ipc_txt, m.end())
@@ -372,51 +400,38 @@ def check_seam(repo: Path) -> list[str]:
     hal_pkg = repo / "home/.local/lib/hal"
     if hal_pkg.is_dir():
         hal_sources.extend(sorted(hal_pkg.rglob("*.py")))
-    hal_calls: set[str] = set()
-    for src in hal_sources:
-        if src.is_file():
-            txt = read_text(src) or ""
-            hal_calls.update(re.findall(r'\bqs_hal\(\s*"([^"]+)"', txt))
-    for fn in sorted(hal_calls - ipc_handlers):
-        problems.append(f"hal: qs_hal('{fn}') has no matching handler in HalIpc.qml")
-    for fn in sorted(ipc_handlers - hal_calls):
-        problems.append(f"HalIpc.qml: IpcHandler function '{fn}' is never called via qs_hal()")
+    hal_calls = {
+        fn
+        for src in hal_sources
+        if src.is_file()
+        for fn in re.findall(r'\bqs_hal\(\s*"([^"]+)"', read_text(src) or "")
+    }
+    problems = [f"hal: qs_hal('{fn}') has no matching handler in HalIpc.qml" for fn in sorted(hal_calls - ipc_handlers)]
+    problems.extend(f"HalIpc.qml: IpcHandler function '{fn}' is never called via qs_hal()" for fn in sorted(ipc_handlers - hal_calls))
+    return problems, len(ipc_handlers)
 
-    print(
-        f"checked {len(lua_shortcuts)} GlobalShortcuts, {len(hypr_mods)} Hyprland Lua modules, "
-        f"and {len(ipc_handlers)} HalIpc handlers"
-    )
-    return problems
+
+def check_seam(repo: Path) -> list[str]:
+    qs = repo / "home/.config/quickshell"
+    qml, _ = load_qs(qs)
+    p_shortcuts, n_shortcuts = _seam_global_shortcuts(repo, qml)
+    p_binds = _seam_bind_descriptions(repo, qs, qml)
+    p_lua, n_mods = _seam_lua_evals(repo)
+    p_ipc, n_ipc = _seam_hal_ipc(repo, qs, qml)
+    print(f"checked {n_shortcuts} GlobalShortcuts, {n_mods} Hyprland Lua modules, and {n_ipc} HalIpc handlers")
+    return p_shortcuts + p_binds + p_lua + p_ipc
 
 
 # --- dead --------------------------------------------------------------------
 
 
-def check_dead(repo: Path) -> list[str]:
-    qs = repo / "home/.config/quickshell"
-    non_test = {
-        p: txt
-        for p in repo_files(repo)
-        if not p.relative_to(repo).as_posix().startswith("tests/") and (txt := read_text(p)) is not None
-    }
-    qml, js = load_qs(qs)
-    qs_all = {**qml, **js}
+def _dead_singleton_members(repo: Path, qml: dict[Path, str], qs_all: dict[Path, str]) -> list[str]:
     problems: list[str] = []
-
-    # 1. Unused QML components and JS modules
-    for p in qml:
-        if p.stem != "shell" and not any(re.search(rf"\b{re.escape(p.stem)}\b", t) for op, t in qs_all.items() if op != p):
-            problems.append(f"{p.relative_to(repo)}: unused QML component '{p.stem}'")
-    for p in js:
-        if not any(p.name in t for op, t in qs_all.items() if op != p):
-            problems.append(f"{p.relative_to(repo)}: unused JS module '{p.name}'")
-
-    # 2. Unused top-level singleton properties, functions, and signals
-    for p, txt in qml.items():
+    for path, txt in qml.items():
         if not SINGLETON_RE.search(txt):
             continue
-        sname, rel = p.stem, p.relative_to(repo).as_posix()
-        other_qs = "\n".join(ot for op, ot in qs_all.items() if op != p)
+        sname, rel = path.stem, path.relative_to(repo).as_posix()
+        other_qs = "\n".join(ot for op, ot in qs_all.items() if op != path)
         in_conn, depth = False, 0
         lines = txt.splitlines()
         for lineno, line in enumerate(lines, 1):
@@ -425,8 +440,7 @@ def check_dead(repo: Path) -> list[str]:
                 continue
             if in_conn:
                 depth += line.count("{") - line.count("}")
-                if depth <= 0:
-                    in_conn = False
+                in_conn = depth > 0
                 continue
             m = MEMBER_RE.match(line)
             if not m:
@@ -441,8 +455,11 @@ def check_dead(repo: Path) -> list[str]:
             other_lines = "\n".join(ln for idx, ln in enumerate(lines, 1) if idx != lineno)
             if not re.search(rf"\b{re.escape(member)}\b", other_lines):
                 problems.append(f"{rel}:{lineno}: unused singleton member '{sname}.{member}'")
+    return problems
 
-    # 3. Unused LineIcons.js entries (scoped to Quickshell + catalog.toml) and icons/ files
+
+def _dead_icons_and_scripts(repo: Path, qs: Path, qs_all: dict[Path, str], non_test: dict[Path, str]) -> list[str]:
+    problems: list[str] = []
     icons_js = qs / "widgets/LineIcons.js"
     catalog_txt = read_text(repo / "home/.config/apps/catalog.toml") or ""
     icon_corpus = "\n".join(t for p, t in qs_all.items() if p != icons_js) + "\n" + catalog_txt
@@ -454,15 +471,17 @@ def check_dead(repo: Path) -> list[str]:
             if ic.is_file() and ic.name not in icon_corpus:
                 problems.append(f"{ic.relative_to(repo)}: unused icon file")
 
-    # 4. Unreferenced ~/.local/bin scripts
     for bf in sorted((repo / "home/.local/bin").iterdir()):
         if not bf.is_file() or bf.name in STANDALONE_BINS:
             continue
         pat = re.compile(rf"(?<![\w-]){re.escape(bf.name)}(?![\w-])")
         if not any(pat.search(t) for op, t in non_test.items() if op != bf):
             problems.append(f"{bf.relative_to(repo)}: unreferenced script")
+    return problems
 
-    # 6. Unused shell library functions and color variables
+
+def _dead_shell_libs_and_ui(repo: Path, non_test: dict[Path, str]) -> list[str]:
+    problems: list[str] = []
     for lf in sorted((repo / "home/.local/lib/dotfiles").glob("*.sh")):
         txt = lf.read_text(encoding="utf-8")
         rel = lf.relative_to(repo).as_posix()
@@ -481,7 +500,6 @@ def check_dead(repo: Path) -> list[str]:
                 if not re.search(rf"\$\{{?{re.escape(var)}\b", other) and not re.search(rf"\$\{{?{re.escape(var)}\b", txt):
                     problems.append(f"{rel}:{lineno}: unused library variable '{var}'")
 
-    # 7. Unused rendered UI shell variables
     ui_sh_tpl = repo / "home/.config/ui/templates/ui.sh"
     if ui_sh_tpl.is_file():
         other = "\n".join(ot for op, ot in non_test.items() if op not in (ui_sh_tpl, repo / "home/.config/ui/ui.sh"))
@@ -489,6 +507,31 @@ def check_dead(repo: Path) -> list[str]:
             m = re.match(r"^(UI_[A-Z0-9_]+)=", line)
             if m and m.group(1) not in other:
                 problems.append(f"{ui_sh_tpl.relative_to(repo)}:{lineno}: unused template variable '{m.group(1)}'")
+    return problems
+
+
+def check_dead(repo: Path) -> list[str]:
+    qs = repo / "home/.config/quickshell"
+    non_test = {
+        p: txt
+        for p in repo_files(repo)
+        if not p.relative_to(repo).as_posix().startswith("tests/") and (txt := read_text(p)) is not None
+    }
+    qml, js = load_qs(qs)
+    qs_all = {**qml, **js}
+    problems = [
+        f"{p.relative_to(repo)}: unused QML component '{p.stem}'"
+        for p in qml
+        if p.stem != "shell" and not any(re.search(rf"\b{re.escape(p.stem)}\b", t) for op, t in qs_all.items() if op != p)
+    ]
+    problems.extend(
+        f"{p.relative_to(repo)}: unused JS module '{p.name}'"
+        for p in js
+        if not any(p.name in t for op, t in qs_all.items() if op != p)
+    )
+    problems.extend(_dead_singleton_members(repo, qml, qs_all))
+    problems.extend(_dead_icons_and_scripts(repo, qs, qs_all, non_test))
+    problems.extend(_dead_shell_libs_and_ui(repo, non_test))
     return problems
 
 
