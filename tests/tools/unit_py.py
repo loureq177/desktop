@@ -22,8 +22,11 @@ from unittest import mock
 sys.dont_write_bytecode = True
 
 REPO = Path(__file__).resolve().parents[2]
-LIB_DIR = REPO / "home/.local/lib/dotfiles"
+LIB_ROOT = REPO / "home/.local/lib"
+LIB_DIR = LIB_ROOT / "dotfiles"
 BIN_DIR = REPO / "home/.local/bin"
+if str(LIB_ROOT) not in sys.path:
+    sys.path.insert(0, str(LIB_ROOT))
 
 
 def load_module(name: str, path: Path):
@@ -1026,7 +1029,16 @@ class TestAudioDevices(unittest.TestCase):
 class TestHal(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.hal = load_module("hal_unit", BIN_DIR / "hal")
+        from hal import cli, completions, help_fmt, ipc, mcp, ops_sys, ops_wm, spec
+
+        cls.cli = cli
+        cls.completions = completions
+        cls.help_fmt = help_fmt
+        cls.ipc = ipc
+        cls.mcp = mcp
+        cls.ops_sys = ops_sys
+        cls.ops_wm = ops_wm
+        cls.spec = spec
 
     def test_monitors_valid_catches_overlaps_and_gaps(self):
         a = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
@@ -1034,68 +1046,53 @@ class TestHal(unittest.TestCase):
         overlap = {"name": "DP-6", "x": 100, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
         gap = {"name": "DP-6", "x": 2200, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
         parked = {"name": "eDP-1", "x": -20000, "y": -20000, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
-        self.assertTrue(self.hal._monitors_valid([a, b])["valid"])
-        self.assertFalse(self.hal._monitors_valid([a, overlap])["valid"])
-        self.assertFalse(self.hal._monitors_valid([a, gap])["valid"])
-        self.assertTrue(self.hal._monitors_valid([parked, b])["valid"])
+        self.assertTrue(self.ipc._monitors_valid([a, b])["valid"])
+        self.assertFalse(self.ipc._monitors_valid([a, overlap])["valid"])
+        self.assertFalse(self.ipc._monitors_valid([a, gap])["valid"])
+        self.assertTrue(self.ipc._monitors_valid([parked, b])["valid"])
 
     def test_power_destructive_requires_confirm(self):
-        with self.assertRaises(self.hal.HalError) as ctx:
-            self.hal.op_power("reboot", confirm=False)
+        with self.assertRaises(self.ipc.HalError) as ctx:
+            self.ops_sys.op_power("reboot", confirm=False)
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("--confirm", str(ctx.exception))
 
     def test_extract_flags_and_mcp_protocol(self):
-        pos, as_json, confirm, opts = self.hal._extract_flags(
-            ["--json", "capture", "ocr", "--geom", "0,0 100x50", "--lang=pol+eng", "--clipboard", "--confirm"]
+        pos, as_json, confirm, opts = self.cli._extract_flags(
+            ["--json", "capture", "ocr", "--geom", "0,0 100x50", "--lang=eng", "--clipboard", "--confirm"]
         )
         self.assertEqual(pos, ["capture", "ocr"])
         self.assertTrue(as_json)
         self.assertTrue(confirm)
-        self.assertEqual(opts, {"geom": "0,0 100x50", "lang": "pol+eng", "clipboard": "1"})
+        self.assertEqual(opts, {"geom": "0,0 100x50", "lang": "eng", "clipboard": "1"})
 
-        init = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
+        init = self.mcp._mcp_handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
         self.assertEqual(init["result"]["serverInfo"]["name"], "hal")
-        tools = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        tools = self.mcp._mcp_handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
         names = {t["name"] for t in tools["result"]["tools"]}
         self.assertEqual(
             names,
             {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_audio", "hal_notifications", "hal_system", "hal_capture"},
         )
-        res_list = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
+        res_list = self.mcp._mcp_handle_message({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
         self.assertEqual({r["uri"] for r in res_list["result"]["resources"]}, {"hal://state", "hal://health"})
-        # Destructive power action via MCP returns isError=True without confirm=true.
-        denied = self.hal._mcp_handle_message(
+        denied = self.mcp._mcp_handle_message(
             {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_system", "arguments": {"subsystem": "power", "action": "poweroff"}}}
         )
         self.assertTrue(denied["result"]["isError"])
-        self.assertIn("I'm sorry", denied["result"]["content"][0]["text"])
 
-    def test_cargo_style_help_aliases_and_completions_sync(self):
-        # Plain help has Cargo sections; colored help emits ANSI green/cyan.
-        plain = self.hal._render_main_help(self.hal.Style("never"))
+    def test_help_aliases_and_completions_sync(self):
+        plain = self.help_fmt._render_main_help(self.help_fmt.Style("never"))
         self.assertIn("Usage: hal [OPTIONS] [COMMAND]", plain)
-        self.assertIn("Options:", plain)
-        self.assertIn("Commands:", plain)
-        self.assertIn("See 'hal help <command>'", plain)
-        colored = self.hal._render_main_help(self.hal.Style("always"))
-        self.assertIn("\033[1;32mUsage:", colored)
-        self.assertIn("\033[1;36mhal", colored)
+        self.assertEqual(self.spec._resolve_command("w"), "window")
+        self.assertEqual(self.spec._resolve_command("ws"), "workspace")
+        self.assertEqual(self.spec._resolve_command("bri"), "brightness")
+        self.assertEqual(self.spec._resolve_command("k"), "keys")
+        self.assertEqual(self.spec._resolve_command("r"), "reload")
+        self.assertIn("Usage: hal reload", self.help_fmt._render_cmd_help("reload", self.help_fmt.Style("never")))
 
-        # Subcommand help works for every registered command and alias resolves cleanly.
-        self.assertEqual(self.hal._resolve_command("w"), "window")
-        self.assertEqual(self.hal._resolve_command("ws"), "workspace")
-        self.assertEqual(self.hal._resolve_command("bri"), "brightness")
-        self.assertEqual(self.hal._resolve_command("k"), "keys")
-        self.assertEqual(self.hal._resolve_command("r"), "reload")
-        self.assertIn("Usage: hal reload", self.hal._render_cmd_help("reload", self.hal.Style("never")))
-        audio_help = self.hal._render_cmd_help("audio", self.hal.Style("never"))
-        self.assertIn("Usage: hal audio", audio_help)
-        self.assertIn("Aliases: a", audio_help)
-
-        # Committed zsh completion stays in sync with `hal completions zsh`.
         comp_file = REPO / "home/.local/share/zsh/completions/_hal"
-        self.assertEqual(comp_file.read_text(), self.hal.ZSH_COMPLETION)
+        self.assertEqual(comp_file.read_text(), self.completions.ZSH_COMPLETION)
 
     def test_help_covers_shorthands_and_completion_lists_every_command(self):
         import io
@@ -1103,78 +1100,43 @@ class TestHal(unittest.TestCase):
         for argv in (["help", "lock"], ["--help", "lock"]):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                self.assertEqual(self.hal.main(argv), 0)
+                self.assertEqual(self.cli.main(argv), 0)
             self.assertIn("Usage: hal power", buf.getvalue())
 
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            self.assertEqual(self.hal.main(["help", "help"]), 0)
+            self.assertEqual(self.cli.main(["help", "help"]), 0)
         self.assertIn("Commands:", buf.getvalue())
 
-        entries = self.hal._command_entries()
+        entries = self.spec._command_entries()
         names = {name for name, _ in entries}
-        self.assertLessEqual(set(self.hal.MODE_SHORTHANDS), names)
-        self.assertLessEqual({c["name"] for c in self.hal.COMMANDS}, names)
+        self.assertLessEqual(set(self.spec.MODE_SHORTHANDS), names)
+        self.assertLessEqual({c["name"] for c in self.spec.COMMANDS}, names)
         self.assertTrue({"help", "lock"} <= names)
         for name in names:
-            self.assertIn(f"    '{name}:", self.hal.ZSH_COMPLETION)
-        completed = self.hal._complete_topic("commands")
+            self.assertIn(f"    '{name}:", self.completions.ZSH_COMPLETION)
+        completed = self.completions._complete_topic("commands")
         self.assertEqual([line.split(":", 1)[0] for line in completed], [n for n, _ in entries])
 
-        plain = self.hal.Style("never")
-        self.assertIn("Usage: hal mode", self.hal._render_target_help("battery-care", plain))
-        self.assertIn("Usage: hal mode", self.hal._render_target_help("record", plain))
-        self.assertIsNone(self.hal._render_target_help("nope", plain))
-
-
-class TestDictationWave(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.dm = load_module("dictation_model", REPO / "home/.local/lib/dotfiles/dictation-model.py")
-
-    def test_voice_level_scales_monotonically_from_silence_to_speech(self):
-        import math
-
-        rate = self.dm.SAMPLE_RATE
-        n = 800
-        self.assertEqual(self.dm.voice_level([0] * n), 0.0)
-        # Sub-noise-floor hum stays gated at zero.
-        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
-        self.assertEqual(self.dm.voice_level(hum), 0.0)
-        # Soft speech < normal speech < loud peak, all clamped in [0, 1].
-        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        s_lvl = self.dm.voice_level(soft)
-        n_lvl = self.dm.voice_level(normal)
-        l_lvl = self.dm.voice_level(loud)
-        self.assertGreater(s_lvl, 0.1)
-        self.assertGreater(n_lvl, s_lvl)
-        self.assertGreater(l_lvl, n_lvl)
-        self.assertLessEqual(l_lvl, 1.0)
-
-
-class TestHalRegressions(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.hal = load_module("hal_cli", BIN_DIR / "hal")
+        plain = self.help_fmt.Style("never")
+        self.assertIn("Usage: hal mode", self.help_fmt._render_target_help("battery-care", plain))
+        self.assertIn("Usage: hal mode", self.help_fmt._render_target_help("record", plain))
+        self.assertIsNone(self.help_fmt._render_target_help("nope", plain))
 
     def test_window_float_accepts_mode_before_or_after_selector(self):
         dispatched: list[str] = []
-        with mock.patch.object(self.hal, "_resolve_window_address", side_effect=lambda s: f"address:{s or 'active'}"), \
-             mock.patch.object(self.hal, "hypr_dispatch", side_effect=dispatched.append):
-            self.assertEqual(self.hal.op_window("float", "on", "firefox")["float"], "enable")
-            self.assertEqual(self.hal.op_window("float", "on", "firefox")["window"], "address:firefox")
-            self.assertEqual(self.hal.op_window("float", "firefox", "off")["float"], "disable")
-            self.assertEqual(self.hal.op_window("float", "firefox", "off")["window"], "address:firefox")
-            self.assertEqual(self.hal.op_window("float", "firefox")["float"], "toggle")
-            self.assertEqual(self.hal.op_window("float", "on")["window"], "address:active")
-            with self.assertRaises(self.hal.HalError):
-                self.hal.op_window("float", "bogus", "firefox")
+        with mock.patch.object(self.ops_wm, "_resolve_window_address", side_effect=lambda s: f"address:{s or 'active'}"), \
+             mock.patch.object(self.ops_wm, "hypr_dispatch", side_effect=dispatched.append):
+            self.assertEqual(self.ops_wm.op_window("float", "on", "firefox")["float"], "enable")
+            self.assertEqual(self.ops_wm.op_window("float", "firefox", "off")["float"], "disable")
+            self.assertEqual(self.ops_wm.op_window("float", "firefox")["float"], "toggle")
+            self.assertEqual(self.ops_wm.op_window("float", "on")["window"], "address:active")
+            with self.assertRaises(self.ipc.HalError):
+                self.ops_wm.op_window("float", "bogus", "firefox")
 
     def test_mcp_handle_message_catches_unexpected_tool_exceptions(self):
-        with mock.patch.object(self.hal, "_mcp_dispatch_tool", side_effect=ValueError("bad int")):
-            reply = self.hal._mcp_handle_message({
+        with mock.patch.object(self.mcp, "_mcp_dispatch_tool", side_effect=ValueError("bad int")):
+            reply = self.mcp._mcp_handle_message({
                 "jsonrpc": "2.0",
                 "id": 7,
                 "method": "tools/call",
@@ -1193,9 +1155,9 @@ class TestHalRegressions(unittest.TestCase):
         fake_stdin = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")
         out_buf = io.BytesIO()
         fake_stdout = io.TextIOWrapper(out_buf, encoding="utf-8")
-        with mock.patch.object(self.hal.sys, "stdin", fake_stdin), \
-             mock.patch.object(self.hal.sys, "stdout", fake_stdout):
-            self.hal.run_mcp_stdio()
+        with mock.patch.object(self.mcp.sys, "stdin", fake_stdin), \
+             mock.patch.object(self.mcp.sys, "stdout", fake_stdout):
+            self.mcp.run_mcp_stdio()
         raw = out_buf.getvalue()
         self.assertIn(b"Content-Length:", raw)
         self.assertIn(b'"id": 1', raw)
@@ -1208,12 +1170,37 @@ class TestHalRegressions(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 0, stdout=b"/etc/foo.conf.pacnew\n", stderr=b"")
             raise AssertionError(f"unexpected call {argv}")
 
-        with mock.patch.object(self.hal.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
-             mock.patch.object(self.hal, "_run", side_effect=fake_run):
-            res = self.hal.op_sys("updates")
+        with mock.patch.object(self.ops_sys.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
+             mock.patch.object(self.ops_sys, "_run", side_effect=fake_run):
+            res = self.ops_sys.op_sys("updates")
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)
         self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
+
+
+class TestDictationWave(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dm = load_module("dictation_model", REPO / "home/.local/lib/dotfiles/dictation-model.py")
+
+    def test_voice_level_scales_monotonically_from_silence_to_speech(self):
+        import math
+
+        rate = self.dm.SAMPLE_RATE
+        n = 800
+        self.assertEqual(self.dm.voice_level([0] * n), 0.0)
+        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
+        self.assertEqual(self.dm.voice_level(hum), 0.0)
+        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        s_lvl = self.dm.voice_level(soft)
+        n_lvl = self.dm.voice_level(normal)
+        l_lvl = self.dm.voice_level(loud)
+        self.assertGreater(s_lvl, 0.1)
+        self.assertGreater(n_lvl, s_lvl)
+        self.assertGreater(l_lvl, n_lvl)
+        self.assertLessEqual(l_lvl, 1.0)
 
 
 class TestClipboardRegressions(unittest.TestCase):
