@@ -52,8 +52,12 @@ class Agent(dbus.service.Object):
     # A profile connection from a device not marked trusted: only paired ones.
     @dbus.service.method(AGENT, in_signature="os", out_signature="")
     def AuthorizeService(self, device, uuid):
-        props = dbus.Interface(self.connection.get_object("org.bluez", device), "org.freedesktop.DBus.Properties")
-        if not props.Get("org.bluez.Device1", "Paired"):
+        try:
+            props = dbus.Interface(self.connection.get_object("org.bluez", device), "org.freedesktop.DBus.Properties")
+            paired = bool(props.Get("org.bluez.Device1", "Paired"))
+        except dbus.DBusException as err:
+            raise Rejected(f"device unavailable: {err}") from err
+        if not paired:
             print(f"bt-agent: rejected service {uuid} for unpaired {device}", file=sys.stderr, flush=True)
             raise Rejected("not paired")
 
@@ -76,8 +80,11 @@ def main():
     Agent(bus, PATH)
 
     def lock_path(path):
-        props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
-        lock_adapter(props)
+        try:
+            props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+            lock_adapter(props)
+        except dbus.DBusException:
+            pass
 
     # Lock down any adapter re-created after suspend/resume or USB reset.
     def on_interfaces_added(path, ifaces):
@@ -88,9 +95,12 @@ def main():
     def on_device_changed(interface, changed, _invalidated, path=None):
         if interface != "org.bluez.Device1" or not changed.get("Paired") or not path:
             return
-        dev_props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
-        adapter_path = dev_props.Get("org.bluez.Device1", "Adapter")
-        lock_path(adapter_path)
+        try:
+            dev_props = dbus.Interface(bus.get_object("org.bluez", path), "org.freedesktop.DBus.Properties")
+            adapter_path = dev_props.Get("org.bluez.Device1", "Adapter")
+            lock_path(adapter_path)
+        except dbus.DBusException:
+            pass
 
     bus.add_signal_receiver(
         on_interfaces_added,
@@ -111,13 +121,16 @@ def main():
     def on_owner(owner):
         if not owner:
             return
-        manager = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), "org.bluez.AgentManager1")
-        manager.RegisterAgent(PATH, "NoInputNoOutput")
-        manager.RequestDefaultAgent(PATH)
-        objects = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
-        for path, ifaces in objects.GetManagedObjects().items():
-            if "org.bluez.Adapter1" in ifaces:
-                lock_path(path)
+        try:
+            manager = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), "org.bluez.AgentManager1")
+            manager.RegisterAgent(PATH, "NoInputNoOutput")
+            manager.RequestDefaultAgent(PATH)
+            objects = dbus.Interface(bus.get_object("org.bluez", "/"), "org.freedesktop.DBus.ObjectManager")
+            for path, ifaces in objects.GetManagedObjects().items():
+                if "org.bluez.Adapter1" in ifaces:
+                    lock_path(path)
+        except dbus.DBusException as err:
+            print(f"bt-agent: failed to register agent: {err}", file=sys.stderr, flush=True)
 
     bus.watch_name_owner("org.bluez", on_owner)
     GLib.MainLoop().run()
