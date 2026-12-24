@@ -277,6 +277,14 @@ function sourcePids(dbusName, props) {
 	return out;
 }
 
+// Browsers (Chromium forks all register as "chromium") play in tabs of one window, so the window
+// alone does not show the source: the active tab has to be the playing one.
+var BROWSER_MPRIS_RE = /^org\.mpris\.MediaPlayer2\.(chromium|chrome|google-chrome|firefox|brave|vivaldi|opera|edge|msedge|librewolf|zen|floorp|waterfox|thorium)(?:[._-]|$)/i;
+
+function isBrowserPlayer(dbusName) {
+	return BROWSER_MPRIS_RE.test(String(dbusName || ""));
+}
+
 // Whether a configured special workspace (`Prefs.specials` entry: player/desktop/app/name/title)
 // belongs to a media source. Structured player/desktop ids are authoritative; a plain app
 // special matches the app/stream name or resolved tokens (e.g. WhatsApp webapp).

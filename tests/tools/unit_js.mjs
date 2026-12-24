@@ -649,6 +649,11 @@ test("AudioModel derives source class tokens, title hints, and PIDs from MPRIS, 
 	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.chromium.instance538285", { "application.process.id": "542169" }), ["542169", "538285"]);
 	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.spotify", {}), []);
 	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.spotify.instance0", { "application.process.id": "abc" }), []);
+	assert.equal(AudioModel.isBrowserPlayer("org.mpris.MediaPlayer2.chromium.instance538285"), true);
+	assert.equal(AudioModel.isBrowserPlayer("org.mpris.MediaPlayer2.firefox.instance_1_2"), true);
+	assert.equal(AudioModel.isBrowserPlayer("org.mpris.MediaPlayer2.spotify"), false);
+	assert.equal(AudioModel.isBrowserPlayer("org.mpris.MediaPlayer2.chromiumfoo"), false);
+	assert.equal(AudioModel.isBrowserPlayer(""), false);
 	same(AudioModel.sourcePids("org.mpris.MediaPlayer2.foo.instance123_bus", { "application.process.id": "123" }), ["123"]);
 });
 

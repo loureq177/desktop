@@ -403,6 +403,7 @@ Singleton {
 			classes: info.tokens,
 			titles: AudioModel.sourceTitleHints(p?.trackTitle ?? "", props),
 			pids: AudioModel.sourcePids(p?.dbusName ?? "", props),
+			tabs: AudioModel.isBrowserPlayer(p?.dbusName ?? ""),
 		};
 	}
 
@@ -412,7 +413,7 @@ Singleton {
 		var special = String(src.special?.name || "");
 		if (special !== "")
 			Hypr.showSpecial(special);
-		Hypr.focusSource(src.classes, src.titles, src.pids, special);
+		Hypr.focusSource(src.classes, src.titles, src.pids, special, src.tabs === true);
 	}
 
 	// Focus the window (or special workspace) playing `node`: title hint first, then
