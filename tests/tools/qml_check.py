@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, catalog/apps, and repo dead code.
+"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, catalog/apps, dead code, and file sizes.
 
-Usage: qml_check.py <lint|refs|seam|dead|apps> REPO
+Usage: qml_check.py <lint|refs|seam|dead|apps|size> REPO
 """
 
 import importlib.machinery
@@ -366,7 +366,32 @@ def check_seam(repo: Path) -> list[str]:
                 if fn not in hypr_mods[mod]:
                     problems.append(f"{rel}: hyprland.{mod}.{fn} is not exported")
 
-    print(f"checked {len(lua_shortcuts)} GlobalShortcuts and {len(hypr_mods)} Hyprland Lua modules")
+    # 4. hal CLI (`qs_hal("fn", ...)`) <-> HalIpc.qml (`IpcHandler { target: "hal" }`)
+    hal_ipc_path = qs / "HalIpc.qml"
+    hal_ipc_txt = qml.get(hal_ipc_path, "")
+    ipc_handlers: set[str] = set()
+    for m in re.finditer(r"\bIpcHandler\s*\{", hal_ipc_txt):
+        block = _brace_block(hal_ipc_txt, m.end())
+        if re.search(r'\btarget:\s*"hal"', block):
+            ipc_handlers.update(re.findall(r"^\s*function\s+(\w+)\s*\(", block, re.M))
+    hal_sources = [repo / "home/.local/bin/hal"]
+    hal_pkg = repo / "home/.local/lib/hal"
+    if hal_pkg.is_dir():
+        hal_sources.extend(sorted(hal_pkg.rglob("*.py")))
+    hal_calls: set[str] = set()
+    for src in hal_sources:
+        if src.is_file():
+            txt = read_text(src) or ""
+            hal_calls.update(re.findall(r'\bqs_hal\(\s*"([^"]+)"', txt))
+    for fn in sorted(hal_calls - ipc_handlers):
+        problems.append(f"hal: qs_hal('{fn}') has no matching handler in HalIpc.qml")
+    for fn in sorted(ipc_handlers - hal_calls):
+        problems.append(f"HalIpc.qml: IpcHandler function '{fn}' is never called via qs_hal()")
+
+    print(
+        f"checked {len(lua_shortcuts)} GlobalShortcuts, {len(hypr_mods)} Hyprland Lua modules, "
+        f"and {len(ipc_handlers)} HalIpc handlers"
+    )
     return problems
 
 
@@ -554,12 +579,48 @@ def check_apps(repo: Path) -> list[str]:
     return problems
 
 
-CHECKS = {"lint": check_lint, "refs": check_refs, "seam": check_seam, "dead": check_dead, "apps": check_apps}
+# --- size (file-size ratchet) ------------------------------------------------
+
+
+def check_size(repo: Path) -> list[str]:
+    budget_path = repo / "tests/tools/size_budget.json"
+    cfg = json.loads(budget_path.read_text(encoding="utf-8"))
+    default_limit = int(cfg["default_limit"])
+    excluded = set(cfg.get("excluded", []))
+    ceilings: dict[str, int] = {k: int(v) for k, v in cfg.get("ceilings", {}).items()}
+    skip_suffixes = {".png", ".jpg", ".jpeg", ".webp", ".qsb", ".svg", ".pyc", ".ico"}
+    problems: list[str] = []
+    seen: set[str] = set()
+    for p in repo_files(repo):
+        rel = p.relative_to(repo).as_posix()
+        if not rel.startswith("home/") or rel in excluded or p.suffix in skip_suffixes or "__pycache__" in p.parts:
+            continue
+        txt = read_text(p)
+        if txt is None:
+            continue
+        seen.add(rel)
+        lines = len(txt.splitlines())
+        limit = ceilings.get(rel, default_limit)
+        if lines > limit:
+            problems.append(f"{rel}: {lines} lines exceeds budget of {limit} (split or refactor instead of growing)")
+    for rel in sorted(set(ceilings) - seen):
+        problems.append(f"tests/tools/size_budget.json: stale ceiling for missing file {rel}")
+    return problems
+
+
+CHECKS = {
+    "lint": check_lint,
+    "refs": check_refs,
+    "seam": check_seam,
+    "dead": check_dead,
+    "apps": check_apps,
+    "size": check_size,
+}
 
 
 def main() -> int:
     if len(sys.argv) != 3 or sys.argv[1] not in CHECKS:
-        sys.exit("usage: qml_check.py <lint|refs|seam|dead|apps> REPO")
+        sys.exit("usage: qml_check.py <lint|refs|seam|dead|apps|size> REPO")
     problems = CHECKS[sys.argv[1]](Path(sys.argv[2]).resolve())
     if problems:
         sys.exit("\n".join(sorted(set(problems))))

@@ -49,17 +49,17 @@ case "${1:-}" in
 --ring)
     secs="${2:-0}"
     rm -f "$STATE"
-    while :; do
-        pw-play "$SOUND"
-        sleep 0.5
-    done &
-    loop=$!
-    # The loop held still, so the sound playing stops with it.
+    loop=""
+    if [[ -f "$SOUND" ]]; then
+        setsid bash -c 'while :; do pw-play "$1" || sleep 1; sleep 0.5; done' _ "$SOUND" &
+        loop=$!
+    fi
+    # Kill the whole process group so grandchildren (e.g. audio players/helpers) exit immediately.
     stop_loop() {
         rm -f "$RING"
-        kill -STOP "$loop" 2>/dev/null || true
-        pkill -P "$loop" 2>/dev/null || true
-        kill -KILL "$loop" 2>/dev/null || true
+        [[ -n "$loop" ]] || return 0
+        kill -TERM -- "-$loop" 2>/dev/null || kill -TERM "$loop" 2>/dev/null || true
+        kill -KILL -- "-$loop" 2>/dev/null || kill -KILL "$loop" 2>/dev/null || true
     }
     trap stop_loop EXIT INT TERM
     # Critical: it stays and comes through Do not disturb; a click or Stop closes it, Repeat
@@ -110,7 +110,10 @@ done
 }
 
 stop
+systemctl --user reset-failed "$UNIT.service" "$UNIT.timer" 2>/dev/null || true
 now=$(date +%s)
 systemd-run --user --quiet --collect --unit="$UNIT" --on-active="${secs}s" \
     --timer-property=AccuracySec=100ms "$(readlink -f "$0")" --ring "$secs"
-echo "$now $((now + secs))" >"$STATE"
+tmp_state=$(mktemp "$STATE.XXXXXX")
+printf '%s %s\n' "$now" "$((now + secs))" >"$tmp_state"
+mv -f "$tmp_state" "$STATE"

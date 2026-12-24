@@ -106,6 +106,11 @@ check_each() {
     assert_status 0
 }
 
+@test "source files stay within size budget ceilings" {
+    run python3 "$BATS_TEST_DIRNAME/tools/qml_check.py" size "$REPO"
+    assert_status 0
+}
+
 hypr_lua_verify() {
     need lua
     export HOME="$BATS_TEST_TMPDIR/hypr-lua-home"

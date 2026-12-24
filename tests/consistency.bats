@@ -324,7 +324,7 @@ listed_packages() {
     local provided
     provided="$(
         { listed_packages "$REPO"/{packages.txt,packages-laptop.txt}; ls "$REPO/home/.local/share/pkgbuilds"; echo base; } |
-            while IFS= read -r pkg; do pactree -lu "$pkg" 2>/dev/null || pactree -slu "$pkg" 2>/dev/null || echo "$pkg"; done | sort -u
+            xargs -P "$(nproc 2>/dev/null || echo 4)" -I{} sh -c 'pactree -lu "$1" 2>/dev/null || pactree -slu "$1" 2>/dev/null || echo "$1"' _ {} | sort -u
     )"
 
     local cmd path owner bad=0
