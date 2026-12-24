@@ -24,8 +24,8 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
           ALLOW_LARGE: ${{ contains(github.event.pull_request.labels.*.name, 'large-pr') }}
-          MAX_FILES: 15
-          MAX_LINES: 500
+          MAX_FILES: 12
+          MAX_LINES: 400
         run: |
           python3 - <<'PY'
           import collections, fnmatch, os, subprocess, sys
