@@ -27,7 +27,6 @@ MIX_MODULE_FILE="$RUN_DIR/recording_mix_module"
 AUDIO_LOOP_FILE="$RUN_DIR/recording_audio_loop"
 MIC_LOOP_FILE="$RUN_DIR/recording_mic_loop"
 MIC_SOURCE_FILE="$RUN_DIR/recording_mic_source"
-MIC_WATCH_PID_FILE="$RUN_DIR/recording_mic_watch.pid"
 MIC_UNMUTED="$RUN_DIR/recording_mic_unmuted"
 CAM_TITLE="WebcamOverlay"
 CAM_MARGIN=16
@@ -42,6 +41,11 @@ WEBCAM_HELPER="$HOME/.local/lib/dotfiles/webcam-overlay.py"
 PORTAL_HELPER="$HOME/.local/lib/dotfiles/record-portal.py"
 
 source "$HOME/.local/lib/dotfiles/capture.sh"
+_record_audio_lib="${BASH_SOURCE[0]%/*}/../lib/dotfiles/record-audio.sh"
+[[ -r "$_record_audio_lib" ]] || _record_audio_lib="$HOME/.local/lib/dotfiles/record-audio.sh"
+# shellcheck source=../lib/dotfiles/record-audio.sh
+source "$_record_audio_lib"
+unset _record_audio_lib
 
 # Read border size and bar height from ui.json so camera margins match Hyprland and Quickshell to the pixel.
 BORDER_SIZE=2
@@ -52,14 +56,6 @@ if [[ -r "$CFG_DIR/quickshell/ui.json" ]]; then
             "$CFG_DIR/quickshell/ui.json" 2>/dev/null || echo "2 34"
     )
 fi
-
-unload_module_file() {
-    local f=$1 mod
-    [[ -f "$f" ]] || return 0
-    mod=$(<"$f")
-    rm -f "$f"
-    [[ -z "$mod" ]] || pactl unload-module "$mod" 2>/dev/null || true
-}
 
 cam_running() {
     [[ -f "$CAM_PID_FILE" ]] && kill -0 "$(<"$CAM_PID_FILE")" 2>/dev/null
@@ -168,98 +164,6 @@ cleanup_extras() {
     rm -f "$STATE_FILE" "$PORTAL_READY_FILE"
 }
 
-set_desktop_audio() {
-    local on=$1 sink mod
-    if [[ "$on" == on ]]; then
-        [[ ! -f "$AUDIO_LOOP_FILE" ]] || return 0
-        sink=$(pactl get-default-sink 2>/dev/null) || sink=""
-        [[ -n "$sink" ]] || return 0
-        if mod=$(pactl load-module module-loopback source="$sink.monitor" sink=record_mix latency_msec=20 2>/dev/null); then
-            echo "$mod" >"$AUDIO_LOOP_FILE"
-        fi
-    else
-        unload_module_file "$AUDIO_LOOP_FILE"
-    fi
-}
-
-mic_load_loopback() {
-    local source=$1 mod
-    [[ -n "$source" ]] || return 1
-    mic_unmute "$MIC_UNMUTED"
-    if mod=$(pactl load-module module-loopback source="$source" sink=record_mix latency_msec=20 2>/dev/null); then
-        echo "$mod" >"$MIC_LOOP_FILE"
-        printf '%s\n' "$source" >"$MIC_SOURCE_FILE"
-        return 0
-    fi
-    return 1
-}
-
-mic_watch_stop() {
-    local pid=""
-    [[ -f "$MIC_WATCH_PID_FILE" ]] && pid=$(<"$MIC_WATCH_PID_FILE")
-    rm -f "$MIC_WATCH_PID_FILE"
-    [[ -z "$pid" ]] || kill "$pid" 2>/dev/null || true
-}
-
-# module-loopback pins its source when loaded, so a default-source change mid-recording
-# only takes effect if the loopback is unloaded and loaded again on the new source.
-mic_switch_source() {
-    local source=$1 cur mod
-    {
-        flock -w 2 200 || return 0
-        [[ -f "$MIC_LOOP_FILE" ]] || return 0
-        cur=""
-        [[ -f "$MIC_SOURCE_FILE" ]] && cur=$(<"$MIC_SOURCE_FILE")
-        [[ -n "$source" && "$source" != "$cur" ]] || return 0
-        mod=$(<"$MIC_LOOP_FILE")
-        rm -f "$MIC_LOOP_FILE" "$MIC_SOURCE_FILE"
-        [[ -z "$mod" ]] || pactl unload-module "$mod" 2>/dev/null || true
-        mic_load_loopback "$source" || true
-    } 200>"$RUN_DIR/record_ctrl.lock"
-}
-
-mic_watch_loop() {
-    local source
-    # Only the mic loopback's lifetime matters: set_mic_audio on also runs before
-    # wf-recorder starts, so recorder_running is still false here at that point.
-    while [[ -f "$MIC_LOOP_FILE" ]]; do
-        source=$(pactl get-default-source 2>/dev/null) || source=""
-        [[ -n "$source" ]] && mic_switch_source "$source"
-        sleep 0.5
-    done
-}
-
-mic_watch_start() {
-    local pid=""
-    [[ -f "$MIC_WATCH_PID_FILE" ]] && pid=$(<"$MIC_WATCH_PID_FILE")
-    [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && return 0
-    (
-        exec 200>&-
-        mic_watch_loop
-    ) >/dev/null 2>&1 &
-    echo "$!" >"$MIC_WATCH_PID_FILE"
-    disown
-}
-
-set_mic_audio() {
-    local on=$1 source
-    if [[ "$on" == on ]]; then
-        if [[ -f "$MIC_LOOP_FILE" ]]; then
-            mic_watch_start
-            return 0
-        fi
-        source=$(pactl get-default-source 2>/dev/null) || source=""
-        [[ -n "$source" ]] || return 0
-        mic_load_loopback "$source" || return 0
-        mic_watch_start
-    else
-        mic_watch_stop
-        unload_module_file "$MIC_LOOP_FILE"
-        rm -f "$MIC_SOURCE_FILE"
-        mic_restore "$MIC_UNMUTED"
-    fi
-}
-
 # Encodes on Hyprland's GPU (first of AQ_DRM_DEVICES): NVENC on NVIDIA, VA-API
 # elsewhere, x264 without an H.264 encoder.
 primary_gpu_dev() {
@@ -296,18 +200,47 @@ vaapi_render_node() {
     return 1
 }
 
-encoder_args() {
+detect_encoder() {
     local drv node
     drv=$(primary_gpu_driver)
     if [[ "$drv" == */nvidia ]]; then
-        echo "-c h264_nvenc -p preset=p4 -p rc=vbr -p cq=23"
-        return
+        echo "nvenc"
+    elif node=$(vaapi_render_node); then
+        echo "vaapi $node"
+    else
+        echo "x264"
     fi
-    if node=$(vaapi_render_node); then
-        echo "-c h264_vaapi -d $node"
-        return
-    fi
-    echo "-c libx264 -x yuv420p"
+}
+
+encoder_args() {
+    local kind node
+    read -r kind node <<<"$(detect_encoder)"
+    case "$kind" in
+    nvenc) echo "-c h264_nvenc -p preset=p4 -p rc=vbr -p cq=23" ;;
+    vaapi) echo "-c h264_vaapi -d $node" ;;
+    *) echo "-c libx264 -x yuv420p" ;;
+    esac
+}
+
+watch_recorder_exit() {
+    local pid=$1 file=$2 lost_msg=$3
+    (
+        trap - EXIT INT TERM
+        while kill -0 "$pid" 2>/dev/null; do
+            sleep 0.5
+        done
+        if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$pid" ]]; then
+            rm -f "$REC_PID_FILE" "$STATUS_FILE"
+            cleanup_extras
+            if [[ -s "$file" ]]; then
+                notify_saved "$file"
+            else
+                play_sound dialog-warning
+                notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "$lost_msg" 2>/dev/null || true
+            fi
+        fi
+    ) 200>&- >/dev/null 2>&1 &
+    disown
 }
 
 webcam_device() {
@@ -710,12 +643,7 @@ trap 'exit 143' INT TERM
 if [[ "$MODE" == custom ]]; then
     FILE="$OUT_DIR/$(date +'%Y-%m-%d_%H-%M-%S').mp4"
     rm -f "$PORTAL_READY_FILE" "$PORTAL_LOG_FILE"
-    PORTAL_ENC="x264"
-    if [[ "$(primary_gpu_driver)" == */nvidia ]]; then
-        PORTAL_ENC="nvenc"
-    elif vaapi_render_node >/dev/null; then
-        PORTAL_ENC="vaapi"
-    fi
+    read -r PORTAL_ENC _ <<<"$(detect_encoder)"
 
     python3 "$PORTAL_HELPER" \
         --output "$FILE" \
@@ -751,15 +679,7 @@ if [[ "$MODE" == custom ]]; then
         run_countdown "$MON_GEOM" "$DELAY" || exit 0
     fi
 
-    if MIX_MOD=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
-        echo "$MIX_MOD" >"$MIX_MODULE_FILE"
-        $AUDIO && set_desktop_audio on
-        $MIC && set_mic_audio on
-        for _ in $(seq 1 20); do
-            grep -q 'record_mix\.monitor' < <(pactl list short sources 2>/dev/null) && break
-            sleep 0.05
-        done
-    fi
+    setup_audio_mix "$AUDIO" "$MIC" --wait || true
 
     printf '%s\nportal\n' "$FILE" >"$STATUS_FILE"
     echo "$PORTAL_PID" >"$REC_PID_FILE"
@@ -792,23 +712,7 @@ if [[ "$MODE" == custom ]]; then
     STARTED=true
     exec 200>&-
     # Clean up state and notify if the portal stream ends on its own (e.g. recorded window closed).
-    (
-        trap - EXIT INT TERM
-        while kill -0 "$PORTAL_PID" 2>/dev/null; do
-            sleep 0.5
-        done
-        if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$PORTAL_PID" ]]; then
-            rm -f "$REC_PID_FILE" "$STATUS_FILE"
-            cleanup_extras
-            if [[ -s "$FILE" ]]; then
-                notify_saved "$FILE"
-            else
-                play_sound dialog-warning
-                notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "Portal stream ended before saving" 2>/dev/null || true
-            fi
-        fi
-    ) 200>&- >/dev/null 2>&1 &
-    disown
+    watch_recorder_exit "$PORTAL_PID" "$FILE" "Portal stream ended before saving"
     disown "$PORTAL_PID" 2>/dev/null || true
     exit 0
 fi
@@ -836,10 +740,7 @@ printf '%s\n%s\n%d %d %d %d\n' "$FILE" "$GEOM" "$CAM_X" "$CAM_Y" "$CAM_W" "$CAM_
 # Always mix through a dedicated null sink so computer audio and microphone can be
 # toggled live mid-recording without restarting wf-recorder.
 AUDIO_ARGS=()
-if MIX_MOD=$(pactl load-module module-null-sink sink_name=record_mix sink_properties=device.description=record_mix 2>/dev/null); then
-    echo "$MIX_MOD" >"$MIX_MODULE_FILE"
-    $AUDIO && set_desktop_audio on
-    $MIC && set_mic_audio on
+if setup_audio_mix "$AUDIO" "$MIC"; then
     AUDIO_ARGS=(-C aac "--audio=record_mix.monitor")
 fi
 
@@ -861,20 +762,4 @@ fi
 STARTED=true
 exec 200>&-
 # Clean up state and notify if wf-recorder exits on its own (e.g. monitor unplugged).
-(
-    trap - EXIT INT TERM
-    while kill -0 "$REC_PID" 2>/dev/null; do
-        sleep 0.5
-    done
-    if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$REC_PID" ]]; then
-        rm -f "$REC_PID_FILE" "$STATUS_FILE"
-        cleanup_extras
-        if [[ -s "$FILE" ]]; then
-            notify_saved "$FILE"
-        else
-            play_sound dialog-warning
-            notify-send --app-name "Screen recording" -t 5000 -i "dialog-warning" "Recording stopped" "wf-recorder exited before saving" 2>/dev/null || true
-        fi
-    fi
-) 200>&- >/dev/null 2>&1 &
-disown
+watch_recorder_exit "$REC_PID" "$FILE" "wf-recorder exited before saving"

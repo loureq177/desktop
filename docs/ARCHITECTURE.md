@@ -31,7 +31,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `home/.local/bin/hal` + `home/.local/lib/hal/` (`ipc`, `ops_shell`, `ops_wm`, `ops_sys`, `mcp`, `spec`, `help_fmt`, `fmt`, `completions`, `cli`): unified JSON-first CLI, MCP stdio server (`hal mcp`), live inspection (`state`, `health`, `events`), and shell/compositor control.
 - `home/.local/bin/shell-debug` + `home/.local/lib/dotfiles/shell_debug_{parsers,store}.py`: locked JSONL/summary runtime error tracker.
 - `home/.local/bin/apply-ui` & `home/.local/bin/apply-apps`: single-source-of-truth config renderers.
-- Feature scripts: `screenshot`, `record-screen` (+ `record-portal.py`, `webcam-overlay.py`), `dictation` (+ `dictation-model.py`), `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `sysupdate`, `sysclean`.
+- Feature scripts: `screenshot`, `record-screen` (+ `record-audio.sh`, `record-portal.py`, `webcam-overlay.py`), `dictation` (+ `dictation-model.py`), `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `sysupdate`, `sysclean`.
 
 ### 4. Architecture Decision Records (`docs/adr/`)
 - [0001-cli-mcp-package.md](./adr/0001-cli-mcp-package.md) — `hal` CLI/MCP stdlib package & security boundary.
