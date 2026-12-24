@@ -715,4 +715,34 @@ test("NightLightModel validates clocks, schedule windows, smoothstep ramp, and h
 	same(NightLight.parseConfig(cfgText), { kelvin: 3400, dayStart: "07:00", nightStart: "21:30" });
 });
 
+// --- NotificationModel.js ----------------------------------------------------
+const NotifModel = loadQmlJs("NotificationModel.js");
+
+test("NotificationModel groups history, compares actions, and picks dismiss neighbors", () => {
+	const fakeListModel = items => ({ count: items.length, get: i => items[i] });
+	const actions = fakeListModel([{ identifier: "reply", text: "Reply" }]);
+	assert.equal(NotifModel.actionsEqual(actions, [{ identifier: "reply", text: "Reply" }]), true);
+	assert.equal(NotifModel.actionsEqual(actions, [{ identifier: "open", text: "Open" }]), false);
+
+	const grouped = NotifModel.groupHistory(fakeListModel([
+		{ nid: 1, appName: "Mail", summary: "s1", body: "", urgency: 1, image: "", appIcon: "", desktopEntry: "", actions, time: 10 },
+		{ nid: 2, appName: "Chat", summary: "s2", body: "", urgency: 1, image: "", appIcon: "", desktopEntry: "", actions: [], time: 9 },
+		{ nid: 3, appName: "Mail", summary: "s3", body: "", urgency: 1, image: "", appIcon: "", desktopEntry: "", actions: [], time: 8 },
+	]));
+	same(grouped.order, ["Mail", "Chat"]);
+	assert.equal(grouped.byApp.Mail.length, 2);
+	same(grouped.byApp.Mail[0].actions, [{ identifier: "reply", text: "Reply" }]);
+
+	const vis = [
+		{ nid: 10, appName: "Mail" },
+		{ nid: 11, appName: "Mail" },
+		{ nid: 20, appName: "Chat" },
+	];
+	assert.equal(NotifModel.pickNeighborBeforeDismiss(vis, 10, 10), 11);
+	assert.equal(NotifModel.pickNeighborBeforeDismiss(vis, 20, 20), 11);
+	assert.equal(NotifModel.pickNeighborBeforeDismiss([{ nid: 10, appName: "Mail" }], 10, 10), 0);
+	assert.equal(NotifModel.pickNeighborBeforeDismissApp(vis, "Mail"), 20);
+	assert.equal(NotifModel.pickNeighborBeforeDismissApp(vis, "Chat"), 11);
+});
+
 console.log(`unit_js: ${passed} tests passed`);

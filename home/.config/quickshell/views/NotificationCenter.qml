@@ -1,4 +1,5 @@
 import ".."
+import "../NotificationModel.js" as NM
 import "../widgets"
 import "../widgets/Input.js" as ListNav
 import Quickshell.Widgets
@@ -42,28 +43,8 @@ Drawer {
 		id: groupsModel
 	}
 
-	function copyActions(src: var): var {
-		var out = [];
-		if (!src)
-			return out;
-		var len = src.count !== undefined ? src.count : (src.length || 0);
-		for (var i = 0; i < len; i++) {
-			var a = src.get ? src.get(i) : src[i];
-			out.push({ identifier: a.identifier, text: a.text });
-		}
-		return out;
-	}
-
 	function actionsEqual(existing: var, next: var): bool {
-		var len = existing?.count !== undefined ? existing.count : (existing?.length || 0);
-		if (len !== next.length)
-			return false;
-		for (var i = 0; i < len; i++) {
-			var a = existing.get ? existing.get(i) : existing[i];
-			if (a.identifier !== next[i].identifier || a.text !== next[i].text)
-				return false;
-		}
-		return true;
+		return NM.actionsEqual(existing, next);
 	}
 
 	function findGroupIndex(appName: string): int {
@@ -130,33 +111,11 @@ Drawer {
 	}
 
 	function pickNeighborBeforeDismiss(nid: int): int {
-		var vis = visibleCards();
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].nid === nid) {
-				if (i + 1 < vis.length)
-					return vis[i + 1].nid;
-				if (i - 1 >= 0)
-					return vis[i - 1].nid;
-				return 0;
-			}
-		}
-		return selectedNid;
+		return NM.pickNeighborBeforeDismiss(visibleCards(), nid, selectedNid);
 	}
 
 	function pickNeighborBeforeDismissApp(appName: string): int {
-		var vis = visibleCards();
-		var firstOther = 0;
-		var passed = false;
-		for (var i = 0; i < vis.length; i++) {
-			if (vis[i].appName === appName) {
-				passed = true;
-			} else if (passed) {
-				return vis[i].nid;
-			} else {
-				firstOther = vis[i].nid;
-			}
-		}
-		return firstOther;
+		return NM.pickNeighborBeforeDismissApp(visibleCards(), appName);
 	}
 
 	function revealSelected(): void {
@@ -237,29 +196,9 @@ Drawer {
 
 	function syncAll(animate: bool): void {
 		syncQueued = false;
-		var order = [];
-		var byApp = {};
-		var n = Notifications.history.count;
-		for (var i = 0; i < n; i++) {
-			var r = Notifications.history.get(i);
-			var app = r.appName;
-			if (!byApp[app]) {
-				byApp[app] = [];
-				order.push(app);
-			}
-			byApp[app].push({
-				nid: r.nid,
-				appName: app,
-				summary: r.summary,
-				body: r.body,
-				urgency: r.urgency,
-				image: r.image,
-				appIcon: r.appIcon,
-				desktopEntry: r.desktopEntry,
-				actions: copyActions(r.actions),
-				time: r.time
-			});
-		}
+		var grouped = NM.groupHistory(Notifications.history);
+		var order = grouped.order;
+		var byApp = grouped.byApp;
 		groupSnapshots = byApp;
 
 		// Track global stagger order across all newly-leaving visible cards (for Clear all / Group X).
