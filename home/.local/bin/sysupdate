@@ -352,6 +352,8 @@ pacman_log_start=0
 [[ -f "$PACMAN_LOG" ]] && pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
 
 task "System packages" step_pacman
+run_tasks "System packages"
+
 queue "Local builds" makepkg step_check_builds
 queue "Flatpak apps" flatpak step_flatpak
 queue "Firmware" fwupdmgr step_firmware

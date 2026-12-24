@@ -9,21 +9,23 @@ summary.json) with deduplicated desktop notifications.
 from __future__ import annotations
 
 import argparse
-from collections import OrderedDict
 import contextlib
-from datetime import datetime
+import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import selectors
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections import OrderedDict
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 UNIT_NAME = "shell-debug.service"
@@ -371,6 +373,7 @@ class EventStore:
         self.dir = directory
         self.log_path = directory / "errors.jsonl"
         self.summary_path = directory / "summary.json"
+        self._lock_path = directory / ".lock"
         self.cooldown_sec = cooldown_sec
         self._by_fp: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._last_notified: dict[str, float] = {}
@@ -379,6 +382,21 @@ class EventStore:
         self._warnings = 0
         self._last_log_size = 0
         self._load_existing()
+
+    @contextlib.contextmanager
+    def _locked(self) -> Any:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with self._lock_path.open("a+", encoding="utf-8") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def _atomic_write(self, path: Path, content: str) -> None:
+        tmp = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
 
     def _current_log_size(self) -> int:
         try:
@@ -451,9 +469,8 @@ class EventStore:
         self._by_fp.move_to_end(fp, last=False)
         return 1
 
-    def write_summary(self) -> dict[str, Any]:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        summary = {
+    def snapshot(self) -> dict[str, Any]:
+        return {
             "updated": now_iso(),
             "total": self._total,
             "errors": self._errors,
@@ -462,20 +479,25 @@ class EventStore:
             "log": str(self.log_path),
             "recent": list(self._by_fp.values())[:25],
         }
-        tmp = self.summary_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self.summary_path)
+
+    def _write_summary_unlocked(self) -> dict[str, Any]:
+        summary = self.snapshot()
+        self._atomic_write(self.summary_path, json.dumps(summary, indent=2) + "\n")
         return summary
 
+    def write_summary(self) -> dict[str, Any]:
+        with self._locked():
+            return self._write_summary_unlocked()
+
     def record(self, ev: dict[str, Any], now_mono: float | None = None) -> tuple[bool, int]:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self._sync_if_cleared()
-        count = self._ingest_memory(ev)
-        with self.log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
-        self._trim_log_if_needed()
-        self._last_log_size = self._current_log_size()
-        self.write_summary()
+        with self._locked():
+            self._sync_if_cleared()
+            count = self._ingest_memory(ev)
+            with self.log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            self._trim_log_if_needed()
+            self._last_log_size = self._current_log_size()
+            self._write_summary_unlocked()
 
         t = time.monotonic() if now_mono is None else now_mono
         fp = ev["fingerprint"]
@@ -493,64 +515,61 @@ class EventStore:
         if len(lines) <= TRIM_THRESHOLD:
             return
         kept = lines[-MAX_LOG_LINES:]
-        tmp = self.log_path.with_suffix(".jsonl.tmp")
-        tmp.write_text("\n".join(kept) + "\n", encoding="utf-8")
-        os.replace(tmp, self.log_path)
+        self._atomic_write(self.log_path, "\n".join(kept) + "\n")
 
     def resolve_reload_errors(self) -> int:
         """Clear superseded Quickshell config-load errors once configuration loads cleanly."""
-        self._sync_if_cleared()
-        if not self.log_path.is_file():
-            return 0
-        try:
-            raw_lines = self.log_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return 0
-
-        kept_events: list[dict[str, Any]] = []
-        removed = 0
-        for line in raw_lines:
-            if not line.strip():
-                continue
+        with self._locked():
+            self._sync_if_cleared()
+            if not self.log_path.is_file():
+                return 0
             try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if is_reload_error_event(ev):
-                removed += 1
-            else:
-                kept_events.append(ev)
+                raw_lines = self.log_path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                return 0
 
-        if removed == 0:
-            return 0
+            kept_events: list[dict[str, Any]] = []
+            removed = 0
+            for line in raw_lines:
+                if not line.strip():
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if is_reload_error_event(ev):
+                    removed += 1
+                else:
+                    kept_events.append(ev)
 
-        self._by_fp.clear()
-        self._total = 0
-        self._errors = 0
-        self._warnings = 0
-        for ev in kept_events:
-            self._ingest_memory(ev)
-        # Drop cooldown entries for cleared reload errors so a future failure notifies immediately.
-        self._last_notified = {fp: ts for fp, ts in self._last_notified.items() if fp in self._by_fp}
+            if removed == 0:
+                return 0
 
-        tmp = self.log_path.with_suffix(".jsonl.tmp")
-        content = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in kept_events)
-        tmp.write_text((content + "\n") if content else "", encoding="utf-8")
-        os.replace(tmp, self.log_path)
-        self._last_log_size = self._current_log_size()
-        self.write_summary()
-        return removed
+            self._by_fp.clear()
+            self._total = 0
+            self._errors = 0
+            self._warnings = 0
+            for ev in kept_events:
+                self._ingest_memory(ev)
+            # Drop cooldown entries for cleared reload errors so a future failure notifies immediately.
+            self._last_notified = {fp: ts for fp, ts in self._last_notified.items() if fp in self._by_fp}
+
+            content = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in kept_events)
+            self._atomic_write(self.log_path, (content + "\n") if content else "")
+            self._last_log_size = self._current_log_size()
+            self._write_summary_unlocked()
+            return removed
 
     def clear(self) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self._by_fp.clear()
-        self._last_notified.clear()
-        self._total = 0
-        self._errors = 0
-        self._warnings = 0
-        self.log_path.write_text("", encoding="utf-8")
-        self._last_log_size = 0
-        self.write_summary()
+        with self._locked():
+            self._by_fp.clear()
+            self._last_notified.clear()
+            self._total = 0
+            self._errors = 0
+            self._warnings = 0
+            self._atomic_write(self.log_path, "")
+            self._last_log_size = 0
+            self._write_summary_unlocked()
 
 
 # --- Notifications -----------------------------------------------------------
@@ -673,18 +692,13 @@ def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) ->
                 subprocess.run(["wl-copy"], input=snippet, text=True, check=False)
             elif action == "open" and shutil.which("ghostty"):
                 subprocess.Popen(
-                    ["ghostty", "+new-window", "-e", "sh", "-c", f'{self_bin} log; exec "$SHELL"'],
+                    ["ghostty", "+new-window", "-e", "sh", "-c", f'{shlex.quote(self_bin)} log; exec "$SHELL"'],
                     start_new_session=True,
                 )
         except (OSError, subprocess.SubprocessError):
             pass
 
     threading.Thread(target=_dispatch, daemon=True).start()
-
-
-def send_notification(ev: dict[str, Any], count: int, log_path: Path) -> None:
-    urgency, title, body, snippet = format_batch_notification([(ev, count)], log_path)
-    _dispatch_notification(urgency, title, body, snippet)
 
 
 def send_batch_notification(items: list[tuple[dict[str, Any], int]], log_path: Path) -> None:
@@ -801,7 +815,7 @@ def cmd_log(limit: int, raw: bool, as_json: bool) -> int:
             print(line)
         return 0
 
-    summary = store.write_summary()
+    summary = store.snapshot()
     rows = summary["recent"][:limit]
     if as_json:
         print(json.dumps(summary, indent=2))
@@ -981,7 +995,9 @@ def cmd_watch(no_notify: bool) -> int:
         if should_notify and not no_notify:
             batcher.add(ev, count)
 
+    seen_cfg_fps: set[str] = set()
     for ev in check_hypr_configerrors():
+        seen_cfg_fps.add(ev["fingerprint"])
         _handle(ev)
 
     buffers: dict[str, str] = {"quickshell": "", "systemd": ""}
@@ -1059,8 +1075,11 @@ def cmd_watch(no_notify: bool) -> int:
 
             if now_m - last_cfg_check >= 15.0:
                 last_cfg_check = now_m
-                for ev in check_hypr_configerrors():
-                    _handle(ev)
+                cur_cfg = {ev["fingerprint"]: ev for ev in check_hypr_configerrors()}
+                for fp, ev in cur_cfg.items():
+                    if fp not in seen_cfg_fps:
+                        _handle(ev)
+                seen_cfg_fps = set(cur_cfg)
     finally:
         for ev in qs_assembler.flush(force=True):
             _handle(ev)
