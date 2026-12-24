@@ -16,7 +16,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `hyprland.lua`: entry point; loads `ui.lua`, `apps.lua`, `settings.lua`, `displays.lua`, and optional machine-local `local.lua`.
 - `hyprland/look.lua`: animations, gaps, borders, window/layer rules, lone-window (`fill_single`) rules.
 - `hyprland/binds.lua`: keyboard/mouse binds; routes shell actions through `hl.dsp.global("shell:<name>")` and Lua helpers.
-- `hyprland/workspaces.lua`: dynamic per-monitor workspace rows, display topology, lid/dock wake, focus/throw, drag-edge carry.
+- `hyprland/workspaces.lua` (+ `hyprland/layout.lua`): dynamic per-monitor workspace rows, display topology & geometry validation, lid/dock wake, focus/throw, drag-edge carry.
 - `hyprland/specials.lua`: special workspace show/hide/toggle and window-routing rules.
 - `hyprland/util.lua`: shared helpers (`set_bar_position`, `focus_dim`, cursor/monitor queries).
 
