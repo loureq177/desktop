@@ -4,6 +4,7 @@ import Quickshell.Hyprland
 import Quickshell.Io
 import QtQuick
 import "widgets"
+import "NightLightModel.js" as NL
 
 // What the session's scripts switched on, from their files in $XDG_RUNTIME_DIR,
 // plus Focus mode, screen sharing (Hyprland), and night light (hyprsunset).
@@ -249,34 +250,22 @@ Singleton {
 	property string lastScheduleTrigger: ""
 
 	function padClock(hhmm: string): string {
-		var m = String(hhmm ?? "").trim().match(/^(\d{1,2}):(\d{1,2})$/);
-		if (!m)
-			return "";
-		var h = parseInt(m[1], 10);
-		var min = parseInt(m[2], 10);
-		if (h < 0 || h > 23 || min < 0 || min > 59)
-			return "";
-		return String(h).padStart(2, "0") + ":" + String(min).padStart(2, "0");
+		return NL.padClock(hhmm);
 	}
 
 	function kelvinFor(percent: real): int {
-		var k = nightLightWeakest - percent / 100 * (nightLightWeakest - nightLightStrongest);
-		return Math.max(nightLightStrongest, Math.min(nightLightWeakest, Math.round(k / 100) * 100));
+		return NL.kelvinFor(percent, nightLightWeakest, nightLightStrongest);
 	}
 
 	function writeNightLightConfig(): void {
-		nightLightConfig.setText(
-			"max-gamma = 150\n\n"
-			+ "profile {\n    time = " + dayStart + "\n    identity = true\n}\n\n"
-			+ "profile {\n    time = " + nightStart + "\n    temperature = " + nightLightKelvin + "\n}\n"
-		);
+		nightLightConfig.setText(NL.formatConfig(dayStart, nightStart, nightLightKelvin));
 		reloadPending = true;
 		reloadIfNeutral();
 	}
 
 	function setSchedule(on: string, off: string): bool {
-		var start = padClock(on);
-		var end = padClock(off);
+		var start = NL.padClock(on);
+		var end = NL.padClock(off);
 		if (start === "" || end === "")
 			return false;
 		nightStart = start;
@@ -295,24 +284,9 @@ Singleton {
 		nightLightApply.run(["sh", "-c", cmd]);
 	}
 
-	function secondsOfDay(hhmm: string): int {
-		var parts = hhmm.split(":").map(Number);
-		return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
-	}
-
 	// Milliseconds until the next scheduled night-light ramp trigger (always > 0).
 	function nextRampMs(now: date): int {
-		var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-		var ms = now.getMilliseconds();
-		var nightAt = (secondsOfDay(nightStart) - nightLightRampSec + 86400) % 86400;
-		var dayAt = (secondsOfDay(dayStart) - nightLightRampSec + 86400) % 86400;
-		var toNight = ((nightAt - sec + 86400) % 86400) * 1000 - ms;
-		var toDay = ((dayAt - sec + 86400) % 86400) * 1000 - ms;
-		if (toNight <= 0)
-			toNight += 86400000;
-		if (toDay <= 0)
-			toDay += 86400000;
-		return Math.min(toNight, toDay);
+		return NL.nextRampMs(now, nightStart, dayStart, nightLightRampSec);
 	}
 
 	function startNightLightRamp(toOn: bool, durationMs: int): void {
@@ -335,10 +309,8 @@ Singleton {
 	}
 
 	function stepNightLightRamp(): void {
-		var t = Math.min(1, (Date.now() - rampStartMs) / Math.max(1, rampDurationMs));
-		var eased = t * t * (3 - 2 * t);
-		var k = Math.round(rampFrom + (rampTo - rampFrom) * eased);
-		if (t >= 1) {
+		var step = NL.rampKelvin(rampFrom, rampTo, Date.now() - rampStartMs, rampDurationMs);
+		if (step.done) {
 			nightLightRamp.stop();
 			nightLightCurrentKelvin = rampTo;
 			sendNightLight(rampTargetOn ? "hyprctl hyprsunset temperature " + rampTo
@@ -346,9 +318,9 @@ Singleton {
 			reloadIfNeutral();
 			return;
 		}
-		if (k !== nightLightCurrentKelvin) {
-			nightLightCurrentKelvin = k;
-			sendNightLight("hyprctl hyprsunset temperature " + k);
+		if (step.kelvin !== nightLightCurrentKelvin) {
+			nightLightCurrentKelvin = step.kelvin;
+			sendNightLight("hyprctl hyprsunset temperature " + step.kelvin);
 		}
 	}
 
@@ -365,11 +337,8 @@ Singleton {
 		function onNowChanged() {
 			root.tickFocus();
 			var now = Panels.now;
-			var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
 			var dayPrefix = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":";
-			var nightAt = (root.secondsOfDay(root.nightStart) - root.nightLightRampSec + 86400) % 86400;
-			var dayAt = (root.secondsOfDay(root.dayStart) - root.nightLightRampSec + 86400) % 86400;
-			var inNight = nightAt < dayAt ? (sec >= nightAt && sec < dayAt) : (sec >= nightAt || sec < dayAt);
+			var inNight = NL.isNightWindow(now, root.nightStart, root.dayStart, root.nightLightRampSec);
 			if (inNight && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
 				root.lastScheduleTrigger = dayPrefix + "night";
 				root.startNightLightRamp(true, root.nightLightRampSec * 1000);
@@ -481,16 +450,13 @@ Singleton {
 		// In place: it may be a link into the machine's own files.
 		atomicWrites: false
 		onLoaded: {
-			var found = /temperature\s*=\s*(\d+)/.exec(text());
-			if (found)
-				root.nightLightKelvin = parseInt(found[1]);
-			for (const p of text().match(/profile\s*\{[^}]*\}/g) ?? []) {
-				var time = /time\s*=\s*([0-9]{1,2}:[0-9]{2})/.exec(p);
-				if (time && /identity\s*=\s*true/.test(p))
-					root.dayStart = root.padClock(time[1]);
-				else if (time)
-					root.nightStart = root.padClock(time[1]);
-			}
+			var cfg = NL.parseConfig(text());
+			if (cfg.kelvin !== null)
+				root.nightLightKelvin = cfg.kelvin;
+			if (cfg.dayStart !== "")
+				root.dayStart = cfg.dayStart;
+			if (cfg.nightStart !== "")
+				root.nightStart = cfg.nightStart;
 		}
 	}
 

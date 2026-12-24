@@ -687,4 +687,32 @@ test("SettingsModel gates performance profile on battery/degradation and cycles 
 	same(SettingsModel.powerProfileOrder(false, false, false, false), ["power-saver", "balanced"]);
 });
 
+// --- NightLightModel.js ------------------------------------------------------
+const NightLight = loadQmlJs("NightLightModel.js");
+
+test("NightLightModel validates clocks, schedule windows, smoothstep ramp, and hyprsunset.conf", () => {
+	assert.equal(NightLight.padClock("7:5"), "07:05");
+	assert.equal(NightLight.padClock("21:00"), "21:00");
+	assert.equal(NightLight.padClock("24:00"), "");
+	assert.equal(NightLight.padClock("12:60"), "");
+
+	assert.equal(NightLight.kelvinFor(0, 5500, 2500), 5500);
+	assert.equal(NightLight.kelvinFor(100, 5500, 2500), 2500);
+	assert.equal(NightLight.kelvinFor(50, 5500, 2500), 4000);
+
+	// Midnight-wrapping schedule: night 21:00 -> day 07:00, 15s pre-ramp.
+	assert.equal(NightLight.isNightWindow(new Date(2026, 0, 1, 20, 59, 44), "21:00", "07:00", 15), false);
+	assert.equal(NightLight.isNightWindow(new Date(2026, 0, 1, 20, 59, 45), "21:00", "07:00", 15), true);
+	assert.equal(NightLight.isNightWindow(new Date(2026, 0, 2, 2, 0, 0), "21:00", "07:00", 15), true);
+	assert.equal(NightLight.isNightWindow(new Date(2026, 0, 2, 6, 59, 45), "21:00", "07:00", 15), false);
+
+	assert.equal(NightLight.nextRampMs(new Date(2026, 0, 1, 20, 59, 40, 0), "21:00", "07:00", 15), 5000);
+	same(NightLight.rampKelvin(6000, 3500, 0, 15000), { done: false, kelvin: 6000 });
+	same(NightLight.rampKelvin(6000, 3500, 7500, 15000), { done: false, kelvin: 4750 });
+	same(NightLight.rampKelvin(6000, 3500, 15000, 15000), { done: true, kelvin: 3500 });
+
+	const cfgText = NightLight.formatConfig("07:00", "21:30", 3400);
+	same(NightLight.parseConfig(cfgText), { kelvin: 3400, dayStart: "07:00", nightStart: "21:30" });
+});
+
 console.log(`unit_js: ${passed} tests passed`);
