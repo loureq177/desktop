@@ -110,6 +110,15 @@ SubViewPage {
 			p.next();
 	}
 
+	// Opens the selected player's window/special (hero background click or O).
+	function openHeroSource(): void {
+		var p = root.selectedPlayer;
+		if (!p)
+			return;
+		Panels.close("actions");
+		Audio.focusPlayer(p);
+	}
+
 	function itemForRow(r: int): Item {
 		if (r === tabsRow || r === seekRow || r === transportRow)
 			return heroCard;
@@ -267,6 +276,9 @@ SubViewPage {
 			event.isAutoRepeat || pick(navRow, true);
 		} else if (key === Qt.Key_Return || key === Qt.Key_Enter) {
 			event.isAutoRepeat || pick(navRow, false);
+		} else if (key === Qt.Key_O && navRow >= 0 && navRow < appsStart) {
+			if (!event.isAutoRepeat && root.selectedPlayer)
+				root.openHeroSource();
 		} else if (key === Qt.Key_O && navRow >= appsStart && navRow < outRow) {
 			if (!event.isAutoRepeat && streams[navRow - appsStart]) {
 				Panels.close("actions");
@@ -713,7 +725,8 @@ SubViewPage {
 				Layout.bottomMargin: 2
 				radius: Theme.roundingElement
 				color: Theme.raised
-				border.color: p?.isPlaying ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
+				border.color: heroFocusArea.containsMouse ? Theme.tileBorderHover
+					: p?.isPlaying ? Theme.tintBorder(Theme.accentBlue) : Theme.tileBorder
 				border.width: Theme.hairline
 				clip: true
 
@@ -737,6 +750,15 @@ SubViewPage {
 					blur: 1.0
 					blurMax: 48
 					autoPaddingEnabled: false
+				}
+
+				// Card background opens the playing source; chip/seek/transport hit areas sit above it.
+				MouseArea {
+					id: heroFocusArea
+					anchors.fill: parent
+					hoverEnabled: true
+					cursorShape: Qt.PointingHandCursor
+					onClicked: root.openHeroSource()
 				}
 
 				ColumnLayout {

@@ -136,6 +136,110 @@ function M.focus_app(app_class, title_hint)
 	hl.dispatch(hl.dsp.focus({ window = "class:^(?i)" .. escaped .. "$" }))
 end
 
+-- Webapp / profile window classes share a vendor prefix (`chrome-...`, `brave-...`).
+local function class_matches(wcls, classes, order)
+	if wcls == "" then
+		return false
+	end
+	if classes[wcls] then
+		return true
+	end
+	for _, token in ipairs(order) do
+		if #token >= 4 and wcls:sub(1, #token + 1) == token .. "-" then
+			return true
+		end
+	end
+	return false
+end
+
+local function split_list(text, sep)
+	local out = {}
+	for item in tostring(text or ""):gmatch("[^" .. sep .. "]+") do
+		local trimmed = item:gsub("^%s+", ""):gsub("%s+$", "")
+		if trimmed ~= "" then
+			table.insert(out, trimmed)
+		end
+	end
+	return out
+end
+
+local function workspace_is_special(ws, name)
+	if ws == nil or not ws.special then
+		return false
+	end
+	local wsname = type(ws.name) == "string" and ws.name or ""
+	return wsname == name or wsname == "special:" .. name
+end
+
+-- Focuses the best window for a media/app source described by candidate window classes
+-- (newline-separated), preferred title substrings (newline-separated), PIDs (commas) and an
+-- optional special workspace name. A PID match covers browser webapps/multi-profile windows;
+-- a title hint picks the right window/tab (e.g. the YouTube window) among the app's windows.
+-- Waits for any exclusive panel layer to release the keyboard before focusing.
+function M.focus_source(class_list, title_list, pid_list, special)
+	local classes, class_order = {}, {}
+	for _, token in ipairs(split_list(class_list, "\n")) do
+		token = token:lower()
+		if not classes[token] then
+			classes[token] = true
+			table.insert(class_order, token)
+		end
+	end
+	local hints = {}
+	for _, hint in ipairs(split_list(title_list, "\n")) do
+		table.insert(hints, hint:lower())
+	end
+	local pids = {}
+	for _, pid in ipairs(split_list(pid_list, ",")) do
+		pids[pid:match("^%d+") or pid] = true
+	end
+	local target_special = type(special) == "string" and special ~= "" and special or nil
+
+	local best, best_score, best_age = nil, -1, math.huge
+	for _, w in ipairs(hl.get_windows({ mapped = true }) or {}) do
+		local wcls = type(w.class) == "string" and w.class:lower() or ""
+		local initial = type(w.initial_class) == "string" and w.initial_class:lower() or ""
+		local class_hit = class_matches(wcls, classes, class_order) or class_matches(initial, classes, class_order)
+		local pid_hit = pids[tostring(w.pid or "")] == true
+		local title = type(w.title) == "string" and w.title:lower() or ""
+		local title_hits = 0
+		for _, hint in ipairs(hints) do
+			if #hint >= 2 and title:find(hint, 1, true) ~= nil then
+				title_hits = title_hits + 1
+			end
+		end
+		local title_hit = title_hits > 0
+		if class_hit or pid_hit or title_hit then
+			local score = 0
+			if class_hit then
+				score = score + 100
+			end
+			if pid_hit then
+				score = score + 80
+			end
+			if title_hit then
+				score = score + 60 + (title_hits - 1) * 10
+			end
+			if target_special ~= nil then
+				if workspace_is_special(w.workspace, target_special) then
+					score = score + 300
+				end
+			elseif not (w.workspace ~= nil and w.workspace.special) then
+				score = score + 10
+			end
+			local age = type(w.focus_history_id) == "number" and w.focus_history_id or math.huge
+			if score > best_score or (score == best_score and age < best_age) then
+				best, best_score, best_age = w, score, age
+			end
+		end
+	end
+	if best ~= nil and type(best.address) == "string" and best.address ~= "" then
+		M.focus_when_free(best.address)
+		return true
+	end
+	return false
+end
+
 -- Closes every window on special workspace `name`, removing it.
 function M.close_special(name)
 	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name })) do
