@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, catalog/apps, and repo dead code.
+"""Unified static checker for Quickshell QML/JS, Hyprland↔Quickshell seam, catalog/apps, and dead code.
 
 Usage: qml_check.py <lint|refs|seam|dead|apps> REPO
 """
@@ -366,7 +366,32 @@ def check_seam(repo: Path) -> list[str]:
                 if fn not in hypr_mods[mod]:
                     problems.append(f"{rel}: hyprland.{mod}.{fn} is not exported")
 
-    print(f"checked {len(lua_shortcuts)} GlobalShortcuts and {len(hypr_mods)} Hyprland Lua modules")
+    # 4. hal CLI (`qs_hal("fn", ...)`) <-> HalIpc.qml (`IpcHandler { target: "hal" }`)
+    hal_ipc_path = qs / "HalIpc.qml"
+    hal_ipc_txt = qml.get(hal_ipc_path, "")
+    ipc_handlers: set[str] = set()
+    for m in re.finditer(r"\bIpcHandler\s*\{", hal_ipc_txt):
+        block = _brace_block(hal_ipc_txt, m.end())
+        if re.search(r'\btarget:\s*"hal"', block):
+            ipc_handlers.update(re.findall(r"^\s*function\s+(\w+)\s*\(", block, re.M))
+    hal_sources = [repo / "home/.local/bin/hal"]
+    hal_pkg = repo / "home/.local/lib/hal"
+    if hal_pkg.is_dir():
+        hal_sources.extend(sorted(hal_pkg.rglob("*.py")))
+    hal_calls: set[str] = set()
+    for src in hal_sources:
+        if src.is_file():
+            txt = read_text(src) or ""
+            hal_calls.update(re.findall(r'\bqs_hal\(\s*"([^"]+)"', txt))
+    for fn in sorted(hal_calls - ipc_handlers):
+        problems.append(f"hal: qs_hal('{fn}') has no matching handler in HalIpc.qml")
+    for fn in sorted(ipc_handlers - hal_calls):
+        problems.append(f"HalIpc.qml: IpcHandler function '{fn}' is never called via qs_hal()")
+
+    print(
+        f"checked {len(lua_shortcuts)} GlobalShortcuts, {len(hypr_mods)} Hyprland Lua modules, "
+        f"and {len(ipc_handlers)} HalIpc handlers"
+    )
     return problems
 
 
@@ -554,7 +579,13 @@ def check_apps(repo: Path) -> list[str]:
     return problems
 
 
-CHECKS = {"lint": check_lint, "refs": check_refs, "seam": check_seam, "dead": check_dead, "apps": check_apps}
+CHECKS = {
+    "lint": check_lint,
+    "refs": check_refs,
+    "seam": check_seam,
+    "dead": check_dead,
+    "apps": check_apps,
+}
 
 
 def main() -> int:
