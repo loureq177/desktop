@@ -93,20 +93,10 @@ Singleton {
 		volumeSound.restart();
 	}
 
-	function setInputVolume(percent: real): void {
-		if (source?.audio)
-			source.audio.volume = Math.max(0, Math.min(100, Math.round(percent))) / 100;
-	}
-
-	function toggleInputMute(): void {
-		if (source?.audio)
-			source.audio.muted = !source.audio.muted;
-	}
-
-	function toggleCallMute(): void {
-		mutedForCall = !inputMuted;
-		toggleInputMute();
-	}
+	function setInputVolume(percent: real): void { if (source?.audio) source.audio.volume = Math.max(0, Math.min(100, Math.round(percent))) / 100; }
+	function toggleInputMute(): void { if (source?.audio) source.audio.muted = !source.audio.muted; }
+	function setCallMute(on: bool): void { mutedForCall = on; if (inputMuted !== on) toggleInputMute(); }
+	function toggleCallMute(): void { setCallMute(!inputMuted); }
 
 	onMicInUseChanged: {
 		if (micInUse)
