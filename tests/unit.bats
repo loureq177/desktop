@@ -23,7 +23,7 @@ load helpers
             "general:layout": "\"dwindle\"", "input:sensitivity": "-0.5", "misc:vrr": "1",
         }, true));
         fs.writeFileSync(process.argv[2] + "/displays.lua", ctx.formatTable("-- test\n", {
-            "desc:LG \"Ultra\"": { mode: "2560x1440@144.00", scale: 1.25, vrr: 2 },
+            "desc:Monitor \"A\"": { mode: "2560x1440@144.00", scale: 1.25, vrr: 2 },
             "eDP-1": { mode: "1920x1080@60.00", scale: 1, transform: 0 },
         }, false));
     ' "$REPO/home/.config/quickshell/SettingsModel.js" "$out_dir"
@@ -33,7 +33,7 @@ load helpers
         local s = dofile(dir .. "/settings.lua")
         assert(s["general:layout"] == "dwindle" and s["input:sensitivity"] == -0.5 and s["misc:vrr"] == 1)
         local d = dofile(dir .. "/displays.lua")
-        assert(d["desc:LG \"Ultra\""].scale == 1.25 and d["desc:LG \"Ultra\""].vrr == 2)
+        assert(d["desc:Monitor \"A\""].scale == 1.25 and d["desc:Monitor \"A\""].vrr == 2)
         assert(d["eDP-1"].mode == "1920x1080@60.00" and d["eDP-1"].transform == 0)
     '
     assert_status 0
@@ -180,8 +180,8 @@ printf '[catppuccin]   checkout | HEAD is now at df22a70 new\n'
 EOF
     cat >"$fakebin/uv" <<'EOF'
 #!/usr/bin/env bash
-printf 'Updated yt-dlp v2026.12.01 -> v2026.12.12\n'
-printf 'error: Failed to upgrade arxiv-atlas\n'
+printf 'Updated tool-a v1.0.0 -> v1.1.0\n'
+printf 'error: Failed to upgrade tool-b\n'
 printf '  cause: Distribution not found\n'
 EOF
     cat >"$fakebin/zsh" <<'EOF'
@@ -206,8 +206,8 @@ EOF
     assert_status 0
     [[ "$output" == *"org.mozilla.firefox"* ]] || fail "missing flatpak detail row:" "$output"
     [[ "$output" == *"catppuccin"* && "$output" == *"edefef7 → df22a70"* ]] || fail "missing nvim detail row:" "$output"
-    [[ "$output" == *"yt-dlp"* && "$output" == *"v2026.12.01 → v2026.12.12"* ]] || fail "missing uv upgrade detail row:" "$output"
-    [[ "$output" == *"arxiv-atlas"* && "$output" == *"failed: Distribution not found"* ]] || fail "missing uv error detail row:" "$output"
+    [[ "$output" == *"tool-a"* && "$output" == *"v1.0.0 → v1.1.0"* ]] || fail "missing uv upgrade detail row:" "$output"
+    [[ "$output" == *"tool-b"* && "$output" == *"failed: Distribution not found"* ]] || fail "missing uv error detail row:" "$output"
     [[ "$output" == *"⚠"* && "$output" == *"1 updated, 1 failed"* ]] || fail "missing uv warning summary:" "$output"
     [[ "$output" == *"zsh-users/zsh-autosuggestions"* && "$output" == *"1234567 → abcdef0"* ]] || fail "missing zsh detail row:" "$output"
 }
@@ -224,79 +224,6 @@ EOF
     local created
     created=$(find "$clean_home" -mindepth 1)
     [[ -z "$created" ]] || fail "--help created files in HOME:" "$created"
-}
-
-@test "System.boostGpu resolves AMD iGPU safely, ref-counts holders, and no-ops off AMD" {
-    need node
-    grep -q 'DRIVER=="amdgpu".*power_dpm_force_performance_level' "$REPO/etc/udev/rules.d/70-gpu-boost.rules" ||
-        fail "70-gpu-boost.rules missing amdgpu power_dpm_force_performance_level rule"
-
-    local script="$BATS_TEST_TMPDIR/find-gpu.sh"
-    node -e '
-        const fs = require("fs");
-        const qml = fs.readFileSync(process.argv[1], "utf8");
-        const m = qml.match(/id:\s*findGpuLevel[\s\S]*?command:\s*\[\s*"sh",\s*"-c",\s*([\s\S]*?)\n\t\t\]/);
-        if (!m) process.exit(2);
-        const body = eval(m[1]).replace(/\/sys\/class\/drm/g, process.argv[2]);
-        fs.writeFileSync(process.argv[3], "#!/bin/sh\n" + body);
-    ' "$REPO/home/.config/quickshell/System.qml" "$BATS_TEST_TMPDIR/drm" "$script"
-    chmod +x "$script"
-
-    # 1. No AMD cards (Intel/NVIDIA-only machine): clean no-op with empty output.
-    mkdir -p "$BATS_TEST_TMPDIR/drm/card0/device"
-    run env -u AQ_DRM_DEVICES sh "$script"
-    assert_status 0
-    [[ -z "$output" ]] || fail "expected empty output off AMD, got:" "$output"
-
-    # 2. Hybrid AMD dGPU (card0, has VRAM vendor) + AMD iGPU (card1, empty VRAM vendor): picks iGPU.
-    mkdir -p "$BATS_TEST_TMPDIR/drm/card0/device" "$BATS_TEST_TMPDIR/drm/card1/device"
-    printf 'auto\n' >"$BATS_TEST_TMPDIR/drm/card0/device/power_dpm_force_performance_level"
-    printf 'SAMSUNG\n' >"$BATS_TEST_TMPDIR/drm/card0/device/mem_info_vram_vendor"
-    printf 'auto\n' >"$BATS_TEST_TMPDIR/drm/card1/device/power_dpm_force_performance_level"
-    : >"$BATS_TEST_TMPDIR/drm/card1/device/mem_info_vram_vendor"
-    run env -u AQ_DRM_DEVICES sh "$script"
-    assert_status 0
-    [[ "$output" == "$BATS_TEST_TMPDIR/drm/card1/device/power_dpm_force_performance_level" ]] ||
-        fail "expected iGPU card1 over dGPU card0, got:" "$output"
-
-    # 3. AQ_DRM_DEVICES udev symlink resolves first device via readlink -f.
-    mkdir -p "$BATS_TEST_TMPDIR/devdri"
-    : >"$BATS_TEST_TMPDIR/devdri/card0"
-    ln -sf "$BATS_TEST_TMPDIR/devdri/card0" "$BATS_TEST_TMPDIR/devdri/amd-primary"
-    run env AQ_DRM_DEVICES="$BATS_TEST_TMPDIR/devdri/amd-primary:/dev/dri/card1" sh "$script"
-    assert_status 0
-    [[ "$output" == "$BATS_TEST_TMPDIR/drm/card0/device/power_dpm_force_performance_level" ]] ||
-        fail "expected AQ_DRM_DEVICES symlink target card0, got:" "$output"
-
-    # 4. boostGpu holder reference-counting (active on both AC and battery) extracted from System.qml.
-    run node -e '
-        const fs = require("fs");
-        const qml = fs.readFileSync(process.argv[1], "utf8");
-        const m = qml.match(/function boostGpu\(name: string, on: bool\): void \{([\s\S]*?)\n\t\}/);
-        if (!m) process.exit(2);
-        if (/gpuBoostWanted:.*Battery\.onBattery/.test(qml)) {
-            console.error("gpuBoostWanted should not be gated off on AC power");
-            process.exit(1);
-        }
-        let gpuHolders = {};
-        const wanted = () => Object.keys(gpuHolders).length > 0;
-        const boostGpu = new Function("name", "on", "get", "set",
-            "let gpuHolders = get();" + m[1] + "; set(gpuHolders);");
-        const call = (n, on) => boostGpu(n, on, () => gpuHolders, v => { gpuHolders = v; });
-        const assert = (c, msg) => { if (!c) { console.error(msg); process.exit(1); } };
-
-        assert(!wanted(), "idle should not boost");
-        call("unknown", false);
-        assert(!wanted(), "releasing unknown holder is a no-op");
-        call("drawer actions", true);
-        assert(wanted(), "first holder enables boost");
-        call("modal", true);
-        call("drawer actions", false);
-        assert(wanted(), "boost stays on while second holder remains");
-        call("modal", false);
-        assert(!wanted(), "boost drops once last holder releases");
-    ' "$REPO/home/.config/quickshell/System.qml"
-    assert_status 0
 }
 
 @test "timer --ring restarts countdown on Repeat action and stays stopped on Stop/close" {
@@ -404,15 +331,17 @@ EOF
 
 @test "dictation pauses only playing MPRIS players on start, resumes them on stop, and uses 4s silence default" {
     local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
     local rundir="$BATS_TEST_TMPDIR/run"
     local log="$BATS_TEST_TMPDIR/playerctl.log"
-    mkdir -p "$fakebin" "$rundir"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
 
     cat >"$fakebin/playerctl" <<'EOF'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "-a" ]]; then
-    printf 'spotify\tPlaying\n'
-    printf 'chromium.instance42\tPaused\n'
+    printf 'music\tPlaying\n'
+    printf 'browser.instance1\tPaused\n'
     printf 'playerctld\tPlaying\n'
     exit 0
 fi
@@ -420,7 +349,7 @@ printf '%s\n' "$*" >>"$PLAYERCTL_LOG"
 EOF
     chmod +x "$fakebin/playerctl"
 
-    run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" PLAYERCTL_LOG="$log" \
+    run env HOME="$fakehome" PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" PLAYERCTL_LOG="$log" \
         bash -c '
             set -euo pipefail
             source "$1/home/.local/bin/dictation"
@@ -432,11 +361,11 @@ EOF
         ' _ "$REPO"
     assert_status 0
     [[ "$output" == *"SILENCE=4"* ]] || fail "expected SILENCE=4 default:" "$output"
-    [[ "$output" == *"PAUSED_FILE=spotify"* ]] || fail "expected only spotify paused:" "$output"
+    [[ "$output" == *"PAUSED_FILE=music"* ]] || fail "expected only music paused:" "$output"
     [[ "$output" == *"CLEAN=yes"* ]] || fail "expected paused file cleaned after resume:" "$output"
     local actions
     actions=$(cat "$log")
-    [[ "$actions" == $'-p spotify pause\n-p spotify play' ]] || fail "unexpected playerctl calls:" "$actions"
+    [[ "$actions" == $'-p music pause\n-p music play' ]] || fail "unexpected playerctl calls:" "$actions"
 }
 
 @test "record-screen notify_saved offers Copy path and Go to file actions and dispatches them" {

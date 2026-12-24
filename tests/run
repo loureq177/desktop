@@ -48,6 +48,12 @@ if command -v parallel >/dev/null && ((${#bats_files[@]} > 1)); then
     jobs=(--jobs "$(nproc 2>/dev/null || echo 4)" --no-parallelize-within-files)
 fi
 
+# Isolate HOME and XDG paths so local runs match CI's clean container (never leak into real ~).
+TEST_HOME="$(mktemp -d)"
+trap 'rm -rf "$TEST_HOME"' EXIT
+export HOME="$TEST_HOME" PYTHONDONTWRITEBYTECODE=1
+unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME
+
 if bats "${jobs[@]}" "${filter[@]}" "${bats_files[@]}"; then
     echo "All tests passed."
 else

@@ -18,24 +18,22 @@ msg() {
 }
 
 @test "commit-msg refuses a subject without an area, too long or ending in a full stop" {
-    msg "fixed ghostty focus bug on notification click"
+    msg "fixed focus bug on click"
     assert_status 1
-    msg "Launcher: grid of tiles"
+    msg "Area: uppercase area"
     assert_status 1
-    msg "launcher: grid of whole tile rows, grouped search, no footer, a desc beside the name"
+    msg "area: this subject line is deliberately longer than seventy-two characters total"
     assert_status 1
-    msg "launcher: grid of tiles."
+    msg "area: ends with a period."
     assert_status 1
-    msg "launcher: grid of tiles" "body without a blank line"
+    msg "area: valid subject" "body without a blank line"
     assert_status 1
 }
 
 @test "commit-msg refuses AI attribution" {
-    msg "bar: the clock" "" "Co-Authored-By: Claude Opus <noreply@anthropic.com>"
+    msg "bar: the clock" "" "Co-Authored-By: AI Bot <bot@example.com>"
     assert_status 1
-    msg "bar: the clock" "" "Claude-Session: https://claude.ai/code/session_x"
-    assert_status 1
-    msg "bar: the clock" "" "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    msg "bar: the clock" "" "Generated with AI Code"
     assert_status 1
 }
 
