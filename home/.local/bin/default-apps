@@ -4,8 +4,10 @@
 import configparser
 import json
 import os
+import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
@@ -206,6 +208,26 @@ def dump_roles(entries=None, query_fn=query_default):
     return out
 
 
+def _sync_apps_toml_browser(desktop_id):
+    apps_toml = CONFIG_DIR / "apps/apps.toml"
+    catalog_toml = CONFIG_DIR / "apps/catalog.toml"
+    if not apps_toml.is_file() or not catalog_toml.is_file():
+        return
+    try:
+        catalog = tomllib.loads(catalog_toml.read_text(encoding="utf-8"))
+        match = next((b["id"] for b in catalog.get("browsers", []) if b.get("desktop") == desktop_id), None)
+        if not match:
+            return
+        text = apps_toml.read_text(encoding="utf-8")
+        updated, count = re.subn(r'^(browser\s*=\s*)"[^"]*"', rf'\1"{match}"', text, count=1, flags=re.M)
+        if count and updated != text:
+            tmp = apps_toml.with_name(f".{apps_toml.name}.tmp.{os.getpid()}")
+            tmp.write_text(updated, encoding="utf-8")
+            os.replace(tmp, apps_toml)
+    except (OSError, tomllib.TOMLDecodeError):
+        pass
+
+
 def set_role(role, desktop_id, mimeapps_path=None, hypr_mimeapps_path=None):
     if role not in ROLES:
         sys.exit(f"default-apps: unknown role {role!r} (expected: {', '.join(ROLES)})")
@@ -217,6 +239,8 @@ def set_role(role, desktop_id, mimeapps_path=None, hypr_mimeapps_path=None):
     hypr_target = HYPR_MIMEAPPS if hypr_mimeapps_path is None else Path(hypr_mimeapps_path)
     if spec["sync_hypr"] and hypr_target.is_file():
         update_mimeapps_file(hypr_target, spec["mimes"], desktop_id)
+    if role == "browser" and mimeapps_path is None:
+        _sync_apps_toml_browser(desktop_id)
 
 
 def main():
