@@ -1,5 +1,7 @@
 # `hal` Agent Guide
 
+Read [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) before modifying cross-cutting code, IPC contracts, or adding modules.
+
 ## 3-Repo Boundary & Portability
 
 - **`hal`** (this repo): public, standalone Arch Linux shell (Hyprland + Quickshell). Must work safely on any Arch laptop or desktop with zero machine-, locale-, or hardware-specific assumptions.
@@ -7,6 +9,21 @@
 - **`FreshArchLinux`**: private Legion S7 hardware/boot provisioner (UKI, `kexec`, `legion-backlight`, `lofree`, `bedtime`, `hypr/local.lua`, personal audio/OCR quirks).
 
 Gate any hardware-specific behavior in `hal` on runtime detection so it degrades cleanly to a no-op elsewhere. Keep `home/.config/ui/` (`apply-ui --no-reload`) and `home/.config/apps/catalog.toml` (`apply-apps`) as single sources of truth rather than hand-editing rendered outputs.
+
+## PR Workflow & Control Gate
+
+`~/Projects/hal/home` is stowed live into `~`. Never commit directly to `main`.
+
+1. **Worktree + PR**: Every task runs on a dedicated branch/worktree (`fix/...`, `feat/...`, `refactor/...`, one Kaneo ticket per branch) and lands via a GitHub PR (`gh pr create`) using `.github/pull_request_template.md`. Never push or merge to `main` without explicit approval.
+2. **3-Tier Control Gate**:
+   - **Tier 1 (Small fix / bug, ≤250 LOC, 0 new subsystems/deps)**: Implement directly in a worktree and open a concise PR with live verification proof.
+   - **Tier 2 (Feature / refactor, >250 LOC or multi-file)**: Post a 10-line design spec (files touched, module boundaries, LOC budget, trade-offs) and get a quick "go" before coding.
+   - **Tier 3 (New subsystem, external dependency, or UX paradigm)**: Write a 1-page ADR in `docs/adr/` first; no code before the ADR is approved.
+3. **Structural Guardrails (enforced by `./tests/run`)**:
+   - **File-size ratchet** (`tests/tools/size_budget.json`): no new source file under `home/` may exceed 500 LOC; no existing oversized file may grow above its recorded ceiling.
+   - **IPC contract**: every `qs_hal(...)` call in `hal` must match a handler in `HalIpc.qml` (`qml_check.py seam`). Do not add new ad-hoc `/run/user` file-polling RPCs—extend `HalIpc.qml` or systemd units instead.
+   - **Architecture doc**: update `docs/ARCHITECTURE.md` in the same PR whenever module boundaries or IPC seams change.
+   - **No AI attribution**: never add `Co-Authored-By`, session links, or agent attribution to commits, PRs, or code.
 
 ## Shell UX Invariants
 
@@ -19,12 +36,12 @@ Gate any hardware-specific behavior in `hal` on runtime detection so it degrades
 ## Runtime Gotchas (Not Caught by `./tests/run`)
 
 - **QML**: sync editable `TextInput`/`TextEdit` text imperatively so user typing cannot break bindings; use `CommandRunner` (single-flight/queue/replace) rather than mutating a running `Process`.
-- **Hyprland Lua**: guard nullable returns (`get_active_workspace`, `ws.monitor`, `get_active_window`, `get_cursor_pos`, `get_monitor_*`), close `io.open`/`io.popen` handles, and bound recursive `hl.dispatch`.
+- **Hyprland Lua**: guard nullable/expired userdata (`ws`, `ws.id`, `ws.monitor`, `win`, `win.workspace`, `type(win.at) == "table"`, `get_cursor_pos`, `get_monitor_*`), close `io.open`/`io.popen` handles, and bound recursive `hl.dispatch`.
 
 ## Verification
 
-Run `./tests/run` (also enforced by `.githooks/pre-commit`; commit format enforced by `.githooks/commit-msg`). Do not push commits unless explicitly asked. For UI or behavioral changes on a live Hyprland session, also verify live:
+Run `./tests/run` (enforced by `.githooks/pre-commit`; commit format `"area: what it does now"` enforced by `.githooks/commit-msg`). For UI or behavioral changes on a live Hyprland session, also verify live and paste proof in the PR:
 
 - Reload/inspect compositor state (`hyprctl reload`, empty `hyprctl configerrors`).
-- Exercise modified panels via `qs ipc` or binds, confirm zero QML/JS errors or binding loops in `journalctl --user -u quickshell.service -n 50 --no-pager`, and inspect a `grim` screenshot for visual changes.
+- Exercise modified panels via `qs ipc` or binds, confirm zero QML/JS errors or binding loops in `journalctl --user -u quickshell.service -n 50 --no-pager` and `hal health`, and inspect a `grim` screenshot for visual changes.
 - Exercise changed CLI/services end-to-end and leave the session clean (close test panels, restore temporary state).
