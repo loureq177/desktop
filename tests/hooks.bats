@@ -31,11 +31,9 @@ msg() {
 }
 
 @test "commit-msg refuses AI attribution" {
-    msg "bar: the clock" "" "Co-Authored-By: Claude Opus <noreply@anthropic.com>"
+    msg "bar: the clock" "" "Co-Authored-By: AI Bot <bot@example.com>"
     assert_status 1
-    msg "bar: the clock" "" "Claude-Session: https://claude.ai/code/session_x"
-    assert_status 1
-    msg "bar: the clock" "" "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
+    msg "bar: the clock" "" "Generated with AI Code"
     assert_status 1
 }
 

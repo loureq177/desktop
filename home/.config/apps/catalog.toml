@@ -107,7 +107,6 @@ key = "A"
 icon = "sparkles"
 apps = [
 	{ name = "Antigravity CLI", term = "agy", dir = "~/Projects", app_icon = "antigravity" },
-	{ name = "Claude Code", term = "claude", dir = "~/Projects", app_icon = "utilities-terminal" },
 	{ name = "Claude", url = "https://claude.ai" },
 	{ name = "ChatGPT", url = "https://chatgpt.com" },
 	{ name = "Gemini", url = "https://gemini.google.com" },
