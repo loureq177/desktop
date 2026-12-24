@@ -22,7 +22,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 
 ### 2. Shell UI (`home/.config/quickshell/`)
 - `shell.qml`: root loader assembling views and singletons.
-- **State singletons**: `Theme.qml`, `Prefs.qml`, `Panels.qml`, `Hypr.qml`, `Audio.qml`, `Battery.qml`, `Brightness.qml`, `Modes.qml`, `Notifications.qml`, `Settings.qml`, `Commands.qml`, `Keybinds.qml`, `System.qml`, `Weather.qml`.
+- **State singletons & models**: `Theme.qml`, `Prefs.qml`, `Panels.qml`, `Hypr.qml`, `Audio.qml` (+ `AudioModel.js`), `Battery.qml`, `Brightness.qml`, `Modes.qml`, `Notifications.qml`, `Settings.qml` (+ `SettingsModel.js`, `SettingsSchema.js`), `Commands.qml`, `Keybinds.qml`, `System.qml`, `Weather.qml` (+ `WeatherModel.js`).
 - **IPC seam**: `HalIpc.qml` (`IpcHandler { target: "hal" }`) is the single JSON RPC surface between external callers (`hal`) and Quickshell state/actions.
 - **Primitives**: `widgets/` (`CommandRunner`, `Drawer`, `GradientRing`, `SectionDivider`, `SelectList`, `LineIcon`, `StyledText`, etc.) and `views/bar/` (`BarLit`, `BatteryIcon`, `BarMonoIcon`) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
 - **Views**: `views/` (`Bar`, `ActionsDrawer`, `LockScreen`, `Screensaver`, `LookView`, `NotificationCenter`, `NotificationToasts`, `Osd`, `PowerView`, `RecordOverlay`, `SpecialOverlay`, `WeatherView`, `launcher/*`, `actionmenu/*`).
@@ -38,13 +38,14 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - [0002-special-workspaces.md](./adr/0002-special-workspaces.md) — Special workspaces product options (`HAL-111`).
 - [0003-settings-simplification.md](./adr/0003-settings-simplification.md) — Settings layout & backend split (`HAL-61`/`HAL-77`).
 
-### 4. Single Sources of Truth
+### 5. Single Sources of Truth
 | Source | Renderer | Rendered outputs |
 | --- | --- | --- |
 | `home/.config/ui/ui.toml` + `themes/*.toml` | `apply-ui` | `quickshell/ui.json`, `hypr/ui.lua`, `ui/ui.sh`, `gtk-{3,4}.0/gtk.css`, `qt6ct/*`, `ghostty/ui.conf`, `git/delta-ui.conf`, `nvim/after/plugin/ui.lua`, `hypr/hyprtoolkit.conf` |
 | `home/.config/apps/catalog.toml` + `~/.config/apps/apps.toml` | `apply-apps` | `~/.config/apps/apps.lua`, `~/.config/apps/apps.json`, `~/.config/hyprland-mimeapps.list` |
 | `~/.config/quickshell/prefs.json` | `Prefs.qml` | Bar/UI preferences |
 
-### 5. Verification (`tests/`)
+### 6. Verification (`tests/`)
 - `tests/run`: parallel Bats runner (`static.bats`, `consistency.bats`, `unit.bats`, `hooks.bats`) with isolated temporary `HOME`.
-- `tests/tools/qml_check.py`: `qmllint` + hygiene (`lint`), singleton/icon refs (`refs`), Hyprland↔Quickshell↔`hal` contracts (`seam`), dead code (`dead`), and catalog (`apps`).
+- `tests/tools/qml_check.py`: `qmllint` + hygiene (`lint`), singleton/icon refs (`refs`), Hyprland↔Quickshell↔`hal` contracts (`seam`), and dead code (`dead`).
+- `tests/tools/apps_check.py`: catalog schema & `apply-apps` render consistency; `tests/tools/hypr_check.lua` (+ `hypr_mock.lua`): Hyprland Lua verification.
