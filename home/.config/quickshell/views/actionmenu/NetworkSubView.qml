@@ -438,8 +438,8 @@ SubViewPage {
 				if (root.hasWifi)
 					root.enterDevices();
 			} else if (key === Qt.Key_Left || key === Qt.Key_H) {
-				if (cur?.kind === "dns")
-					root.dnsIndex = (root.dnsIndex + root.dnsPresets.length - 1) % root.dnsPresets.length;
+				if (cur?.kind === "dns") root.dnsIndex = (root.dnsIndex + root.dnsPresets.length - 1) % root.dnsPresets.length;
+				else root.backRequested();
 			} else if (key === Qt.Key_Right || key === Qt.Key_L) {
 				if (cur?.kind === "dns")
 					root.dnsIndex = (root.dnsIndex + 1) % root.dnsPresets.length;

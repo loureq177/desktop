@@ -21,7 +21,7 @@ Drawer {
 		root.forceActiveFocus();
 	}
 
-	// H / L or the arrows page the hours; R refreshes the forecast.
+	// H / L page the hours; J / K scroll; R refreshes; S opens location settings.
 	Keys.onPressed: event => {
 		if (event.key === Qt.Key_H || event.key === Qt.Key_Left) {
 			hourly.page(-1);
@@ -29,8 +29,17 @@ Drawer {
 		} else if (event.key === Qt.Key_L || event.key === Qt.Key_Right) {
 			hourly.page(1);
 			event.accepted = true;
+		} else if (event.key === Qt.Key_J || event.key === Qt.Key_Down) {
+			weatherFlick.contentY = Math.min(Math.max(0, weatherFlick.contentHeight - weatherFlick.height), weatherFlick.contentY + 80);
+			event.accepted = true;
+		} else if (event.key === Qt.Key_K || event.key === Qt.Key_Up) {
+			weatherFlick.contentY = Math.max(0, weatherFlick.contentY - 80);
+			event.accepted = true;
 		} else if (event.key === Qt.Key_R && !event.isAutoRepeat) {
 			Weather.refresh();
+			event.accepted = true;
+		} else if (event.key === Qt.Key_S && !event.isAutoRepeat) {
+			Panels.open("launcher", "settings", { query: "weather city" });
 			event.accepted = true;
 		}
 	}
