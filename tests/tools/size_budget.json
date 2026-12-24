@@ -6,23 +6,23 @@
     "home/.config/quickshell/widgets/LineIcons.js"
   ],
   "ceilings": {
-    "home/.config/hypr/hyprland/workspaces.lua": 1472,
-    "home/.config/quickshell/views/Bar.qml": 1430,
-    "home/.config/quickshell/views/ActionsDrawer.qml": 1373,
+    "home/.config/hypr/hyprland/workspaces.lua": 1457,
+    "home/.config/quickshell/views/Bar.qml": 1348,
+    "home/.config/quickshell/views/ActionsDrawer.qml": 1342,
     "home/.config/quickshell/views/actionmenu/SoundSubView.qml": 1231,
     "home/.config/quickshell/views/NotificationCenter.qml": 1107,
     "home/.config/quickshell/Settings.qml": 1060,
-    "home/.config/quickshell/views/LockScreen.qml": 1040,
+    "home/.config/quickshell/views/LockScreen.qml": 950,
     "home/.config/quickshell/views/LookView.qml": 968,
     "home/.config/quickshell/views/actionmenu/NetworkSubView.qml": 936,
     "home/.local/bin/record-screen": 898,
-    "home/.config/quickshell/HalIpc.qml": 834,
-    "home/.config/quickshell/Audio.qml": 798,
+    "home/.config/quickshell/HalIpc.qml": 830,
+    "home/.config/quickshell/Audio.qml": 788,
     "home/.config/quickshell/views/RecordOverlay.qml": 705,
-    "home/.config/quickshell/views/launcher/ClipboardPane.qml": 657,
+    "home/.config/quickshell/views/launcher/ClipboardPane.qml": 653,
     "home/.config/quickshell/Notifications.qml": 606,
     "home/.config/quickshell/Modes.qml": 593,
-    "home/.config/quickshell/views/launcher/EmojiPane.qml": 581,
-    "home/.config/quickshell/views/launcher/ResultList.qml": 559
+    "home/.config/quickshell/views/launcher/EmojiPane.qml": 561,
+    "home/.config/quickshell/views/launcher/ResultList.qml": 539
   }
 }
