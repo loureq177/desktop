@@ -192,7 +192,6 @@ local function make_fake_hl(init)
 		timers = {},
 		dpms = {},
 		moved_ws = {},
-		changed_ids = {},
 		focus_calls = {},
 		floated = {},
 		resized = {},
@@ -275,7 +274,6 @@ local function make_fake_hl(init)
 					end
 				end
 			elseif cmd.kind == "workspace.change_id" then
-				f.changed_ids[a.workspace] = a.id
 				for _, ws in ipairs(f.workspaces) do
 					if ws.id == a.workspace then
 						ws.id = a.id

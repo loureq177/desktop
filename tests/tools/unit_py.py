@@ -159,6 +159,25 @@ class TestDictationModel(unittest.TestCase):
             rumble.append(int(max(-32000, min(32000, dc_pop + 900 * math.sin(2.0 * math.pi * 25.0 * t)))))
         self.assertEqual(self._run_watch_on_samples(rumble, quiet=4.0), ["/fake/dictation", "cancel"])
 
+    def test_voice_level_scales_monotonically_from_silence_to_speech(self):
+        import math
+
+        rate = self.dm.SAMPLE_RATE
+        n = 800
+        self.assertEqual(self.dm.voice_level([0] * n), 0.0)
+        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
+        self.assertEqual(self.dm.voice_level(hum), 0.0)
+        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        s_lvl = self.dm.voice_level(soft)
+        n_lvl = self.dm.voice_level(normal)
+        l_lvl = self.dm.voice_level(loud)
+        self.assertGreater(s_lvl, 0.1)
+        self.assertGreater(n_lvl, s_lvl)
+        self.assertGreater(l_lvl, n_lvl)
+        self.assertLessEqual(l_lvl, 1.0)
+
 
 class TestClipboard(unittest.TestCase):
     @classmethod
@@ -241,6 +260,24 @@ class TestClipboard(unittest.TestCase):
                 calls,
             )
             self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
+
+    def test_paste_active_handles_null_activewindow(self):
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **_kw):
+            calls.append(argv)
+            if argv[:2] == ["hyprctl", "activewindow"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="null", stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run):
+            self.ch._paste_active()
+        self.assertEqual(len(calls), 2)
+        self.assertIn('mods = "CTRL"', calls[1][2])
+
+    def test_insert_propagates_decode_failure(self):
+        with mock.patch.object(self.ch.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
+            self.assertEqual(self.ch.insert("42"), 3)
 
 
 class TestApplyUi(unittest.TestCase):
@@ -1176,55 +1213,6 @@ class TestHal(unittest.TestCase):
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)
         self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
-
-
-class TestDictationWave(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.dm = load_module("dictation_model", REPO / "home/.local/lib/dotfiles/dictation-model.py")
-
-    def test_voice_level_scales_monotonically_from_silence_to_speech(self):
-        import math
-
-        rate = self.dm.SAMPLE_RATE
-        n = 800
-        self.assertEqual(self.dm.voice_level([0] * n), 0.0)
-        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
-        self.assertEqual(self.dm.voice_level(hum), 0.0)
-        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        s_lvl = self.dm.voice_level(soft)
-        n_lvl = self.dm.voice_level(normal)
-        l_lvl = self.dm.voice_level(loud)
-        self.assertGreater(s_lvl, 0.1)
-        self.assertGreater(n_lvl, s_lvl)
-        self.assertGreater(l_lvl, n_lvl)
-        self.assertLessEqual(l_lvl, 1.0)
-
-
-class TestClipboardRegressions(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.cb = load_module("clipboard_cli", BIN_DIR / "clipboard")
-
-    def test_paste_active_handles_null_activewindow(self):
-        calls: list[list[str]] = []
-
-        def fake_run(argv, **_kw):
-            calls.append(argv)
-            if argv[:2] == ["hyprctl", "activewindow"]:
-                return subprocess.CompletedProcess(argv, 0, stdout="null", stderr="")
-            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-        with mock.patch.object(self.cb.subprocess, "run", side_effect=fake_run):
-            self.cb._paste_active()
-        self.assertEqual(len(calls), 2)
-        self.assertIn('mods = "CTRL"', calls[1][2])
-
-    def test_insert_propagates_decode_failure(self):
-        with mock.patch.object(self.cb.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
-            self.assertEqual(self.cb.insert("42"), 3)
 
 
 if __name__ == "__main__":

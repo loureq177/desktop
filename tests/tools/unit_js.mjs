@@ -20,6 +20,19 @@ function loadQmlJs(relPath, globals = {}) {
 	return ctx;
 }
 
+if (process.argv[3] === "--dump-settings-lua") {
+	const outDir = process.argv[4];
+	const ctx = loadQmlJs("SettingsModel.js");
+	fs.writeFileSync(path.join(outDir, "settings.lua"), ctx.formatTable("-- test\n", {
+		"general:layout": '"dwindle"', "input:sensitivity": "-0.5", "misc:vrr": "1",
+	}, true));
+	fs.writeFileSync(path.join(outDir, "displays.lua"), ctx.formatTable("-- test\n", {
+		'desc:Monitor "A"': { mode: "2560x1440@144.00", scale: 1.25, vrr: 2 },
+		"eDP-1": { mode: "1920x1080@60.00", scale: 1, transform: 0 },
+	}, false));
+	process.exit(0);
+}
+
 const same = (a, b) => assert.deepEqual(JSON.parse(JSON.stringify(a)), b);
 
 let passed = 0;
@@ -210,7 +223,7 @@ test("WeatherModel parses current, hourly, daily, high/low, and chart points", (
 	assert.equal(pts[1].y, 10);
 });
 
-// --- ListNav.js --------------------------------------------------------------
+// --- Input.js (list navigation) ----------------------------------------------
 const Qt = {
 	Key_J: 74,
 	Key_K: 75,
