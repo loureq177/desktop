@@ -31,14 +31,14 @@ function test(name, fn) {
 // --- Search.js ---------------------------------------------------------------
 const Search = loadQmlJs("Search.js");
 
-test("Search.fieldScore handles prefix, word boundary, substring, Polish letters, and 1-char rule", () => {
+test("Search.fieldScore handles prefix, word boundary, substring, Unicode letters, and 1-char rule", () => {
 	assert.equal(Search.fieldScore("Firefox", "fire"), 0);
-	assert.equal(Search.fieldScore("Google Chrome", "chr"), 1);
-	assert.equal(Search.fieldScore("Zażółć gęślą", "gęś"), 1);
+	assert.equal(Search.fieldScore("Web Browser", "bro"), 1);
+	assert.equal(Search.fieldScore("Café résumé", "rés"), 1);
 	assert.equal(Search.fieldScore("Firefox", "fox"), 2);
 	// Single-letter queries match prefix or word start, never middle substring.
 	assert.equal(Search.fieldScore("Firefox", "f"), 0);
-	assert.equal(Search.fieldScore("Google Chrome", "c"), 1);
+	assert.equal(Search.fieldScore("Web Browser", "b"), 1);
 	assert.equal(Search.fieldScore("Firefox", "x"), -1);
 	assert.equal(Search.fieldScore("", "a"), -1);
 	assert.equal(Search.fieldScore("Firefox", ""), -1);
@@ -71,9 +71,9 @@ test("Search.emojiScore matches exact, prefix, Damerau-Levenshtein typos/inflect
 	// "care" matches "Battery care" as a strong word-start (score 1), beating weak fuzzy command matches.
 	assert.equal(Search.fieldScore("Battery care", "care"), 1);
 	assert.ok(Search.fieldScore("Battery care", "care") < Search.fieldScore("Color picker", "care") || Search.fieldScore("Color picker", "care") === -1);
-	// Unicode diacritic folding works across Latin locales (German, French, Polish).
+	// Unicode diacritic folding works across Latin locales (including non-NFD Polish ł/Ł).
 	assert.equal(Search.fieldScore("Überblick", "uber"), 0);
-	assert.equal(Search.fieldScore("Łódź", "lodz"), 0);
+	assert.equal(Search.fieldScore("Głośno", "glosno"), 0);
 	assert.equal(Search.emojiScore("flag: São Tomé & Príncipe", "sao tome"), 0);
 	// "smile" does not false-match unrelated longer words like "silence".
 	assert.equal(Search.emojiScore("shushing face silence shushing_face quiet", "smile"), -1);
@@ -162,18 +162,18 @@ const Weather = loadQmlJs("WeatherModel.js");
 
 test("WeatherModel parses nmcli Wi-Fi APs and reverse-geocoded city names", () => {
 	const raw = [
-		"90\\:5C\\:44\\:53\\:E1\\:FC:92",
-		"AC\\:22\\:05\\:B2\\:54\\:65:59",
-		"90\\:5C\\:44\\:53\\:E1\\:FC:80",
+		"02\\:00\\:00\\:00\\:00\\:01:92",
+		"02\\:00\\:00\\:00\\:00\\:02:59",
+		"02\\:00\\:00\\:00\\:00\\:01:80",
 		"invalid:50",
 		"",
 	].join("\n");
 	same(Weather.parseWifiAps(raw), [
-		{ macAddress: "90:5c:44:53:e1:fc", signalStrength: -54 },
-		{ macAddress: "ac:22:05:b2:54:65", signalStrength: -70 },
+		{ macAddress: "02:00:00:00:00:01", signalStrength: -54 },
+		{ macAddress: "02:00:00:00:00:02", signalStrength: -70 },
 	]);
-	assert.equal(Weather.parseReverseCity({ city: "Jaworzno", locality: "Jaworzno" }), "Jaworzno");
-	assert.equal(Weather.parseReverseCity({ address: { town: "Chrzanów" } }), "Chrzanów");
+	assert.equal(Weather.parseReverseCity({ city: "Springfield", locality: "Springfield" }), "Springfield");
+	assert.equal(Weather.parseReverseCity({ address: { town: "Rivertown" } }), "Rivertown");
 	assert.equal(Weather.parseReverseCity(null), "");
 });
 
@@ -314,11 +314,11 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 	same(SettingsModel.parseTable(rawLua, true), raw);
 
 	const nested = {
-		'desc:LG "Ultra"': { mode: "2560x1440@144.00", scale: 1.25, vrr: 2, active: true },
+		'desc:Monitor "A"': { mode: "2560x1440@144.00", scale: 1.25, vrr: 2, active: true },
 		"eDP-1": { mode: "1920x1080@60.00", scale: 1, transform: 0 },
-		[SettingsModel.layoutKey(["desc:iiyama", "desc:BOE 0x0998"])]: {
-			"desc:BOE 0x0998": "0x360",
-			"desc:iiyama": "1920x0",
+		[SettingsModel.layoutKey(["desc:Monitor B", "desc:Panel A"])]: {
+			"desc:Panel A": "0x360",
+			"desc:Monitor B": "1920x0",
 		},
 	};
 	assert.equal(SettingsModel.layoutKey(["desc:B", "desc:A"]), "layout:desc:A|desc:B");
@@ -330,10 +330,10 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 	same(SettingsModel.parseTable('return {\n\t["a"] = { x = 1, y = "ok" }\n}\n', false), { a: { x: 1, y: "ok" } });
 
 	assert.equal(SettingsModel.luaTree("decoration:blur:passes", "3"), '{ ["decoration"] = { ["blur"] = { ["passes"] = 3 } } }');
-	const mon = { name: "DP-1", description: "Dell U27", width: 2560, height: 1440, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 };
+	const mon = { name: "DP-1", description: "Monitor B", width: 2560, height: 1440, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 };
 	assert.equal(
-		SettingsModel.monitorCall(mon, { "desc:Dell U27": { vrr: 2 } }, { scale: 1.25 }),
-		'hl.monitor({ output = "desc:Dell U27", mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
+		SettingsModel.monitorCall(mon, { "desc:Monitor B": { vrr: 2 } }, { scale: 1.25 }),
+		'hl.monitor({ output = "desc:Monitor B", mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
 	);
 });
 
@@ -549,29 +549,29 @@ test("AudioModel hard-ignores non-playback nodes, system/event roles, and loopba
 	assert.equal(AudioModel.isHardIgnored(mkStream(7, "pw-play", { "application.name": "pw-play" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(8, "quickshell-peak", { "application.process.binary": "quickshell" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(9, "obs-loopback", {})), true);
-	assert.equal(AudioModel.isHardIgnored(mkStream(10, "T3 Code Beta", { "application.name": "T3 Code Beta", "application.process.binary": "t3code" })), false);
+	assert.equal(AudioModel.isHardIgnored(mkStream(10, "AppA", { "application.name": "AppA", "application.process.binary": "appa" })), false);
 });
 
 test("AudioModel rejects unlabeled transient app chimes while admitting media roles, MPRIS, calls, and qualified streams", () => {
-	const t3Chime = mkStream(69, "T3 Code Beta", {
-		"application.name": "T3 Code Beta",
-		"application.process.binary": "t3code",
-		"application.process.id": "324066",
+	const appChime = mkStream(69, "AppA", {
+		"application.name": "AppA",
+		"application.process.binary": "appa",
+		"application.process.id": "1001",
 		"media.name": "Playback",
 	});
-	const unready = mkStream(70, "T3 Code Beta", {}, { ready: false });
-	const spotify = mkStream(81, "spotify", { "application.name": "Spotify", "media.role": "Music" });
-	const browser = mkStream(134, "Ardia", { "application.name": "Ardia", "application.process.binary": "ardia", "media.name": "Playback" });
-	const call = mkStream(200, "Discord", { "application.name": "Discord", "application.process.binary": "discord", "application.process.id": "5555" });
-	const game = mkStream(201, "HollowKnight", { "application.name": "HollowKnight", "application.process.binary": "hollow_knight" });
+	const unready = mkStream(70, "AppA", {}, { ready: false });
+	const player = mkStream(81, "music", { "application.name": "MusicPlayer", "media.role": "Music" });
+	const browser = mkStream(134, "BrowserA", { "application.name": "BrowserA", "application.process.binary": "browsera", "media.name": "Playback" });
+	const call = mkStream(200, "VoiceApp", { "application.name": "VoiceApp", "application.process.binary": "voiceapp", "application.process.id": "1002" });
+	const game = mkStream(201, "GameA", { "application.name": "GameA", "application.process.binary": "gamea" });
 	const emptyMic = AudioModel.collectMicKeys([]);
 
 	// Unready nodes and unlabeled Electron/app notification chimes are never admitted without qualification.
 	assert.equal(AudioModel.isQualifiedStream(unready, false, emptyMic, {}), false);
-	assert.equal(AudioModel.isQualifiedStream(t3Chime, false, emptyMic, {}), false);
+	assert.equal(AudioModel.isQualifiedStream(appChime, false, emptyMic, {}), false);
 
 	// Explicit media roles and active MPRIS players qualify immediately even when paused/corked.
-	assert.equal(AudioModel.isQualifiedStream(spotify, false, emptyMic, {}), true);
+	assert.equal(AudioModel.isQualifiedStream(player, false, emptyMic, {}), true);
 	assert.equal(AudioModel.isQualifiedStream(browser, true, emptyMic, {}), true);
 	assert.equal(AudioModel.isQualifiedStream(browser, false, emptyMic, {}), false);
 
@@ -580,13 +580,13 @@ test("AudioModel rejects unlabeled transient app chimes while admitting media ro
 		{ target: { isStream: true, name: "pw-record", properties: { "application.process.binary": "pw-record" } } },
 		{ target: { isStream: true, name: "echo_cancel_capture", properties: {} } },
 		{ target: { isStream: true, name: "effect_input.rnnoise", properties: {} } },
-		{ target: { isStream: true, name: "Discord input", properties: { "application.process.id": "5555", "application.process.binary": "discord" } } },
+		{ target: { isStream: true, name: "VoiceApp input", properties: { "application.process.id": "1002", "application.process.binary": "voiceapp" } } },
 	];
 	const micNodes = AudioModel.micCaptureNodes(micGroups);
 	assert.equal(micNodes.length, 1);
 	const micKeys = AudioModel.collectMicKeys(micNodes);
 	assert.equal(AudioModel.isQualifiedStream(call, false, micKeys, {}), true);
-	assert.equal(AudioModel.isQualifiedStream(t3Chime, false, micKeys, {}), false);
+	assert.equal(AudioModel.isQualifiedStream(appChime, false, micKeys, {}), false);
 
 	// Unlabeled non-MPRIS streams (e.g. games/mpv) enter once they prove sustained audible output.
 	assert.equal(AudioModel.isQualifiedStream(game, false, emptyMic, {}), false);
