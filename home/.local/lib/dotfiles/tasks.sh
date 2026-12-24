@@ -77,15 +77,10 @@ _task_settle() {
 }
 
 _task_row() {
-    local i=$1 frame=$2 width=$3 cols=$4 mark text="" start end ds elapsed color=""
+    local i=$1 frame=$2 width=$3 cols=$4 mark text="" start end elapsed color=""
     start=$(<"$TASKS_DIR/$i.start")
     end=$([[ -f "$TASKS_DIR/$i.end" ]] && cat "$TASKS_DIR/$i.end" || printf '%s' "${EPOCHREALTIME/[.,]/}")
-    ds=$(((end - start) / 100000))
-    if ((ds < 600)); then
-        elapsed=$(printf '%d.%ds' $((ds / 10)) $((ds % 10)))
-    else
-        elapsed=$(printf '%dm %02ds' $((ds / 600)) $((ds / 10 % 60)))
-    fi
+    elapsed=$(_elapsed "$start" "$end")
     if [[ -z "${_TASK_KIND[i]:-}" ]]; then
         local off=$((frame + i * 3))
         mark="${_T_SWEEP[off % ${#_T_SWEEP[@]}]}${_T_SPIN[off % ${#_T_SPIN[@]}]}$_C_NC"

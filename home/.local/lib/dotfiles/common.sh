@@ -78,9 +78,10 @@ _join() {
 # The names in a package list: one a line, blank lines and # comments skipped.
 pkglist() { sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" | grep -vE '^(#|$)' || true; }
 
-# _elapsed START_US: "0.4s", "12.3s", "2m 05s" since a locale-safe EPOCHREALTIME snapshot.
+# _elapsed START_US [END_US]: "0.4s", "12.3s", "2m 05s" between two locale-safe EPOCHREALTIME snapshots.
 _elapsed() {
-    local ds=$(((${EPOCHREALTIME/[.,]/} - $1) / 100000))
+    local end=${2:-${EPOCHREALTIME/[.,]/}}
+    local ds=$(((end - $1) / 100000))
     if ((ds < 600)); then
         printf '%d.%ds' $((ds / 10)) $((ds % 10))
     else

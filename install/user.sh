@@ -77,41 +77,36 @@ if [ "$DOTFILES" -eq 1 ]; then
     fi
 fi
 
+seed_local_config() {
+    local dst=$1 template=$2
+    if [ -L "$dst" ] || [ ! -e "$dst" ]; then
+        mkdir -p "$(dirname "$dst")"
+        if [ -e "$dst" ]; then
+            cp --remove-destination "$(readlink -f "$dst")" "$dst"
+        else
+            cp -f "$template" "$dst"
+        fi
+    fi
+}
+
+fetch_file() {
+    local url=$1 dst=$2
+    [ -s "$dst" ] && return 0
+    if curl -fL --retry 2 -o "$dst.part" "$url"; then
+        mv "$dst.part" "$dst"
+        return 0
+    fi
+    rm -f "$dst.part"
+    return 1
+}
+
 _log_info "Linking home/ into ~..."
 mkdir -p ~/.config ~/.local/share ~/.local/state ~/.local/bin ~/.cache
-# The night light's slider writes its temperature here: a file of this machine, not a link
-# into the repo (an older install's link keeps its value).
-sunset="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprsunset.conf"
-if [ -L "$sunset" ] || [ ! -e "$sunset" ]; then
-    mkdir -p "$(dirname "$sunset")"
-    if [ -e "$sunset" ]; then
-        cp --remove-destination "$(readlink -f "$sunset")" "$sunset"
-    else
-        cp -f home/.config/hypr/hyprsunset.conf.example "$sunset"
-    fi
-fi
-# Theme state (ui.toml and everything apply-ui renders) stays machine-local so switching
-# themes never dirties the repo; migrate any legacy stow symlinks in place.
 cfg_dir="${XDG_CONFIG_HOME:-$HOME/.config}"
-# Default app associations (Settings › Default apps, xdg-mime) stay machine-local too.
-mimeapps="$cfg_dir/mimeapps.list"
-if [ -L "$mimeapps" ] || [ ! -e "$mimeapps" ]; then
-    mkdir -p "$(dirname "$mimeapps")"
-    if [ -e "$mimeapps" ]; then
-        cp --remove-destination "$(readlink -f "$mimeapps")" "$mimeapps"
-    else
-        cp -f home/.config/mimeapps.list "$mimeapps"
-    fi
-fi
-ui_toml="$cfg_dir/ui/ui.toml"
-if [ -L "$ui_toml" ] || [ ! -e "$ui_toml" ]; then
-    mkdir -p "$(dirname "$ui_toml")"
-    if [ -e "$ui_toml" ]; then
-        cp --remove-destination "$(readlink -f "$ui_toml")" "$ui_toml"
-    else
-        cp -f home/.config/ui/ui.toml "$ui_toml"
-    fi
-fi
+# Machine-local configs stay out of the repo (migrate any legacy stow symlinks in place).
+seed_local_config "$cfg_dir/hypr/hyprsunset.conf" home/.config/hypr/hyprsunset.conf.example
+seed_local_config "$cfg_dir/mimeapps.list" home/.config/mimeapps.list
+seed_local_config "$cfg_dir/ui/ui.toml" home/.config/ui/ui.toml
 for rendered in \
     ui/ui.sh hypr/ui.lua hypr/hyprtoolkit.conf \
     nvim/after/plugin/ui.lua gtk-3.0/gtk.css gtk-4.0/gtk.css \
@@ -148,11 +143,7 @@ uv tool install --managed-python --python 3.14 'onnx-asr[cpu]==0.12.0' --with 'o
     _log_warn "Could not install onnx-asr - dictation stays off."
 mkdir -p "$speech_dir"
 for f in config.json vocab.txt nemo128.onnx decoder_joint-model.int8.onnx encoder-model.int8.onnx; do
-    [ -s "$speech_dir/$f" ] && continue
-    if curl -fL --retry 2 -o "$speech_dir/$f.part" "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/$speech_rev/$f"; then
-        mv "$speech_dir/$f.part" "$speech_dir/$f"
-    else
-        rm -f "$speech_dir/$f.part"
+    if ! fetch_file "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/$speech_rev/$f" "$speech_dir/$f"; then
         _log_warn "Could not download $f - dictation stays off until it is there."
         break
     fi
@@ -161,13 +152,8 @@ done
 vad_dir="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/silero-vad"
 vad_rev=3f6fc3744b9720716e2db68232fedb082c5d03dc
 mkdir -p "$vad_dir"
-if [ ! -s "$vad_dir/silero_vad.onnx" ]; then
-    if curl -fL --retry 2 -o "$vad_dir/silero_vad.onnx.part" "https://huggingface.co/istupakov/silero-vad-onnx/resolve/$vad_rev/silero_vad.onnx"; then
-        mv "$vad_dir/silero_vad.onnx.part" "$vad_dir/silero_vad.onnx"
-    else
-        rm -f "$vad_dir/silero_vad.onnx.part"
-        _log_warn "Could not download silero_vad.onnx - dictation will run without VAD."
-    fi
+if ! fetch_file "https://huggingface.co/istupakov/silero-vad-onnx/resolve/$vad_rev/silero_vad.onnx" "$vad_dir/silero_vad.onnx"; then
+    _log_warn "Could not download silero_vad.onnx - dictation will run without VAD."
 fi
 # The whisper.cpp model this replaced.
 rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"

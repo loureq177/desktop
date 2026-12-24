@@ -3,22 +3,16 @@
 set -euo pipefail
 
 cmd="${1:-lock}"
-run_dir="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 
 case "$cmd" in
 -h | --help)
-    echo "usage: lock-screen [lock|sleep|on-start|pre-dim|refocus|status]"
+    echo "usage: lock-screen [lock|sleep|pre-dim|refocus|status]"
     exit 0
     ;;
 lock)
     qs ipc call lock lock >/dev/null 2>&1
     ;;
 sleep)
-    qs ipc call lock lockInstant >/dev/null 2>&1 || true
-    ;;
-on-start)
-    mkdir -p "$run_dir"
-    printf '1\n' >"$run_dir/quickshell-lock-on-start"
     qs ipc call lock lockInstant >/dev/null 2>&1 || true
     ;;
 pre-dim)
@@ -34,7 +28,7 @@ status)
     qs ipc call lock status 2>/dev/null || echo "unlocked"
     ;;
 *)
-    echo "usage: lock-screen [lock|sleep|on-start|pre-dim|refocus|status]" >&2
+    echo "usage: lock-screen [lock|sleep|pre-dim|refocus|status]" >&2
     exit 2
     ;;
 esac

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]
+# record-screen [stop | set <audio|mic|cam> <on|off> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]
 # Records the focused screen (wf-recorder + optional webcam overlay) or a chosen window,
 # workspace, region, or monitor (via PipeWire portal) with live-toggleable audio and microphone.
 set -euo pipefail
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]] && [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
-    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | toggle <audio|mic|cam> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
+    echo "usage: record-screen [stop | set <audio|mic|cam> <on|off> | [--screen|--custom] [--[no-]audio] [--[no-]mic] [--[no-]cam] [--no-delay]]"
     exit 0
 fi
 
@@ -624,18 +624,11 @@ stop_recording() {
 
 # Live source switching while a recording is active (uses its own lock so it never collides with slurp).
 case "${1:-}" in
-set | toggle)
+set)
     recorder_running || exit 0
     single_instance record_ctrl
     kind=${2:-}
     mode=${3:-}
-    if [[ "$1" == toggle ]]; then
-        case "$kind" in
-        audio) [[ -f "$AUDIO_LOOP_FILE" ]] && mode=off || mode=on ;;
-        mic) [[ -f "$MIC_LOOP_FILE" ]] && mode=off || mode=on ;;
-        cam) cam_running && mode=off || mode=on ;;
-        esac
-    fi
     case "$kind" in
     audio) set_desktop_audio "$mode" ;;
     mic) set_mic_audio "$mode" ;;
@@ -668,7 +661,6 @@ AUDIO=true
 MIC=false
 CAM=false
 DELAY=$COUNTDOWN_SEC
-SKIP_PLACE=false
 CAM_X=""
 CAM_Y=""
 CAM_W=""
@@ -676,7 +668,7 @@ CAM_H=""
 for arg in "$@"; do
     case "$arg" in
     --screen) MODE="screen" ;;
-    --custom | --portal | --window) MODE="custom" ;;
+    --custom) MODE="custom" ;;
     --audio) AUDIO=true ;;
     --no-audio) AUDIO=false ;;
     --mic) MIC=true ;;
@@ -684,16 +676,6 @@ for arg in "$@"; do
     --cam) CAM=true ;;
     --no-cam) CAM=false ;;
     --no-delay) DELAY=0 ;;
-    --corner=tl) CAM_X=0; CAM_Y=0; SKIP_PLACE=true ;;
-    --corner=tr) CAM_X=1000; CAM_Y=0; SKIP_PLACE=true ;;
-    --corner=bl) CAM_X=0; CAM_Y=1000; SKIP_PLACE=true ;;
-    --corner=br) CAM_X=1000; CAM_Y=1000; SKIP_PLACE=true ;;
-    --cam-pos=*,*)
-        CAM_X="${arg#--cam-pos=}"
-        CAM_Y="${CAM_X#*,}"
-        CAM_X="${CAM_X%,*}"
-        SKIP_PLACE=true
-        ;;
     --cam-size=*x*)
         CAM_W="${arg#--cam-size=}"
         CAM_H="${CAM_W#*x}"
@@ -835,7 +817,7 @@ fi
 GEOM=$(focused_monitor_geom)
 [[ -n "$GEOM" ]] || exit 0
 
-if $CAM && ! $SKIP_PLACE; then
+if $CAM; then
     pick_webcam_placement "$GEOM" || exit 0
 fi
 
