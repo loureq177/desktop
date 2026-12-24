@@ -75,6 +75,19 @@ function M.set_bar_position(pos)
 				or { top = edge, right = g, bottom = g, left = g },
 		},
 	})
+	if ui.spacing.fill_single then
+		hl.workspace_rule({
+			workspace = "w[tv1]s[false]",
+			gaps_out = {
+				top = bar_is_bottom and 0 or ui.bar.top_gap,
+				right = 0,
+				bottom = bar_is_bottom and ui.bar.top_gap or 0,
+				left = 0,
+			},
+			gaps_in = 0,
+			no_shadow = true,
+		})
+	end
 end
 
 -- Moving the cursor to where it already is hands the pointer to whatever lies under it.
