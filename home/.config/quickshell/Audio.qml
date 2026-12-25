@@ -147,13 +147,18 @@ Singleton {
 			Pipewire.preferredDefaultAudioSource = node;
 	}
 
-	// All non-ignored playback client streams (tracked so properties & link states stay live).
-	readonly property var rawStreams: (Pipewire.nodes.values ?? []).filter(n => !AudioModel.isHardIgnored(n))
+	// Playback client streams selected solely on immutable registry fields so PwObjectTracker
+	// binds each stream once and never unbinds/rebinds when bound properties populate.
+	readonly property var trackedStreams: (Pipewire.nodes.values ?? []).filter(n => AudioModel.isTrackablePlaybackStream(n))
 
-	// Links from non-ignored playback streams to real output sinks (excludes record_mix & peak monitors).
-	readonly property var rawStreamLinks: {
+	// All non-ignored playback client streams (after bound PipeWire properties are inspected).
+	readonly property var rawStreams: (root.trackedStreams ?? []).filter(n => !AudioModel.isHardIgnored(n))
+
+	// Links from tracked playback streams to real output sinks (excludes record_mix & peak monitors).
+	// Keyed on trackedStreams (not rawStreams) so PwObjectTracker never depends on bound properties.
+	readonly property var trackedStreamLinks: {
 		var ids = {};
-		for (var s of (root.rawStreams ?? []))
+		for (var s of (root.trackedStreams ?? []))
 			ids[s.id] = true;
 		return (Pipewire.links.values ?? []).filter(l => AudioModel.isRealSinkLink(l, ids));
 	}
@@ -193,7 +198,7 @@ Singleton {
 	// real media/games qualify after sustained audio while short notification chimes are dropped.
 	readonly property var candidateStreams: {
 		var activeIds = {};
-		for (var l of (root.rawStreamLinks ?? [])) {
+		for (var l of (root.trackedStreamLinks ?? [])) {
 			if (l.state === PwLinkState.Active && l.source)
 				activeIds[l.source.id] = true;
 		}
@@ -210,7 +215,7 @@ Singleton {
 		var ids = {};
 		for (var s of (root.streams ?? []))
 			ids[s.id] = true;
-		return (root.rawStreamLinks ?? []).filter(l => l.source && ids[l.source.id]);
+		return (root.trackedStreamLinks ?? []).filter(l => l.source && ids[l.source.id]);
 	}
 
 	// Non-system playback streams with an Active PipeWire link and not per-app muted.
@@ -602,7 +607,7 @@ Singleton {
 	}
 
 	PwObjectTracker {
-		objects: [root.sink, root.source].concat(root.rawStreams ?? [], root.rawStreamLinks ?? [], root.micCaptureNodes ?? []).filter(n => n)
+		objects: [root.sink, root.source].concat(root.trackedStreams ?? [], root.trackedStreamLinks ?? [], root.micCaptureNodes ?? []).filter(n => n)
 	}
 
 	// Monitor only unqualified active-link streams until they either sustain audible audio for

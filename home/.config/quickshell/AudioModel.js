@@ -42,13 +42,20 @@ function streamProps(node) {
 	return (node && node.properties) ? node.properties : ({});
 }
 
+// Constant-property pre-filter for PwObjectTracker: reads only immutable registry fields
+// (audio, isStream, isSink, name) so binding/unbinding never feeds back into the tracked set.
+function isTrackablePlaybackStream(node) {
+	if (!node || !node.audio || !node.isStream || !node.isSink)
+		return false;
+	return !IGNORED_NAME_RE.test(String(node.name || ""));
+}
+
 // Streams excluded unconditionally: system/UI sound players, recording loopbacks, and explicit
 // event/notification/alert/test roles.
 function isHardIgnored(node) {
-	if (!node || !node.audio || !node.isStream || !node.isSink)
+	if (!isTrackablePlaybackStream(node))
 		return true;
 	var props = streamProps(node);
-	var name = String(node.name || "");
 	var app = String(props["application.name"] || "");
 	var bin = String(props["application.process.binary"] || "");
 	var role = String(props["media.role"] || "").toLowerCase();
@@ -57,7 +64,7 @@ function isHardIgnored(node) {
 		return true;
 	if (mediaName !== "" && IGNORED_MEDIA_NAME_RE.test(mediaName))
 		return true;
-	return IGNORED_NAME_RE.test(name) || IGNORED_NAME_RE.test(app) || IGNORED_NAME_RE.test(bin);
+	return IGNORED_NAME_RE.test(app) || IGNORED_NAME_RE.test(bin);
 }
 
 // Explicit media/game/call role set by the app or WirePlumber.
