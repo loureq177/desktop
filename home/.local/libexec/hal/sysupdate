@@ -4,7 +4,7 @@ set -euo pipefail
 case "${1:-}" in
 -h | --help)
     echo "usage: sysupdate"
-    echo "Update pacman packages, local PKGBUILDs, Flatpak, firmware, zsh/nvim plugins, uv tools, and tldr."
+    echo "Update pacman packages, local PKGBUILDs, Flatpak, firmware, zsh/nvim plugins, uv tools, tldr, containers, and user hooks."
     exit 0
     ;;
 "") ;;
@@ -321,6 +321,62 @@ step_tldr() {
     fi
 }
 
+step_containers() {
+    task_status "Checking stacks"
+    local project dir cfg_files name img old rows="" updated=0 failed=0
+    local -A before after
+    local -a compose_args=() cfg_list=()
+    while IFS='|' read -r project dir cfg_files; do
+        [[ -n "$project" && -n "$dir" && -d "$dir" ]] || continue
+        before=()
+        after=()
+        compose_args=()
+        if [[ -n "$cfg_files" ]]; then
+            IFS=',' read -ra cfg_list <<<"$cfg_files"
+            local cfg
+            for cfg in "${cfg_list[@]}"; do
+                [[ -n "$cfg" ]] && { [[ -f "$cfg" || -f "$dir/$cfg" ]] && compose_args+=(-f "$cfg"); }
+            done
+        fi
+        while IFS='|' read -r name img; do
+            [[ -n "$name" ]] && before["$name"]=$img
+        done < <(podman ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}}|{{.ImageID}}' 2>/dev/null)
+
+        task_status "Updating $project"
+        if ! (cd "$dir" && podman-compose "${compose_args[@]}" pull && podman-compose "${compose_args[@]}" up -d); then
+            rows+="${project}"$'\t'"failed"$'\n'
+            failed=$((failed + 1))
+            continue
+        fi
+
+        while IFS='|' read -r name img; do
+            [[ -n "$name" ]] && after["$name"]=$img
+        done < <(podman ps --filter "label=com.docker.compose.project=$project" --format '{{.Names}}|{{.ImageID}}' 2>/dev/null)
+
+        for name in "${!after[@]}"; do
+            old=${before[$name]:-}
+            if [[ "$old" != "${after[$name]}" ]]; then
+                local prev="(new)"
+                [[ -n "$old" ]] && prev=${old:0:12}
+                rows+="${name}"$'\t'"${prev} → ${after[$name]:0:12}"$'\n'
+                updated=$((updated + 1))
+            fi
+        done
+    done < <(podman ps --filter "label=com.docker.compose.project.working_dir" \
+        --format '{{.Label "com.docker.compose.project"}}|{{.Label "com.docker.compose.project.working_dir"}}|{{.Label "com.docker.compose.project.config_files"}}' 2>/dev/null | sort -u)
+
+    [[ -z "$rows" ]] || detail_rows <<<"$rows"
+    if ((failed > 0 && updated > 0)); then
+        echo "⚠ $updated updated, $failed failed"
+    elif ((failed > 0)); then
+        echo "⚠ $failed failed"
+    elif ((updated > 0)); then
+        echo "$updated updated"
+    else
+        echo "Up to date"
+    fi
+}
+
 check_pacnew() {
     yes s | pacdiff -s >/dev/null 2>&1 || true
     local -a files=()
@@ -361,6 +417,21 @@ queue "Zsh plugins" zsh step_zsh
 [[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim" ]] && queue "Neovim plugins" nvim step_nvim
 queue "uv tools" uv step_uv
 queue "tldr pages" tldr step_tldr
+if command -v podman >/dev/null 2>&1 && command -v podman-compose >/dev/null 2>&1 &&
+    [[ -n "$(podman ps --filter "label=com.docker.compose.project.working_dir" -q 2>/dev/null)" ]]; then
+    task "Containers" step_containers
+fi
+# Executable hooks run as parallel tasks; last stdout line is the summary (prefix ⚠ to warn).
+shopt -s nullglob
+for hook in "${XDG_CONFIG_HOME:-$HOME/.config}/sysupdate.d"/*.sh; do
+    if [[ ! -x "$hook" ]]; then
+        ATTENTION+=("Ignored non-executable hook: ${hook/#$HOME/\~} (run chmod +x)")
+        continue
+    fi
+    hook_name=${hook##*/}
+    task "${hook_name%.sh}" "$hook"
+done
+shopt -u nullglob
 run_tasks "Updating"
 
 pacman_rc=0

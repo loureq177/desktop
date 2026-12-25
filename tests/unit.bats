@@ -181,14 +181,46 @@ EOF
 #!/usr/bin/env bash
 printf 'Cache is already up to date.\n'
 EOF
+    local compose_dir="$BATS_TEST_TMPDIR/stacks/kaneo"
+    local broken_dir="$BATS_TEST_TMPDIR/stacks/broken"
+    local podman_state="$BATS_TEST_TMPDIR/podman-pulled"
+    mkdir -p "$compose_dir" "$broken_dir" "$fakehome/.config/sysupdate.d"
+    cat >"$fakebin/podman" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == *"-q"* ]]; then
+    printf 'cid1\ncid2\n'
+elif [[ "\$*" == *"project.config_files"* ]]; then
+    printf 'kaneo|%s|\n' "$compose_dir"
+    printf 'broken|%s|\n' "$broken_dir"
+elif [[ "\$*" == *"project=broken"* ]]; then
+    printf 'broken_web_1|dddddddddddd0000\n'
+elif [[ -f "$podman_state" ]]; then
+    printf 'kaneo_kaneo_1|bbbbbbbbbbbb9999\n'
+    printf 'kaneo_worker_1|cccccccccccc2222\n'
+else
+    printf 'kaneo_kaneo_1|aaaaaaaaaaaa1111\n'
+fi
+EOF
+    cat >"$fakebin/podman-compose" <<EOF
+#!/usr/bin/env bash
+[[ "\$PWD" == "$broken_dir" ]] && exit 1
+[[ "\$1" == "up" ]] && touch "$podman_state"
+exit 0
+EOF
+    cat >"$fakehome/.config/sysupdate.d/personal-tools.sh" <<'EOF'
+#!/usr/bin/env bash
+echo "2 updated"
+EOF
+    printf '#!/usr/bin/env bash\necho skipped\n' >"$fakehome/.config/sysupdate.d/not-executable.sh"
     for noop in notify-send fwupdmgr pacdiff hyprctl; do
         printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/$noop"
     done
     printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/systemctl"
-    chmod +x "$fakebin"/{sudo,flatpak,nvim,uv,zsh,tldr,notify-send,fwupdmgr,pacdiff,systemctl,hyprctl}
+    chmod +x "$fakebin"/{sudo,flatpak,nvim,uv,zsh,tldr,podman,podman-compose,notify-send,fwupdmgr,pacdiff,systemctl,hyprctl} \
+        "$fakehome/.config/sysupdate.d/personal-tools.sh"
 
     run env -u HYPRLAND_INSTANCE_SIGNATURE PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
-        XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
         PKGBUILDS_DIR="$BATS_TEST_TMPDIR/empty-pkgbuilds" PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
         "$REPO/home/.local/libexec/hal/sysupdate"
     assert_status 0
@@ -198,6 +230,11 @@ EOF
     [[ "$output" == *"tool-b"* && "$output" == *"failed: Distribution not found"* ]] || fail "missing uv error detail row:" "$output"
     [[ "$output" == *"⚠"* && "$output" == *"1 updated, 1 failed"* ]] || fail "missing uv warning summary:" "$output"
     [[ "$output" == *"zsh-users/zsh-autosuggestions"* && "$output" == *"1234567 → abcdef0"* ]] || fail "missing zsh detail row:" "$output"
+    [[ "$output" == *"Containers"* && "$output" == *"kaneo_kaneo_1"* && "$output" == *"aaaaaaaaaaaa → bbbbbbbbbbbb"* ]] || fail "missing containers update row:" "$output"
+    [[ "$output" == *"kaneo_worker_1"* && "$output" == *"(new) → cccccccccccc"* ]] || fail "missing new container row:" "$output"
+    [[ "$output" == *"broken"* && "$output" == *"2 updated, 1 failed"* ]] || fail "missing failed container summary:" "$output"
+    [[ "$output" == *"personal-tools"* && "$output" == *"2 updated"* ]] || fail "missing sysupdate.d hook row:" "$output"
+    [[ "$output" == *"Ignored non-executable hook"* && "$output" == *"not-executable.sh"* ]] || fail "missing non-executable hook warning:" "$output"
 }
 
 @test "core CLI scripts support --help safely without side effects" {
