@@ -19,8 +19,8 @@ problems=()
 [[ "$subject" != *. ]] || problems+=("the subject ends with a full stop")
 [[ "$msg" != *$'\n'* || "$msg" == "$subject"$'\n\n'* ]] ||
     problems+=("no blank line between the subject and the body")
-grep -qiE '^(co-authored-by:.*(anthropic|copilot|cursor|gemini|openai|bot\b)|claude-session:)|generated with .*(ai|agent|code|copilot)' <<<"$msg" &&
-    problems+=("AI attribution (Co-Authored-By, session link, Generated with)")
+grep -qiE '^co-authored-by:.*(anthropic|copilot|cursor|gemini|openai|bot\b)|generated with .*(ai|agent|code|copilot)' <<<"$msg" &&
+    problems+=("AI attribution (Co-Authored-By, Generated with)")
 
 ((${#problems[@]})) || exit 0
 printf 'commit-msg: %s\n' "${problems[@]}" >&2

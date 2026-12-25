@@ -55,11 +55,6 @@ while IFS= read -r name; do
     pkgbuild_install "$name" "$(pkgbuild_latest "$name" 2>/dev/null || true)" || _log_warn "Could not build $name."
 done < <(pkgbuild_names)
 
-# Anthropic's installer, when a special runs Claude Code: claude in ~/.local/bin.
-if grep -qx 'term = "claude"' "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" 2>/dev/null && ! command -v claude &>/dev/null; then
-    _log_info "Installing Claude Code..."
-    curl -fsSL https://claude.ai/install.sh | bash || _log_warn "Could not install Claude Code."
-fi
 # Google's installer, when a special runs the Antigravity CLI: agy in ~/.local/bin.
 if grep -qx 'term = "agy"' "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" 2>/dev/null && ! command -v agy &>/dev/null; then
     _log_info "Installing the Antigravity CLI..."
