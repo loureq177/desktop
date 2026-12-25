@@ -634,6 +634,132 @@ test("AudioModel filters real output sink links and prunes departed qualified ID
 	same(AudioModel.pruneQualifiedIds({ 202: true }, []), {});
 });
 
+const mkPlayer = (dbusName, identity, desktopEntry, isPlaying, canPause = true) => ({
+	dbusName,
+	identity,
+	desktopEntry,
+	isPlaying,
+	canPause,
+});
+
+test("AudioModel singleton playback seeds startup without pausing and pauses previous MPRIS player when newcomer starts", () => {
+	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
+	const browser = (playing) => mkPlayer("org.mpris.MediaPlayer2.chromium.instance1234", "Ardia", "ardia", playing);
+	const vlc = (playing) => mkPlayer("org.mpris.MediaPlayer2.vlc", "VLC media player", "vlc", playing);
+
+	// Startup seed: already-playing players (even multiple) are recorded without pausing.
+	let st = AudioModel.createSingletonState();
+	let r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 1000, true);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Once startup settle finishes, still no pause if nothing new started.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 2000, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Browser stops; Spotify keeps playing.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(false)], [], 2500, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Video starts in browser while Spotify plays -> pause Spotify, keep browser playing.
+	r = AudioModel.reconcileSingletonPlayback(st, [browser(true), spotify(true)], [], 3000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Reverse direction: after Spotify settles and user resumes it, browser pauses.
+	r = AudioModel.reconcileSingletonPlayback(st, [browser(true), spotify(false)], [], 3300, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 5000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.chromium.instance1234"]);
+	st = r.nextState;
+
+	// Unpausable player is skipped cleanly when a third player starts.
+	const unpausable = mkPlayer("org.mpris.MediaPlayer2.radio", "Radio", "radio", true, false);
+	st = AudioModel.reconcileSingletonPlayback(AudioModel.createSingletonState(), [unpausable], [], 6000, false).nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [vlc(true), unpausable], [], 7000, false);
+	same(r.toPause, []);
+});
+
+test("AudioModel singleton playback avoids duplicate pauses and ping-pong loops on slow or flickering players", () => {
+	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
+	const firefox = (playing) => mkPlayer("org.mpris.MediaPlayer2.firefox.instance42", "Mozilla Firefox", "firefox", playing);
+
+	let st = AudioModel.createSingletonState();
+	st = AudioModel.reconcileSingletonPlayback(st, [spotify(true)], [], 1000, false).nextState;
+
+	// Firefox starts -> pauses Spotify.
+	let r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Rapid state burst before Spotify reports isPlaying=false -> no duplicate pause, Firefox untouched.
+	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2100, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Spotify flickers false -> true within cooldown -> ignored, does NOT ping-pong and pause Firefox.
+	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(false)], [], 2200, false);
+	same(r.toPause, []);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 2400, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// After Spotify settles and cooldown expires, genuine user play on Spotify pauses Firefox.
+	st = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(false)], [], 2600, false).nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 3500, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
+});
+
+test("AudioModel singleton playback pauses MPRIS for non-MPRIS qualified streams without self-pausing or pausing on notifications", () => {
+	const spotify = mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", true);
+	const browser = mkPlayer("org.mpris.MediaPlayer2.chromium.instance777", "Ardia", "ardia", false);
+	const speech = mkPlayer("org.mpris.MediaPlayer2.speech-dispatcher", "speech-dispatcher", "speech-dispatcher", true);
+	const playerctld = mkPlayer("org.mpris.MediaPlayer2.playerctld", "playerctld", "playerctld", true);
+
+	assert.equal(AudioModel.isIgnoredMprisPlayer(speech), true);
+	assert.equal(AudioModel.isIgnoredMprisPlayer(playerctld), true);
+	assert.equal(AudioModel.isIgnoredMprisPlayer(spotify), false);
+
+	const spotifyStream = mkStream(10, "spotify", { "application.name": "Spotify", "application.process.binary": "spotify", "media.role": "Music" });
+	const browserStream = mkStream(11, "Ardia", { "application.name": "Ardia", "application.process.binary": "ardia", "application.process.id": "777" });
+	const notifyStream = mkStream(12, "bell", { "application.name": "Notify", "media.role": "notification" });
+	const chimeStream = mkStream(13, "pw-play", { "application.name": "pw-play" });
+	const mpvStream = mkStream(14, "mpv", { "application.name": "mpv", "application.process.binary": "mpv", "media.role": "video" });
+
+	assert.equal(AudioModel.findMprisForStream(spotifyStream, [spotify, browser]), spotify);
+	assert.equal(AudioModel.findMprisForStream(browserStream, [spotify, browser]), browser);
+	assert.equal(AudioModel.findMprisForStream(mpvStream, [spotify, browser]), null);
+
+	// Seed with Spotify playing (and ignored system MPRIS entries present).
+	let st = AudioModel.reconcileSingletonPlayback(AudioModel.createSingletonState(), [spotify, browser, speech, playerctld], [], 1000, false).nextState;
+
+	// Spotify's own PipeWire stream, a paused browser's lingering stream, and notification/system chimes
+	// must NOT pause Spotify.
+	let r = AudioModel.reconcileSingletonPlayback(
+		st,
+		[spotify, browser, speech, playerctld],
+		[spotifyStream, browserStream, notifyStream, chimeStream],
+		2000,
+		false
+	);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// A qualified non-MPRIS video/game stream (mpv without MPRIS) starts -> pauses Spotify.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify, browser], [spotifyStream, mpvStream], 3000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Steady-state re-evaluation while mpv keeps playing does not re-trigger pause.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify, browser], [mpvStream], 4500, false);
+	same(r.toPause, []);
+});
+
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
 	// Laptop on battery: skips performance (matches hardware Fn+Q).
 	const onBat = SettingsModel.powerProfileOrder(true, true, false, false);
