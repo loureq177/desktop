@@ -1071,6 +1071,30 @@ class TestHal(unittest.TestCase):
         self.assertTrue(denied["result"]["isError"])
         self.assertIn("I'm sorry", denied["result"]["content"][0]["text"])
 
+    def test_mcp_disables_eval_and_validates_numeric_args(self):
+        import io
+
+        tools = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})["result"]["tools"]
+        hal_sys = next(t for t in tools if t["name"] == "hal_system")
+        self.assertNotIn("eval", hal_sys["inputSchema"]["properties"]["subsystem"]["enum"])
+        self.assertNotIn("eval", hal_sys["description"].lower())
+
+        rejected = self.hal._mcp_handle_message(
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "hal_system", "arguments": {"subsystem": "eval", "action": "1+1"}}}
+        )
+        self.assertTrue(rejected["result"]["isError"])
+        self.assertIn("unknown subsystem: eval", rejected["result"]["content"][0]["text"])
+
+        with self.assertRaises(self.hal.HalError) as ctx:
+            self.hal.op_window("resize", "abc", "100")
+        self.assertEqual(ctx.exception.code, 2)
+
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            rc = self.hal.main(["events", "--count", "abc"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--count", err_buf.getvalue())
+
     def test_cargo_style_help_aliases_and_completions_sync(self):
         # Plain help has Cargo sections; colored help emits ANSI green/cyan.
         plain = self.hal._render_main_help(self.hal.Style("never"))
