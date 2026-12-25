@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, Input.js, CommandQueue.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, Input.js, CommandQueue.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -631,6 +631,60 @@ test("SettingsModel gates performance profile on battery/degradation and cycles 
 	// Desktop PC (no battery) with performance support includes performance.
 	same(SettingsModel.powerProfileOrder(true, false, false, false), ["power-saver", "balanced", "performance"]);
 	same(SettingsModel.powerProfileOrder(false, false, false, false), ["power-saver", "balanced"]);
+});
+
+// --- BatteryModel.js ---------------------------------------------------------
+const BatteryModel = loadQmlJs("BatteryModel.js");
+
+test("BatteryModel parses power probe output and keeps charger-online state authoritative", () => {
+	same(BatteryModel.parseProbe("1\nCharging\n"), { chargerOnline: true, kernelStatus: "Charging" });
+	same(BatteryModel.parseProbe("1\nNot charging\n"), { chargerOnline: true, kernelStatus: "Not charging" });
+	same(BatteryModel.parseProbe("0\nDischarging\n"), { chargerOnline: false, kernelStatus: "Discharging" });
+	same(BatteryModel.parseProbe(""), { chargerOnline: false, kernelStatus: "" });
+
+	// Charger online overrides lagging or flickering Discharging/Unknown/empty kernel status,
+	// while preserving Full and battery-care's Not charging.
+	assert.equal(BatteryModel.deriveStatus("Discharging", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Unknown", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Charging", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Full", true, false), "Full");
+	assert.equal(BatteryModel.deriveStatus("Not charging", true, false), "Not charging");
+
+	// Unplug settling immediately reports Discharging while kernel status catches up.
+	assert.equal(BatteryModel.deriveStatus("Charging", false, true), "Discharging");
+	assert.equal(BatteryModel.deriveStatus("Not charging", false, true), "Discharging");
+	assert.equal(BatteryModel.deriveStatus("Charging", false, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Discharging", false, false), "Discharging");
+	assert.equal(BatteryModel.deriveStatus("", false, false), "");
+});
+
+test("BatteryModel tracks unplug settling and suppresses low-battery alerts while charging", () => {
+	// Unplug from AC while kernel still reports Charging starts the settle window.
+	same(BatteryModel.stepUnplugSettle(true, false, "Charging", false), { settling: true, timer: "restart" });
+	// Intermediate Unknown/Not charging blips keep settling until Discharging arrives.
+	same(BatteryModel.stepUnplugSettle(false, false, "Unknown", true), { settling: true, timer: "keep" });
+	same(BatteryModel.stepUnplugSettle(false, false, "Discharging", true), { settling: false, timer: "stop" });
+	// Re-plugging cancels settling immediately.
+	same(BatteryModel.stepUnplugSettle(false, true, "Discharging", true), { settling: false, timer: "stop" });
+
+	// Never warns when charger is online, not on battery, or battery is absent.
+	assert.equal(BatteryModel.pendingLowLevel(true, false, true, 4, 101), 0);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, true, 4, 101), 0);
+	assert.equal(BatteryModel.pendingLowLevel(false, true, false, 4, 101), 0);
+
+	// Warns once at 10% and once at 5% when genuinely discharging without a charger.
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 10, 101), 10);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 8, 10), 0);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 5, 10), 5);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 3, 5), 0);
+
+	// Re-arms thresholds only after charging actually climbs above them.
+	assert.equal(BatteryModel.rearmWarnedAt(4, 5), 5);
+	assert.equal(BatteryModel.rearmWarnedAt(6, 5), 10);
+	assert.equal(BatteryModel.rearmWarnedAt(10, 10), 10);
+	assert.equal(BatteryModel.rearmWarnedAt(11, 10), 101);
+	assert.equal(BatteryModel.rearmWarnedAt(11, 5), 101);
 });
 
 console.log(`unit_js: ${passed} tests passed`);
