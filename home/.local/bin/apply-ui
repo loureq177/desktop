@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -16,6 +17,9 @@ _BLUE = "\033[34m" if _TTY else ""
 _RESET = "\033[0m" if _TTY else ""
 
 CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+ARDIA_CONFIG_DIR = Path(os.environ.get("ARDIA_CONFIG_HOME") or CONFIG_DIR) / "ardia" / "config"
+ARDIA_THEME_NAME = "hal"
+ARDIA_RPC_TIMEOUT_S = 2
 # What each value set with --set was before the first change: the settings' "Changed" and Undo.
 BEFORE_FILE = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "ui" / "before.json"
 THEMES_DIR = CONFIG_DIR / "ui" / "themes"
@@ -123,6 +127,134 @@ def apply_gtk(cfg):
         for path, keys in sections.items()
     ) + "\n"
     subprocess.run(["dconf", "load", "/"], input=blob, text=True, capture_output=True)
+
+
+def ardia_theme_payload(values):
+    return {
+        "dark": {
+            "surface": values["bg_main"],
+            "panel": values["bg_main"],
+            "popoverFill": values["bg_card"],
+            "popoverTint": values["bg_card"],
+            "popoverBorder": values["border"],
+            "popoverRowPressed": values["bg_hover"],
+            "tooltipFill": values["bg_card"],
+            "tooltipRing": values["border"],
+            "tooltipText": values["text_main"],
+            "toastFill": values["bg_card"],
+            "ink": values["text_main"],
+            "textPrimary": values["text_main"],
+            "textTab": values["text_main"],
+            "textSecondary": values["text_dim"],
+            "textTertiary": values["text_muted"],
+            "iconDisabled": values["text_muted"],
+            "placeholder": values["text_muted"],
+            "border": values["border"],
+            "divider": values["border"],
+            "panelBorder": values["border"],
+            "chipBorder": values["border"],
+            "groupFill": values["bg_card"],
+            "groupBorder": values["border"],
+            "accent": values["accent_blue"],
+            "formAccent": values["accent_blue"],
+            "formAccentPressed": values["accent_mid"],
+            "ringRadioOn": values["accent_blue"],
+            "onPrimary": values["bg_main"],
+            "selection": values["selection"],
+            "rowSelected": values["selection"],
+            "commandBarSelected": values["selection"],
+            "commandBarHover": values["bg_hover"],
+            "tabSelected": values["bg_hover"],
+            "tabSelectedText": values["text_main"],
+            "tabPressed": values["bg_hover"],
+            "toolbarHover": values["bg_hover"],
+            "toolbarPressed": values["border"],
+            "urlPill": values["bg_card"],
+            "control": values["bg_card"],
+            "controlHover": values["bg_hover"],
+            "controlPressed": values["border"],
+            "controlBorder": values["border"],
+            "field": values["bg_card"],
+            "fieldBorder": values["border"],
+            "badgeFill": values["bg_hover"],
+            "progressTrack": values["bg_hover"],
+            "destructive": values["critical"],
+            "warning": values["warning"],
+            "success": values["accent_green"],
+        }
+    }
+
+
+def _sync_ardia_config(values):
+    # Write the theme file before config.json points at it so Ardia's watcher
+    # never observes a missing active theme.
+    theme_path = ARDIA_CONFIG_DIR / "themes" / f"{ARDIA_THEME_NAME}.json"
+    atomic_write(theme_path, json.dumps(ardia_theme_payload(values), indent=2) + "\n")
+
+    config_path = ARDIA_CONFIG_DIR / "config.json"
+    if config_path.exists():
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(config, dict):
+            return
+    else:
+        config = {}
+
+    if config.get("theme") != ARDIA_THEME_NAME:
+        config["theme"] = ARDIA_THEME_NAME
+        atomic_write(config_path, json.dumps(config, indent=2) + "\n")
+
+
+def _sync_ardia_profiles(ardia_bin, accent_color):
+    try:
+        listed = subprocess.run(
+            [ardia_bin, "call", "profiles.list", "--json", "--timeout", str(ARDIA_RPC_TIMEOUT_S)],
+            capture_output=True,
+            text=True,
+            timeout=ARDIA_RPC_TIMEOUT_S + 1,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if listed.returncode != 0:
+        return False
+    try:
+        profiles = json.loads(listed.stdout)
+    except ValueError:
+        return False
+    if not isinstance(profiles, list):
+        return False
+
+    updated = False
+    for profile in profiles:
+        profile_id = profile.get("id") if isinstance(profile, dict) else None
+        if not isinstance(profile_id, str) or not profile_id:
+            continue
+        params = json.dumps({"profile": profile_id, "theme": accent_color})
+        try:
+            res = subprocess.run(
+                [ardia_bin, "call", "profiles.setLook", "--timeout", str(ARDIA_RPC_TIMEOUT_S), "--params", params],
+                capture_output=True,
+                text=True,
+                timeout=ARDIA_RPC_TIMEOUT_S + 1,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if res.returncode == 0:
+            updated = True
+    return updated
+
+
+# Sync Ardia's dotfiles theme (watched live and read at launch) plus running profile tints.
+# Gated on `ardia` being installed so machines without Ardia are untouched.
+def apply_ardia(values):
+    ardia_bin = shutil.which("ardia")
+    if not ardia_bin:
+        return False
+    _sync_ardia_config(values)
+    _sync_ardia_profiles(ardia_bin, values["accent_blue"])
+    return True
 
 
 def load_ui():
@@ -413,6 +545,7 @@ def preview_theme(theme_name, reload=True):
         subprocess.run(["hyprctl", "eval", lua], capture_output=True)
     subprocess.run(["pkill", "-USR2", "-x", "ghostty"], capture_output=True)
     subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "nvim"], capture_output=True)
+    apply_ardia(values)
 
 
 def main():
@@ -483,6 +616,9 @@ def main():
     # Neovim reloads after/plugin/ui.lua on SIGUSR1.
     if subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "nvim"], capture_output=True).returncode == 0:
         print(f"  {_GREEN}✓{_RESET} Neovim reloaded")
+
+    if apply_ardia(values):
+        print(f"  {_GREEN}✓{_RESET} Ardia theme updated")
 
     if theme_switched:
         with contextlib.suppress(OSError, ValueError):
