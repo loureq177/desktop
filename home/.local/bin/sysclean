@@ -10,7 +10,7 @@ ROOT=0
 case "${1:-}" in
 -h | --help)
     echo "usage: sysclean [--auto]"
-    echo "Clean package caches, orphaned packages, Flatpak unused runtimes, old logs, and trash."
+    echo "Clean package caches, orphaned packages, Flatpak unused runtimes, old logs, clipboard history, and trash."
     exit 0
     ;;
 --auto) AUTO=1 ;;
@@ -109,6 +109,19 @@ step_caches() {
     echo "Builds, thumbnails, debuginfod"
 }
 
+step_clipboard() {
+    task_status "Pruning entries older than 7 days"
+    local pruned
+    pruned=$("${SELF%/*}/clipboard" prune --days 7)
+    if ((pruned == 1)); then
+        echo "1 old entry pruned"
+    elif ((pruned > 1)); then
+        echo "$pruned old entries pruned"
+    else
+        echo "Nothing older than 7 days"
+    fi
+}
+
 step_flatpak() {
     task_status "Unused runtimes"
     if ((AUTO)); then
@@ -177,6 +190,7 @@ AVAIL_BEFORE=$(avail_bytes "${MOUNTS[@]}")
 
 task "System" step_system
 task "User caches" step_caches
+command -v cliphist >/dev/null 2>&1 && [[ -x "${SELF%/*}/clipboard" ]] && task "Clipboard" step_clipboard
 command -v flatpak >/dev/null 2>&1 && task "Flatpak" step_flatpak
 ((AUTO)) || ! command -v gio >/dev/null 2>&1 || task "Trash" step_trash
 task "Dev caches" step_dev

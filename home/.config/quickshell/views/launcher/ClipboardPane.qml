@@ -242,7 +242,7 @@ LauncherPane {
 
 	CommandRunner {
 		id: listProc
-		command: ["cliphist", "list"]
+		command: ["cliphist", "-preview-width", "500", "list"]
 		onFinished: (code, out, err) => {
 			pane.failed = code !== 0 && !err.includes("store something first");
 			var all = out.split("\n").filter(l => l.includes("\t")).map(l => {
