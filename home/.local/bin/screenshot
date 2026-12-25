@@ -48,6 +48,7 @@ if [ "${1:-region}" = "region" ]; then
 
     play_sound camera-shutter
     "${GRIM[@]}" -g "$GEOM" "$FILE"
+    stop_picker
 elif [ "${1:-}" = "fullscreen" ]; then
     play_sound camera-shutter
     grab_screen
@@ -67,5 +68,12 @@ wl-copy -t image/png <"$FILE" || true
 ACTION=$(notify-send --app-name "Screenshot" "Captured" -i "$FILE" -A "default=Edit" -A "edit=Edit" "Saved and copied to the clipboard" 2>/dev/null || true)
 
 if [ "$ACTION" = "default" ] || [ "$ACTION" = "edit" ]; then
-    satty --filename "$FILE" --output-filename "$FILE"
+    BEFORE_HASH=$(sha256sum "$FILE" 2>/dev/null || true)
+    # Satty's built-in notification embeds a tiny downscaled thumbnail; notify with the saved file instead.
+    satty --disable-notifications --copy-command wl-copy --filename "$FILE" --output-filename "$FILE" || true
+    AFTER_HASH=$(sha256sum "$FILE" 2>/dev/null || true)
+    if [[ -f "$FILE" && "$AFTER_HASH" != "$BEFORE_HASH" ]]; then
+        wl-copy -t image/png <"$FILE" || true
+        notify-send --app-name "Screenshot" "Edited" -i "$FILE" "Saved and copied to the clipboard" 2>/dev/null || true
+    fi
 fi

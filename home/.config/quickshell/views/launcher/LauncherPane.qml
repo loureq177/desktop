@@ -49,6 +49,9 @@ Item {
 	function editValue(): void {
 	}
 
+	function copyPath(): void {
+	}
+
 	function removeValue(): void {
 	}
 

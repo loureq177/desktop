@@ -1,5 +1,6 @@
 import ".."
 import "../widgets"
+import Quickshell
 import QtQuick
 
 // A countdown in the middle of the bar, calm out of the corner of an eye: whole minutes in
@@ -47,10 +48,15 @@ Rectangle {
 
 	Row {
 		id: row
+		readonly property real ratio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
 		anchors.centerIn: parent
 		height: parent.height
 		spacing: 10
 		layer.enabled: true
+		layer.smooth: true
+		layer.textureSize: width > 0 && height > 0
+			? Qt.size(Math.ceil(width * ratio), Math.ceil(height * ratio))
+			: Qt.size(0, 0)
 		layer.effect: Halo {}
 
 		LineIcon {
@@ -72,7 +78,7 @@ Rectangle {
 		StyledText {
 			id: time
 			anchors.verticalCenter: parent.verticalCenter
-			width: root.overrideText !== "" ? implicitWidth : Math.max(startRoom.width, lastRoom.width)
+			width: root.overrideText !== "" ? overrideRoom.width : Math.max(startRoom.width, lastRoom.width)
 			text: root.overrideText !== "" ? root.overrideText : root.text(root.secondsLeft)
 			tabular: root.overrideText === ""
 			font.bold: root.last || root.armed
@@ -80,17 +86,25 @@ Rectangle {
 			color: root.armed ? Theme.warning : root.last ? Theme.textMain : Theme.textDim
 
 			TextMetrics {
+				id: overrideRoom
+				font.family: Theme.fontFamily
+				font.pixelSize: Theme.fontSizeBar
+				font.bold: root.last || root.armed
+				text: root.overrideText
+			}
+
+			TextMetrics {
 				id: startRoom
-				font.family: time.font.family
-				font.pixelSize: time.font.pixelSize
+				font.family: Theme.fontFamily
+				font.pixelSize: Theme.fontSizeBar
 				font.bold: true
 				text: root.text(root.total)
 			}
 
 			TextMetrics {
 				id: lastRoom
-				font.family: time.font.family
-				font.pixelSize: time.font.pixelSize
+				font.family: Theme.fontFamily
+				font.pixelSize: Theme.fontSizeBar
 				font.bold: true
 				text: "0:00"
 			}

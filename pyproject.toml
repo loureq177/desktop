@@ -22,7 +22,6 @@ max-complexity = 10
 "home/.local/bin/hal" = ["C901", "I001"]
 "home/.local/bin/network" = ["C901"]
 "home/.local/bin/shell-debug" = ["C901", "I001"]
-"home/.local/lib/dotfiles/audio-devices.py" = ["C901", "I001"]
 "home/.local/lib/dotfiles/dictation-model.py" = ["C901"]
 "home/.local/lib/dotfiles/record-portal.py" = ["C901"]
 "tests/tools/qml_check.py" = ["C901"]

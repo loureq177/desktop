@@ -232,7 +232,8 @@ Singleton {
 	readonly property int nightLightWeakest: 5500
 	readonly property int nightLightStrongest: 2500
 	readonly property int nightLightRampSec: 15
-	property int nightLightKelvin: 4500
+	readonly property int defaultNightLightKelvin: 4500
+	property int nightLightKelvin: defaultNightLightKelvin
 	property int nightLightCurrentKelvin: nightLightNeutral
 	readonly property int nightLightStrength: Math.round((nightLightWeakest - nightLightKelvin) / ((nightLightWeakest - nightLightStrongest) / 100))
 	// Canonical "HH:MM" schedule times (zero-padded); hyprsunset.conf.example's by default.
@@ -371,11 +372,11 @@ Singleton {
 			var dayPrefix = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":";
 			var nightAt = (root.secondsOfDay(root.nightStart) - root.nightLightRampSec + 86400) % 86400;
 			var dayAt = (root.secondsOfDay(root.dayStart) - root.nightLightRampSec + 86400) % 86400;
-			var inWindow = (s, target) => (s - target + 86400) % 86400 < 5;
-			if (inWindow(sec, nightAt) && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
+			var inNight = nightAt < dayAt ? (sec >= nightAt && sec < dayAt) : (sec >= nightAt || sec < dayAt);
+			if (inNight && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
 				root.lastScheduleTrigger = dayPrefix + "night";
 				root.startNightLightRamp(true, root.nightLightRampSec * 1000);
-			} else if (inWindow(sec, dayAt) && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
+			} else if (!inNight && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
 				root.lastScheduleTrigger = dayPrefix + "day";
 				root.startNightLightRamp(false, root.nightLightRampSec * 1000);
 			}
@@ -401,6 +402,17 @@ Singleton {
 		nightLightCurrentKelvin = kelvin;
 		sendNightLight("hyprctl hyprsunset temperature " + kelvin);
 		nightLightSave.restart();
+	}
+
+	function resetNightLightKelvin(): void {
+		if (nightLightKelvin === defaultNightLightKelvin)
+			return;
+		if (nightLight) {
+			setNightLightKelvin(defaultNightLightKelvin);
+		} else {
+			nightLightKelvin = defaultNightLightKelvin;
+			writeNightLightConfig();
+		}
 	}
 
 	function reloadIfNeutral(): void {

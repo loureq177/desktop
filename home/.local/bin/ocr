@@ -10,14 +10,32 @@ fi
 source "$HOME/.local/lib/dotfiles/capture.sh"
 single_instance ocr_slurp
 
-trap stop_picker EXIT
+IMG=""
+cleanup() {
+    stop_picker
+    [[ -z "$IMG" ]] || rm -f -- "$IMG"
+}
+trap cleanup EXIT
 trap 'exit 143' INT TERM
 
 pick_region --freeze || exit 0
 is_click "$GEOM" && exit 0
 
+IMG=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ocr.XXXXXX.png")
+grim_ok=true
+timeout 5 grim -l 1 -g "$GEOM" "$IMG" 2>/dev/null || grim_ok=false
+stop_picker
+
 OCR_LANG="${OCR_LANG:-eng}"
-TEXT=$(timeout 5 grim -g "$GEOM" - | tesseract stdin stdout -l "$OCR_LANG" -c preserve_interword_spaces=1 2>/dev/null || true)
+OCR_ERR=""
+TEXT=""
+if $grim_ok; then
+    err_file=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ocr-err.XXXXXX")
+    if ! TEXT=$(tesseract "$IMG" stdout -l "$OCR_LANG" -c preserve_interword_spaces=1 2>"$err_file"); then
+        OCR_ERR=$(head -n 1 "$err_file" 2>/dev/null || true)
+    fi
+    rm -f "$err_file"
+fi
 TRIMMED_TEXT="$(printf '%s' "$TEXT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
 exec 200>&-
@@ -27,6 +45,9 @@ if [[ -n "$TRIMMED_TEXT" ]]; then
     PREVIEW="${TRIMMED_TEXT:0:100}"
     (( ${#TRIMMED_TEXT} > 100 )) && PREVIEW="${PREVIEW}..."
     notify-send --app-name "OCR" -t 5000 "Text copied" -i "ocrfeeder" "$PREVIEW" 2>/dev/null || true
+elif [[ -n "$OCR_ERR" ]]; then
+    play_sound dialog-warning
+    notify-send --app-name "OCR" -t 5000 "OCR failed" -i "dialog-error" "$OCR_ERR" 2>/dev/null || true
 else
     play_sound dialog-warning
     notify-send --app-name "OCR" -t 5000 "No text found" -i "dialog-warning" 2>/dev/null || true
