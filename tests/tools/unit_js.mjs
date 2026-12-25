@@ -374,6 +374,13 @@ test("SettingsModel formats, parses, clamps, steps, and describes settings entri
 	assert.equal(SettingsModel.stepped(num, 1), 0.6);
 	assert.equal(SettingsModel.stepped({ kind: "float", min: 0, max: 1, step: 0.5, value: 0.8 }, 1), 1);
 	assert.equal(SettingsModel.stepped({ kind: "bool", value: false }, 1), true);
+
+	const pct = { kind: "int", min: 0, max: 100, step: 3, unit: "%", value: 33 };
+	assert.equal(SettingsModel.display(pct), "33%");
+	assert.equal(SettingsModel.parse(pct, "50"), 50);
+	assert.equal(SettingsModel.parse(pct, "101"), undefined);
+	assert.equal(SettingsModel.stepped(pct, 1), 36);
+	assert.equal(SettingsModel.stepped({ ...pct, value: 1 }, -1), 0);
 });
 
 test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stops, magnetic snapping, and normalization", () => {

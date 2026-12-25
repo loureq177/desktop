@@ -484,6 +484,18 @@ Singleton {
 				isChanged: () => Prefs.changed("quickActions"),
 				reset: () => Prefs.reset("quickActions")
 			},
+			{
+				id: "nightlight:strength", source: "nightlight", key: "strength", name: "Warm light strength",
+				section: "desktop", sub: "Warm light", group: "Desktop › Warm light",
+				label: "Strength", icon: "moon", kind: "int", unit: "%",
+				// 100 K across 5500–2500 K is 3.33%: step 3 shifts exactly 100 K per keypress without stalling.
+				value: Modes.nightLightStrength, min: 0, max: 100, step: 3,
+				keywords: "warm night light strength kelvin temperature hyprsunset blue light",
+				desc: "Color temperature when on (" + Modes.nightLightKelvin + " K)",
+				apply: v => Modes.setNightLightKelvin(Modes.kelvinFor(v)),
+				isChanged: () => Modes.nightLightKelvin !== Modes.defaultNightLightKelvin,
+				reset: () => Modes.resetNightLightKelvin()
+			},
 			night("on", "Turns on at", "sunset", halfHours(16, 23), Modes.nightStart, Modes.defaultNightStart,
 				v => Modes.setSchedule(v, Modes.dayStart), () => Modes.setSchedule(Modes.defaultNightStart, Modes.dayStart)),
 			night("off", "Turns off at", "sunrise", halfHours(4, 10), Modes.dayStart, Modes.defaultDayStart,
@@ -770,6 +782,8 @@ Singleton {
 		}
 		if (uiEntries.some(e => changed(e)))
 			uiApply.run([Commands.bin + "apply-ui", "--reset-all"], { key: "*" });
+		if (Modes.nightLightKelvin !== Modes.defaultNightLightKelvin)
+			Modes.resetNightLightKelvin();
 		if (Modes.nightStart !== Modes.defaultNightStart || Modes.dayStart !== Modes.defaultDayStart)
 			Modes.setSchedule(Modes.defaultNightStart, Modes.defaultDayStart);
 		if (root.bedtime && root.bedtime.at !== root.bedtime.def)

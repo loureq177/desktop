@@ -230,7 +230,8 @@ Singleton {
 	readonly property int nightLightWeakest: 5500
 	readonly property int nightLightStrongest: 2500
 	readonly property int nightLightRampSec: 15
-	property int nightLightKelvin: 4500
+	readonly property int defaultNightLightKelvin: 4500
+	property int nightLightKelvin: defaultNightLightKelvin
 	property int nightLightCurrentKelvin: nightLightNeutral
 	readonly property int nightLightStrength: Math.round((nightLightWeakest - nightLightKelvin) / ((nightLightWeakest - nightLightStrongest) / 100))
 	// Canonical "HH:MM" schedule times (zero-padded); hyprsunset.conf.example's by default.
@@ -399,6 +400,17 @@ Singleton {
 		nightLightCurrentKelvin = kelvin;
 		sendNightLight("hyprctl hyprsunset temperature " + kelvin);
 		nightLightSave.restart();
+	}
+
+	function resetNightLightKelvin(): void {
+		if (nightLightKelvin === defaultNightLightKelvin)
+			return;
+		if (nightLight) {
+			setNightLightKelvin(defaultNightLightKelvin);
+		} else {
+			nightLightKelvin = defaultNightLightKelvin;
+			writeNightLightConfig();
+		}
 	}
 
 	function reloadIfNeutral(): void {
