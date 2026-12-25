@@ -539,6 +539,209 @@ EOF
     [[ "$output" == "LEN=0" ]] || fail "expected empty SLURP_ARGS fallback:" "$output"
 }
 
+@test "pick_region --freeze waits for hyprpicker layer, keeps it alive on success, and kills it on cancel or restart" {
+    need jq
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local state="$BATS_TEST_TMPDIR/state"
+    mkdir -p "$fakebin" "$rundir" "$state"
+
+    cat >"$fakebin/hyprpicker" <<'EOF'
+#!/usr/bin/env bash
+printf '%d\n' "$$" >>"$STATE_DIR/picker_pids"
+exec sleep 30
+EOF
+    cat >"$fakebin/hyprctl" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+layers)
+    n=0
+    [[ -f "$STATE_DIR/layer_polls" ]] && n=$(<"$STATE_DIR/layer_polls")
+    n=$((n + 1))
+    printf '%d\n' "$n" >"$STATE_DIR/layer_polls"
+    if ((n == 1)); then
+        echo '{"eDP-1":{"levels":{"3":[]}}}'
+    else
+        echo '{"eDP-1":{"levels":{"3":[{"namespace":"hyprpicker"}]}}}'
+    fi
+    ;;
+monitors | clients)
+    echo '[]'
+    ;;
+esac
+EOF
+    cat >"$fakebin/slurp" <<'EOF'
+#!/usr/bin/env bash
+n=0
+[[ -f "$STATE_DIR/slurp_runs" ]] && n=$(<"$STATE_DIR/slurp_runs")
+n=$((n + 1))
+printf '%d\n' "$n" >"$STATE_DIR/slurp_runs"
+printf '%s\n' "$(cat "$STATE_DIR/layer_polls" 2>/dev/null || echo 0)" >"$STATE_DIR/polls_before_slurp"
+case "${FAKE_SLURP_MODE:-ok}" in
+ok)
+    echo "10,20 100x200"
+    exit 0
+    ;;
+cancel)
+    exit 1
+    ;;
+restart)
+    if ((n == 1)); then
+        exec sleep 30
+    fi
+    echo "30,40 200x150"
+    exit 0
+    ;;
+esac
+EOF
+    chmod +x "$fakebin"/*
+
+    # 1. Success: waits until hyprpicker layer maps and leaves hyprpicker alive for grim.
+    run env PATH="$fakebin:$PATH" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" XDG_RUNTIME_DIR="$rundir" \
+        STATE_DIR="$state" FAKE_SLURP_MODE=ok \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/lib/dotfiles/capture.sh"
+            trap stop_picker EXIT
+            pick_region --freeze
+            pid="$HYPRPICKER_PID"
+            echo "GEOM=$GEOM"
+            echo "ALIVE=$(kill -0 "$pid" 2>/dev/null && echo yes || echo no)"
+            stop_picker
+            echo "AFTER_STOP=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)"
+            echo "CLEARED=${HYPRPICKER_PID:-empty}"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"GEOM=10,20 100x200"* ]] || fail "unexpected GEOM:" "$output"
+    [[ "$output" == *"ALIVE=yes"* ]] || fail "hyprpicker should remain alive after pick_region --freeze succeeds:" "$output"
+    [[ "$output" == *"AFTER_STOP=dead"* ]] || fail "stop_picker did not kill hyprpicker:" "$output"
+    [[ "$output" == *"CLEARED=empty"* ]] || fail "stop_picker did not clear HYPRPICKER_PID:" "$output"
+    [[ "$(<"$state/polls_before_slurp")" -ge 2 ]] || fail "slurp started before hyprpicker layer mapped"
+
+    # 2. Cancel: kills hyprpicker and returns 1.
+    rm -f "$state"/*
+    run env PATH="$fakebin:$PATH" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" XDG_RUNTIME_DIR="$rundir" \
+        STATE_DIR="$state" FAKE_SLURP_MODE=cancel \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/lib/dotfiles/capture.sh"
+            rc=0
+            pick_region --freeze || rc=$?
+            pid=$(tail -n 1 "$STATE_DIR/picker_pids")
+            echo "RC=$rc"
+            echo "PID_VAR=${HYPRPICKER_PID:-empty}"
+            echo "PROC=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"RC=1"* ]] || fail "expected rc=1 on cancel:" "$output"
+    [[ "$output" == *"PID_VAR=empty"* ]] || fail "HYPRPICKER_PID not cleared on cancel:" "$output"
+    [[ "$output" == *"PROC=dead"* ]] || fail "hyprpicker survived cancel:" "$output"
+
+    # 3. Layout restart: kills first hyprpicker before restarting, leaves second alive on pick.
+    rm -f "$state"/*
+    run env PATH="$fakebin:$PATH" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" XDG_RUNTIME_DIR="$rundir" \
+        STATE_DIR="$state" FAKE_SLURP_MODE=restart \
+        bash -c '
+            set -euo pipefail
+            source "$1/home/.local/lib/dotfiles/capture.sh"
+            trap stop_picker EXIT
+            _restart_on_layout() {
+                if [[ ! -f "$STATE_DIR/restarted" ]]; then
+                    : >"$STATE_DIR/restarted"
+                    sleep 0.05
+                    : >"$2"
+                    kill "$1" 2>/dev/null || true
+                fi
+            }
+            pick_region --freeze --windows
+            p1=$(sed -n "1p" "$STATE_DIR/picker_pids")
+            p2=$(sed -n "2p" "$STATE_DIR/picker_pids")
+            echo "GEOM=$GEOM"
+            echo "P1=$(kill -0 "$p1" 2>/dev/null && echo alive || echo dead)"
+            echo "P2=$(kill -0 "$p2" 2>/dev/null && echo alive || echo dead)"
+            echo "MATCH=$([[ "$HYPRPICKER_PID" == "$p2" ]] && echo yes || echo no)"
+        ' _ "$REPO"
+    assert_status 0
+    [[ "$output" == *"GEOM=30,40 200x150"* ]] || fail "unexpected GEOM after restart:" "$output"
+    [[ "$output" == *"P1=dead"* ]] || fail "first hyprpicker survived layout restart:" "$output"
+    [[ "$output" == *"P2=alive"* ]] || fail "second hyprpicker should stay alive on success:" "$output"
+    [[ "$output" == *"MATCH=yes"* ]] || fail "HYPRPICKER_PID did not track restarted hyprpicker:" "$output"
+}
+
+@test "screenshot region and ocr capture while frozen and unfreeze immediately after grim" {
+    need jq
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local log="$BATS_TEST_TMPDIR/events.log"
+    local clip="$BATS_TEST_TMPDIR/clip.out"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+
+    cat >"$fakebin/hyprpicker" <<'EOF'
+#!/usr/bin/env bash
+printf '%d\n' "$$" >"$XDG_RUNTIME_DIR/test_picker.pid"
+exec sleep 30
+EOF
+    cat >"$fakebin/hyprctl" <<'EOF'
+#!/usr/bin/env bash
+case "$1" in
+layers) echo '{"eDP-1":{"levels":{"3":[{"namespace":"hyprpicker"}]}}}' ;;
+*) echo '[]' ;;
+esac
+EOF
+    cat >"$fakebin/slurp" <<'EOF'
+#!/usr/bin/env bash
+echo "10,20 100x200"
+EOF
+    cat >"$fakebin/grim" <<'EOF'
+#!/usr/bin/env bash
+pid=$(<"$XDG_RUNTIME_DIR/test_picker.pid")
+state=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)
+printf 'grim:%s\n' "$state" >>"$EVENT_LOG"
+out="${@: -1}"
+printf 'PNG' >"$out"
+EOF
+    cat >"$fakebin/tesseract" <<'EOF'
+#!/usr/bin/env bash
+pid=$(<"$XDG_RUNTIME_DIR/test_picker.pid")
+state=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)
+printf 'tesseract:%s\n' "$state" >>"$EVENT_LOG"
+echo "hello frozen world"
+EOF
+    cat >"$fakebin/wl-copy" <<'EOF'
+#!/usr/bin/env bash
+cat >"$CLIP_OUT"
+EOF
+    cat >"$fakebin/notify-send" <<'EOF'
+#!/usr/bin/env bash
+pid=$(<"$XDG_RUNTIME_DIR/test_picker.pid")
+state=$(kill -0 "$pid" 2>/dev/null && echo alive || echo dead)
+printf 'notify:%s\n' "$state" >>"$EVENT_LOG"
+EOF
+    cat >"$fakebin/canberra-gtk-play" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+    chmod +x "$fakebin"/*
+
+    : >"$log"
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" \
+        XDG_RUNTIME_DIR="$rundir" EVENT_LOG="$log" CLIP_OUT="$clip" \
+        "$REPO/home/.local/bin/screenshot" region
+    assert_status 0
+    [[ "$(cat "$log")" == $'grim:alive\nnotify:dead' ]] || fail "screenshot did not keep freeze across grim and release before notify:" "$(cat "$log")"
+
+    : >"$log"
+    : >"$clip"
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" \
+        XDG_RUNTIME_DIR="$rundir" EVENT_LOG="$log" CLIP_OUT="$clip" \
+        "$REPO/home/.local/bin/ocr"
+    assert_status 0
+    [[ "$(cat "$log")" == $'grim:alive\ntesseract:dead\nnotify:dead' ]] || fail "ocr did not keep freeze across grim and release before tesseract:" "$(cat "$log")"
+    [[ "$(cat "$clip")" == "hello frozen world" ]] || fail "ocr did not copy recognized text:" "$(cat "$clip")"
+}
+
 @test "timer stop closes notification even when unit deletes RING on SIGTERM" {
     local fakebin="$BATS_TEST_TMPDIR/bin"
     local rundir="$BATS_TEST_TMPDIR/run"

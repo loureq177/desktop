@@ -19,11 +19,56 @@ single_instance() {
 
 HYPRPICKER_PID=""
 _PICK_TMP=""
+_kill_picker() {
+    if [[ -n "$HYPRPICKER_PID" ]]; then
+        kill "$HYPRPICKER_PID" 2>/dev/null || true
+        wait "$HYPRPICKER_PID" 2>/dev/null || true
+        HYPRPICKER_PID=""
+    fi
+}
+
 stop_picker() {
-    [[ -z "$HYPRPICKER_PID" ]] || kill "$HYPRPICKER_PID" 2>/dev/null || true
-    HYPRPICKER_PID=""
+    _kill_picker
     [[ -z "$_PICK_TMP" ]] || rm -f -- "$_PICK_TMP" "$_PICK_TMP.moved"
     _PICK_TMP=""
+}
+
+# Freeze the screen with hyprpicker and wait until its layer surface maps on
+# every output so slurp opens on top of the frozen frame.
+_start_picker() {
+    local layers state i
+    hyprpicker -r -z >/dev/null 2>&1 200>&- &
+    HYPRPICKER_PID=$!
+
+    if ! command -v hyprctl >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
+        sleep 0.2
+        kill -0 "$HYPRPICKER_PID" 2>/dev/null || HYPRPICKER_PID=""
+        return 0
+    fi
+
+    for ((i = 0; i < 30; i++)); do
+        if ! kill -0 "$HYPRPICKER_PID" 2>/dev/null; then
+            HYPRPICKER_PID=""
+            return 0
+        fi
+        layers=$(timeout 1 hyprctl layers -j 2>/dev/null) || layers=""
+        state=$(jq -r '
+            if type != "object" or length == 0 then "fallback"
+            elif [.[] | any(.levels[]?[]?; .namespace == "hyprpicker")] | all then "ready"
+            else "wait"
+            end
+        ' <<<"$layers" 2>/dev/null) || state="fallback"
+        case "$state" in
+        ready) return 0 ;;
+        wait) sleep 0.03 ;;
+        *)
+            sleep 0.2
+            kill -0 "$HYPRPICKER_PID" 2>/dev/null || HYPRPICKER_PID=""
+            return 0
+            ;;
+        esac
+    done
+    kill -0 "$HYPRPICKER_PID" 2>/dev/null || HYPRPICKER_PID=""
 }
 
 # Visible windows as slurp rects, skipping those hidden behind a fullscreen one.
@@ -70,8 +115,9 @@ _restart_on_layout() {
 }
 
 # pick_region [--freeze] [--windows] [--outputs]: an area from slurp into $GEOM;
-# returns 1 when cancelled. slurp starts again, with the windows where they are now,
-# when they move under it.
+# returns 1 when cancelled. With --freeze, leaves hyprpicker running on success so
+# callers capture the frozen frame (call stop_picker after grim). slurp starts again,
+# with the windows where they are now, when they move under it.
 # shellcheck disable=SC2034  # GEOM is read by the sourcing script
 pick_region() {
     local arg freeze=false windows=false outputs=false rects mons out slurp watch="" rc
@@ -93,9 +139,7 @@ pick_region() {
         fi
         rects="$(sed '/^$/d' <<<"$rects")"
         if $freeze; then
-            hyprpicker -r -z 200>&- &
-            HYPRPICKER_PID=$!
-            sleep 0.2
+            _start_picker
         fi
         if [[ -n "$rects" ]]; then
             slurp "${SLURP_ARGS[@]}" <<<"$rects" >"$out" 200>&- &
@@ -113,19 +157,28 @@ pick_region() {
             pkill -P "$watch" 2>/dev/null || true
             kill "$watch" 2>/dev/null || true
             wait "$watch" 2>/dev/null || true
+            watch=""
         fi
-        [[ -z "$HYPRPICKER_PID" ]] || { kill "$HYPRPICKER_PID" 2>/dev/null || true; HYPRPICKER_PID=""; }
-        [[ -e "$out.moved" ]] || break
-        rm -f -- "$out.moved"
-        # A slurp done just before the kill keeps its pick.
-        ((rc == 143)) || break
-        # The frozen frame waits for the workspace's slide (look.lua) to end.
-        ! $freeze || sleep 0.45
+        if [[ -e "$out.moved" ]]; then
+            rm -f -- "$out.moved"
+            # A slurp done just before the kill keeps its pick.
+            if ((rc == 143)); then
+                _kill_picker
+                # The frozen frame waits for the workspace's slide (look.lua) to end.
+                ! $freeze || sleep 0.45
+                continue
+            fi
+        fi
+        break
     done
     GEOM=$(<"$out")
     rm -f -- "$out" "$out.moved"
     _PICK_TMP=""
-    ((rc == 0))
+    if ((rc != 0)); then
+        _kill_picker
+        return 1
+    fi
+    return 0
 }
 
 is_click() { [[ -z "$1" || "$1" =~ [[:space:]]1x1$ ]]; }

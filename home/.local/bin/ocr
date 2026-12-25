@@ -10,14 +10,27 @@ fi
 source "$HOME/.local/lib/dotfiles/capture.sh"
 single_instance ocr_slurp
 
-trap stop_picker EXIT
+IMG=""
+cleanup() {
+    stop_picker
+    [[ -z "$IMG" ]] || rm -f -- "$IMG"
+}
+trap cleanup EXIT
 trap 'exit 143' INT TERM
 
 pick_region --freeze || exit 0
 is_click "$GEOM" && exit 0
 
+IMG=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ocr.XXXXXX.png")
+grim_ok=true
+timeout 5 grim -l 1 -g "$GEOM" "$IMG" 2>/dev/null || grim_ok=false
+stop_picker
+
 OCR_LANG="${OCR_LANG:-eng}"
-TEXT=$(timeout 5 grim -g "$GEOM" - | tesseract stdin stdout -l "$OCR_LANG" -c preserve_interword_spaces=1 2>/dev/null || true)
+TEXT=""
+if $grim_ok; then
+    TEXT=$(tesseract "$IMG" stdout -l "$OCR_LANG" -c preserve_interword_spaces=1 2>/dev/null || true)
+fi
 TRIMMED_TEXT="$(printf '%s' "$TEXT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
 exec 200>&-
