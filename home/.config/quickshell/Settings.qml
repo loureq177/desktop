@@ -42,6 +42,7 @@ Singleton {
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
 		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and debug mode", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Debug"] },
 		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
+		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps", desc: "Special workspace apps and SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
@@ -157,6 +158,7 @@ Singleton {
 		if (!bedtimeGet.running)
 			bedtimeGet.running = true;
 		defaultAppsGet.run([Commands.bin + "default-apps", "dump"]);
+		refreshQuickApps();
 	}
 
 	Component.onCompleted: refresh()
@@ -554,6 +556,104 @@ Singleton {
 		}
 	}))
 
+	property var quickAppsData: ({ specials: [], available: [], freeKeys: [] })
+
+	function refreshQuickApps(): void {
+		quickAppsDump.run([Commands.bin + "apply-apps", "--dump"]);
+	}
+
+	function setQuickAppKey(name: string, key: string): void {
+		root.quickAppsData = M.quickAppWithKey(root.quickAppsData, name, key);
+		quickAppsApply.run([Commands.bin + "apply-apps", "--set-key", name, key], { key: "key:" + name });
+	}
+
+	function setQuickAppApp(name: string, appName: string): void {
+		var cur = (root.quickAppsData.specials ?? []).find(s => s.name === name);
+		if (cur && cur.app === appName)
+			return;
+		root.quickAppsData = Object.assign({}, root.quickAppsData, {
+			specials: (root.quickAppsData.specials ?? []).map(s => s.name === name ? Object.assign({}, s, { app: appName }) : s)
+		});
+		quickAppsApply.run([Commands.bin + "apply-apps", "--set-app", name, appName], { key: "app:" + name });
+	}
+
+	function addQuickApp(catId: string, appName: string): void {
+		var argv = [Commands.bin + "apply-apps", "--add-special", catId];
+		if (appName)
+			argv.push("--app", appName);
+		quickAppsApply.run(argv, { key: "add:" + catId });
+	}
+
+	function removeQuickApp(name: string): void {
+		root.quickAppsData = M.quickAppWithout(root.quickAppsData, name);
+		quickAppsApply.run([Commands.bin + "apply-apps", "--remove-special", name], { key: "rm:" + name });
+	}
+
+	readonly property var quickAppEntries: {
+		var specials = quickAppsData.specials ?? [];
+		var available = quickAppsData.available ?? [];
+		var freeKeys = quickAppsData.freeKeys ?? [];
+		var configured = specials.map(s => {
+			var keys = s.fixed ? [] : M.quickAppKeys(s.key, freeKeys);
+			var keyChoices = keys.map(k => ({ label: "SUPER+SHIFT+" + k, value: k, matchKey: k }));
+			var appChoices = !s.fixed && Array.isArray(s.apps) && s.apps.length > 1
+				? s.apps.map(a => ({ label: a, value: "app:" + a, active: a === s.app, heading: "App" }))
+				: [];
+			return {
+				id: "quickapp:" + s.name,
+				source: "quickapp",
+				name: s.name,
+				section: "quickapps",
+				sub: "Configured",
+				group: "Quick Apps › Configured",
+				label: s.title,
+				desc: s.fixed ? s.app + " · fixed" : s.app + " · Delete to remove",
+				keywords: "quick app special workspace shortcut " + s.name + " " + s.app.toLowerCase() + " " + s.key.toLowerCase(),
+				icon: s.icon || "app-window",
+				kind: "enum",
+				stepless: !!s.fixed,
+				readOnly: !!s.fixed,
+				value: s.key,
+				valueText: s.fixed ? "SUPER+SHIFT+" + s.key : undefined,
+				choices: s.fixed ? null : keyChoices,
+				extraChoices: appChoices,
+				remove: s.fixed ? null : () => root.removeQuickApp(s.name),
+				apply: v => {
+					var val = String(v);
+					if (val.startsWith("app:"))
+						root.setQuickAppApp(s.name, val.slice(4));
+					else
+						root.setQuickAppKey(s.name, val);
+				}
+			};
+		});
+		var addable = available.map(c => {
+			var apps = Array.isArray(c.apps) ? c.apps : [];
+			var singleApp = apps.length <= 1;
+			return {
+				id: "quickapp:add:" + c.id,
+				source: "quickapp",
+				name: "add " + c.id,
+				section: "quickapps",
+				sub: "Add",
+				group: "Quick Apps › Add",
+				label: "Add " + c.title,
+				desc: apps.join(", ") + (c.key ? " · SUPER+SHIFT+" + c.key : ""),
+				keywords: "add quick app special workspace preset catalog " + c.id + " " + apps.join(" ").toLowerCase(),
+				icon: c.icon || "app-window",
+				kind: "enum",
+				stepless: true,
+				value: "",
+				valueText: singleApp ? "Add" : apps.length + " apps",
+				choices: singleApp ? null : apps.map(a => ({ label: a, value: a })),
+				directAdd: singleApp,
+				directValue: apps[0] ?? c.id,
+				apply: v => root.addQuickApp(c.id, singleApp ? (apps[0] ?? "") : String(v))
+			};
+		});
+		return configured.concat(addable);
+	}
+
 	property bool powerProfilesAvailable: false
 	readonly property string powerProfile: !powerProfilesAvailable ? ""
 		: PowerProfiles.profile === PowerProfile.PowerSaver ? "power-saver"
@@ -693,7 +793,7 @@ Singleton {
 		}];
 	}
 
-	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, defaultAppEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
+	readonly property var entries: displayEntries.concat(brightnessEntry, wallpaperEntries, uiEntries, appFontSizeEntry, defaultAppEntries, quickAppEntries, prefEntries, desktopEntries, idleEntries, hyprEntries)
 
 	function inputText(e: var): string { return M.inputText(e); }
 	function range(e: var): string { return M.range(e); }
@@ -819,6 +919,39 @@ Singleton {
 				root.lastError = (err || out).trim() || "Could not update default app";
 		}
 		onSettled: defaultAppsGet.run([Commands.bin + "default-apps", "dump"])
+	}
+
+	CommandRunner {
+		id: quickAppsDump
+		mode: "replace"
+		onFinished: (code, out) => {
+			if (code !== 0 || out.trim() === "")
+				return;
+			try {
+				var parsed = JSON.parse(out);
+				if (parsed && Array.isArray(parsed.specials))
+					root.quickAppsData = parsed;
+			} catch (e) {
+				root.lastError = "apply-apps: " + e;
+			}
+		}
+	}
+
+	CommandRunner {
+		id: quickAppsApply
+		mode: "latest"
+		onFinished: (code, out, err) => {
+			if (code !== 0)
+				root.lastError = (err || out).trim().split("\n").pop() || "Could not update quick apps";
+		}
+		onSettled: root.refreshQuickApps()
+	}
+
+	Connections {
+		target: Prefs
+		function onSpecialsChanged() {
+			root.refreshQuickApps();
+		}
 	}
 
 	Process {

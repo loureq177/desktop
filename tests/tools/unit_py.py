@@ -501,6 +501,137 @@ class TestApplyApps(unittest.TestCase):
             else:
                 os.environ["XDG_DATA_HOME"] = old_data
 
+    def run_apply_apps(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(BIN_DIR / "apply-apps"), *args],
+            env={**os.environ, "XDG_CONFIG_HOME": str(self.cfg)},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_cli_add_rebind_switch_app_and_remove_preserves_browser_and_custom_specials(self):
+        # Seed apps.toml with a non-default browser and a custom hand-written special.
+        self.apps.save(
+            {
+                "browser": "firefox",
+                "special": [
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com", "icon": "googlecalendar"},
+                    {"name": "scratch", "key": "Z", "title": "Scratch", "app": "MyTool", "exec": "mytool", "class": "MyTool", "icon": "terminal"},
+                ],
+            }
+        )
+
+        # --dump reports configured specials (including fixed activity), free keys, and unadded catalog presets.
+        r_dump = self.run_apply_apps("--dump")
+        self.assertEqual(r_dump.returncode, 0, r_dump.stderr)
+        dump = json.loads(r_dump.stdout)
+        self.assertEqual(dump["browser"], "firefox")
+        by_name = {s["name"]: s for s in dump["specials"]}
+        self.assertEqual(by_name["calendar"]["key"], "C")
+        self.assertFalse(by_name["calendar"]["fixed"])
+        self.assertTrue(by_name["activity"]["fixed"])
+        self.assertNotIn("C", dump["freeKeys"])
+        self.assertNotIn("Z", dump["freeKeys"])
+        self.assertNotIn("R", dump["freeKeys"])  # fixed activity key
+        self.assertNotIn("B", dump["freeKeys"])  # reserved browser key
+        avail_ids = {c["id"] for c in dump["available"]}
+        self.assertIn("tasks", avail_ids)
+        self.assertNotIn("calendar", avail_ids)
+        self.assertNotIn("activity", avail_ids)
+
+        # --add-special adds a catalog preset with explicit app and default free key.
+        r_add = self.run_apply_apps("--no-reload", "--add-special", "tasks", "--app", "Linear")
+        self.assertEqual(r_add.returncode, 0, r_add.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            toml_after_add = tomllib.load(f)
+        self.assertEqual(toml_after_add["browser"], "firefox")
+        names_after_add = {s["name"]: s for s in toml_after_add["special"]}
+        self.assertEqual(names_after_add["tasks"]["app"], "Linear")
+        self.assertEqual(names_after_add["tasks"]["key"], "T")
+        self.assertEqual(names_after_add["scratch"]["exec"], "mytool")
+
+        # --set-key rebinds lowercase input to uppercase and re-renders apps.lua + apps.json.
+        r_key = self.run_apply_apps("--no-reload", "--set-key", "tasks", "u")
+        self.assertEqual(r_key.returncode, 0, r_key.stderr)
+        apps_json = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
+        json_by_name = {s["name"]: s for s in apps_json["specials"]}
+        self.assertEqual(json_by_name["tasks"]["key"], "U")
+        apps_lua = (self.cfg / "apps/apps.lua").read_text(encoding="utf-8")
+        self.assertIn('key = "U"', apps_lua)
+        if shutil.which("luac"):
+            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True).returncode, 0)
+
+        # --set-app switches a category's app while keeping its custom key.
+        r_app = self.run_apply_apps("--no-reload", "--set-app", "tasks", "Todoist")
+        self.assertEqual(r_app.returncode, 0, r_app.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            toml_after_app = tomllib.load(f)
+        tasks_entry = next(s for s in toml_after_app["special"] if s["name"] == "tasks")
+        self.assertEqual(tasks_entry["app"], "Todoist")
+        self.assertEqual(tasks_entry["key"], "U")
+
+        # --remove-special drops only the target while preserving browser and remaining specials.
+        r_rm = self.run_apply_apps("--no-reload", "--remove-special", "tasks")
+        self.assertEqual(r_rm.returncode, 0, r_rm.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            toml_after_rm = tomllib.load(f)
+        self.assertEqual(toml_after_rm["browser"], "firefox")
+        self.assertEqual([s["name"] for s in toml_after_rm["special"]], ["calendar", "scratch"])
+        apps_json_after_rm = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
+        self.assertNotIn("tasks", {s["name"] for s in apps_json_after_rm["specials"]})
+
+    def test_cli_validation_rejects_duplicate_reserved_fixed_and_unknown_inputs(self):
+        self.apps.save(
+            {
+                "browser": "ardia",
+                "special": [
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com"},
+                    {"name": "mail", "key": "E", "title": "Mail", "app": "Gmail", "url": "https://mail.google.com"},
+                ],
+            }
+        )
+        orig_toml = (self.cfg / "apps/apps.toml").read_text(encoding="utf-8")
+
+        for bad_args in (
+            ("--no-reload", "--set-key", "calendar", "E"),       # duplicate key
+            ("--no-reload", "--set-key", "calendar", "B"),       # reserved key
+            ("--no-reload", "--set-key", "calendar", "R"),       # fixed category key
+            ("--no-reload", "--set-key", "calendar", "1"),       # non-letter
+            ("--no-reload", "--set-key", "activity", "T"),       # fixed special
+            ("--no-reload", "--set-key", "missing", "T"),        # unknown special
+            ("--no-reload", "--add-special", "calendar"),        # duplicate name
+            ("--no-reload", "--add-special", "activity"),        # fixed category
+            ("--no-reload", "--add-special", "nonexistent"),     # unknown category
+            ("--no-reload", "--add-special", "tasks", "--key", "C"),  # duplicate explicit key
+            ("--no-reload", "--add-special", "tasks", "--app", "NoSuchApp"),
+            ("--no-reload", "--remove-special", "activity"),     # fixed special
+            ("--no-reload", "--remove-special", "nonexistent"),  # unknown special
+            ("--no-reload", "--app", "Linear"),                  # --app without --add-special
+        ):
+            r = self.run_apply_apps(*bad_args)
+            self.assertNotEqual(r.returncode, 0, f"expected failure for {bad_args}")
+            self.assertEqual((self.cfg / "apps/apps.toml").read_text(encoding="utf-8"), orig_toml)
+
+    def test_add_special_falls_back_to_free_key_when_catalog_default_taken_and_writes_atomically(self):
+        # Occupy Tasks' default key "T" with calendar, and symlink apps.toml to verify symlink replacement.
+        repo_target = self.tmp / "orig_apps.toml"
+        repo_target.write_text(
+            'browser = "ardia"\n\n[[special]]\nname = "calendar"\nkey = "T"\ntitle = "Calendar"\napp = "Google Calendar"\nurl = "https://calendar.google.com"\n',
+            encoding="utf-8",
+        )
+        orig = repo_target.read_text(encoding="utf-8")
+        (self.cfg / "apps/apps.toml").symlink_to(repo_target)
+
+        r = self.run_apply_apps("--no-reload", "--add-special", "tasks")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.cfg / "apps/apps.toml").is_symlink())
+        self.assertEqual(repo_target.read_text(encoding="utf-8"), orig)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            parsed = tomllib.load(f)
+        tasks_entry = next(s for s in parsed["special"] if s["name"] == "tasks")
+        self.assertNotEqual(tasks_entry["key"], "T")
+        self.assertRegex(tasks_entry["key"], r"^[A-Z]$")
+
 
 class TestBtAgent(unittest.TestCase):
     def test_rejects_pairing_when_adapter_not_pairable_and_locks_adapter(self):

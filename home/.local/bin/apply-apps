@@ -3,12 +3,18 @@
 # Hyprland (apps.lua), the shell (apps.json) and xdg-open (hyprland-mimeapps.list).
 #
 # Usage:
-#   apply-apps              render apps.toml (writes the standard set when missing)
-#   apply-apps --defaults   write the standard set, then render
-#   apply-apps --packages   what the choices need, as "pacman|flatpak|pkgbuild NAME" lines
-#   apply-apps --offered    the same of everything the catalog offers
-#   --no-reload             leave the running Hyprland alone
+#   apply-apps                         render apps.toml (writes the standard set when missing)
+#   apply-apps --defaults              write the standard set, then render
+#   apply-apps --dump                  print quick apps, free keys, and catalog offers as JSON
+#   apply-apps --set-key NAME KEY      rebind a special workspace to an unused letter A-Z
+#   apply-apps --set-app NAME APP      switch a catalog special workspace to another app
+#   apply-apps --add-special ID        add a catalog preset (optional: --app APP --key KEY)
+#   apply-apps --remove-special NAME   remove a non-fixed special workspace
+#   apply-apps --packages              what the choices need, as "pacman|flatpak|pkgbuild NAME" lines
+#   apply-apps --offered               the same of everything the catalog offers
+#   --no-reload                        leave the running Hyprland alone
 
+import argparse
 import configparser
 import json
 import os
@@ -93,6 +99,14 @@ def toml_value(v):
     return json.dumps(v, ensure_ascii=False)
 
 
+def atomic_write(path, content, *, follow_symlink=True):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    target = path.resolve() if follow_symlink and path.is_symlink() else path
+    tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, target)
+
+
 def save(choices):
     lines = [
         "# Your browser and special workspaces (SUPER + SHIFT + key).",
@@ -102,9 +116,145 @@ def save(choices):
     ]
     for item in choices.get("special", []):
         lines += ["", "[[special]]"] + [f"{k} = {toml_value(v)}" for k, v in item.items()]
-    APPS_DIR.mkdir(parents=True, exist_ok=True)
-    CHOICES.write_text("\n".join(lines) + "\n")
+    atomic_write(CHOICES, "\n".join(lines) + "\n", follow_symlink=False)
     print(f"  {_GREEN}✓{_RESET} Saved: {CHOICES}")
+
+
+def fixed_ids(catalog):
+    return {c["id"] for c in catalog["category"] if c.get("fixed")}
+
+
+def category_by_id(catalog, cat_id):
+    return next((c for c in catalog["category"] if c["id"] == cat_id), None)
+
+
+def free_keys(catalog, choices):
+    used = set(catalog["reserved"]) | {
+        str(s.get("key", "")).upper() for s in with_fixed(catalog, choices).get("special", [])
+    }
+    return [ch for ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if ch not in used]
+
+
+def validate_key(catalog, choices, key, *, ignore_name=None):
+    norm = str(key).strip().upper()
+    if not re.fullmatch(r"[A-Z]", norm):
+        raise ValueError(f"Key must be a single letter A-Z, got {key!r}")
+    if norm in catalog["reserved"]:
+        raise ValueError(f"Key {norm} is reserved")
+    for item in with_fixed(catalog, choices).get("special", []):
+        if item["name"] != ignore_name and str(item.get("key", "")).upper() == norm:
+            raise ValueError(f"Key {norm} is already used by {item['title']}")
+    return norm
+
+
+def set_special_key(catalog, choices, name, key):
+    if name in fixed_ids(catalog):
+        raise ValueError(f"{name!r} is a fixed quick app and cannot be rebound")
+    specials = list(choices.get("special", []))
+    idx = next((i for i, s in enumerate(specials) if s["name"] == name), None)
+    if idx is None:
+        raise ValueError(f"Unknown quick app {name!r}")
+    norm = validate_key(catalog, choices, key, ignore_name=name)
+    specials[idx] = {**specials[idx], "key": norm}
+    return {**choices, "special": specials}
+
+
+def set_special_app(catalog, choices, name, app_name):
+    if name in fixed_ids(catalog):
+        raise ValueError(f"{name!r} is a fixed quick app and cannot be changed")
+    specials = list(choices.get("special", []))
+    idx = next((i for i, s in enumerate(specials) if s["name"] == name), None)
+    if idx is None:
+        raise ValueError(f"Unknown quick app {name!r}")
+    cat = category_by_id(catalog, name)
+    if cat is None:
+        raise ValueError(f"{name!r} is not a catalog category")
+    app = next((a for a in cat["apps"] if a["name"] == app_name), None)
+    if app is None:
+        raise ValueError(f"Unknown app {app_name!r} for {name!r}")
+    specials[idx] = special(cat, app, specials[idx]["key"])
+    return {**choices, "special": specials}
+
+
+def add_special(catalog, choices, cat_id, app_name=None, key=None):
+    cat = category_by_id(catalog, cat_id)
+    if cat is None:
+        raise ValueError(f"Unknown catalog quick app {cat_id!r}")
+    if cat.get("fixed"):
+        raise ValueError(f"{cat_id!r} is always enabled")
+    specials = list(choices.get("special", []))
+    if any(s["name"] == cat_id for s in specials):
+        raise ValueError(f"Quick app {cat_id!r} is already configured")
+    if app_name is None:
+        app = cat["apps"][0]
+    else:
+        app = next((a for a in cat["apps"] if a["name"] == app_name), None)
+        if app is None:
+            raise ValueError(f"Unknown app {app_name!r} for {cat_id!r}")
+    if key is not None:
+        chosen_key = validate_key(catalog, choices, key)
+    else:
+        avail = free_keys(catalog, choices)
+        if cat["key"] in avail:
+            chosen_key = cat["key"]
+        elif avail:
+            chosen_key = avail[0]
+        else:
+            raise ValueError("No free shortcut keys available")
+    return {**choices, "special": [*specials, special(cat, app, chosen_key)]}
+
+
+def remove_special(catalog, choices, name):
+    if name in fixed_ids(catalog):
+        raise ValueError(f"{name!r} is a fixed quick app and cannot be removed")
+    specials = list(choices.get("special", []))
+    kept = [s for s in specials if s["name"] != name]
+    if len(kept) == len(specials):
+        raise ValueError(f"Unknown quick app {name!r}")
+    return {**choices, "special": kept}
+
+
+def dump_state(catalog, choices):
+    full = with_fixed(catalog, choices)
+    fixed = fixed_ids(catalog)
+    cats = {c["id"]: c for c in catalog["category"]}
+    avail_keys = free_keys(catalog, choices)
+    configured_names = {s["name"] for s in full.get("special", [])}
+    specials_out = []
+    for item in full.get("special", []):
+        cat = cats.get(item["name"])
+        specials_out.append(
+            {
+                "name": item["name"],
+                "title": item["title"],
+                "app": item["app"],
+                "key": str(item.get("key", "")).upper(),
+                "icon": item.get("icon") or (cat.get("icon", "") if cat else ""),
+                "fixed": item["name"] in fixed,
+                "apps": [a["name"] for a in cat["apps"]] if cat else [],
+            }
+        )
+    available_out = []
+    for cat in catalog["category"]:
+        if cat["id"] in configured_names or cat.get("fixed"):
+            continue
+        suggested_key = cat["key"] if cat["key"] in avail_keys else (avail_keys[0] if avail_keys else "")
+        available_out.append(
+            {
+                "id": cat["id"],
+                "title": cat["title"],
+                "key": suggested_key,
+                "icon": cat.get("icon", ""),
+                "apps": [a["name"] for a in cat["apps"]],
+            }
+        )
+    return {
+        "browser": full["browser"],
+        "reserved": sorted(set(catalog["reserved"])),
+        "freeKeys": avail_keys,
+        "specials": specials_out,
+        "available": available_out,
+    }
 
 
 def regex_literal(text):
@@ -188,6 +338,7 @@ def hypr_special(s, browser):
 def shell_special(s, exe):
     out = {
         "name": s["name"],
+        "key": s["key"],
         "app": s["app"],
         "title": s["title"],
         "desc": s.get("desc", "Web app" if "url" in s else s["title"]),
@@ -242,11 +393,7 @@ def render(catalog, choices):
         (APPS_DIR / "apps.json", json.dumps(shell, indent=4, ensure_ascii=False) + "\n"),
         (CONFIG_DIR / "hyprland-mimeapps.list", mime),
     ):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        target = path.resolve() if path.is_symlink() else path
-        tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
-        tmp.write_text(content)
-        os.replace(tmp, target)
+        atomic_write(path, content)
         print(f"  {_GREEN}✓{_RESET} Generated: {path}")
 
 
@@ -310,30 +457,82 @@ def swap(catalog, choices, before):
         print(f"  {_DIM}{len(left)} old window(s) asked to stay open: close them by hand{_RESET}")
 
 
+def print_usage():
+    lines = Path(__file__).read_text(encoding="utf-8").splitlines()[1:]
+    print("\n".join(line[2:] for line in lines[: lines.index("")]))
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(add_help=False, prog="apply-apps")
+    parser.add_argument("-h", "--help", action="store_true")
+    parser.add_argument("--no-reload", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--defaults", action="store_true")
+    group.add_argument("--dump", action="store_true")
+    group.add_argument("--packages", action="store_true")
+    group.add_argument("--offered", action="store_true")
+    group.add_argument("--set-key", nargs=2, metavar=("NAME", "KEY"))
+    group.add_argument("--set-app", nargs=2, metavar=("NAME", "APP"))
+    group.add_argument("--add-special", metavar="ID")
+    group.add_argument("--remove-special", metavar="NAME")
+    parser.add_argument("--app", dest="add_app")
+    parser.add_argument("--key", dest="add_key")
+    ns = parser.parse_args(argv)
+    if (ns.add_app is not None or ns.add_key is not None) and ns.add_special is None:
+        parser.error("--app and --key require --add-special")
+    return ns
+
+
 def main():
-    args = set(sys.argv[1:])
-    unknown = args - {"--defaults", "--packages", "--offered", "--no-reload", "-h", "--help"}
-    if unknown or args & {"-h", "--help"}:
-        lines = Path(__file__).read_text().splitlines()[1:]
-        print("\n".join(line[2:] for line in lines[: lines.index("")]))
-        sys.exit(2 if unknown else 0)
+    if any(a in ("-h", "--help") for a in sys.argv[1:]):
+        print_usage()
+        return
+    ns = parse_args(sys.argv[1:])
 
     catalog = load_catalog()
-    if "--offered" in args:
+    if ns.offered:
         packages(offered(catalog))
         return
-    if "--defaults" in args or not CHOICES.exists():
-        save({"browser": catalog["browsers"][0]["id"], "special": standard(catalog)})
-    choices = load_choices(catalog)
+    if ns.dump:
+        print(json.dumps(dump_state(catalog, load_choices(catalog))))
+        return
 
-    if "--packages" in args:
+    mutated = False
+    if ns.defaults:
+        choices = {"browser": catalog["browsers"][0]["id"], "special": standard(catalog)}
+        mutated = True
+    else:
+        choices = load_choices(catalog)
+        if not CHOICES.exists() and not ns.packages:
+            mutated = True
+
+    if ns.packages:
         packages(needed(catalog, with_fixed(catalog, choices)))
         return
+
+    try:
+        if ns.set_key:
+            choices = set_special_key(catalog, choices, ns.set_key[0], ns.set_key[1])
+            mutated = True
+        elif ns.set_app:
+            choices = set_special_app(catalog, choices, ns.set_app[0], ns.set_app[1])
+            mutated = True
+        elif ns.add_special:
+            choices = add_special(catalog, choices, ns.add_special, app_name=ns.add_app, key=ns.add_key)
+            mutated = True
+        elif ns.remove_special:
+            choices = remove_special(catalog, choices, ns.remove_special)
+            mutated = True
+    except ValueError as exc:
+        sys.exit(f"apply-apps: {exc}")
+
+    if mutated:
+        save(choices)
     choices = with_fixed(catalog, choices)
 
     before = rendered_exes()
     render(catalog, choices)
-    if "--no-reload" not in args and subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
+    if not ns.no_reload and subprocess.run(["pgrep", "-x", "Hyprland"], capture_output=True).returncode == 0:
         subprocess.run(["hyprctl", "reload"], capture_output=True)
         print(f"  {_GREEN}✓{_RESET} Hyprland reloaded")
         swap(catalog, choices, before)

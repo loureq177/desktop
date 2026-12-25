@@ -1,4 +1,5 @@
 import "../.."
+import "../../widgets"
 import "../../Search.js" as Search
 import QtQuick
 
@@ -123,6 +124,7 @@ LauncherPane {
 	// settings" may have come or gone meanwhile.
 	function openSection(key: string): void {
 		var from = section;
+		removal.reset();
 		section = key;
 		pane.queryRequested("");
 		Qt.callLater(() => list.currentIndex = key !== "" ? 0 : Math.max(0, list.items.findIndex(r => r.pageKey === from)));
@@ -143,6 +145,19 @@ LauncherPane {
 	function resetValue(): void {
 		if (current)
 			list.keepIndex(() => Settings.reset(current));
+	}
+
+	function removeValue(): void {
+		if (mode !== "browse" || !current?.remove)
+			return;
+		if (!removal.ask(current.id, false))
+			return;
+		var fn = current.remove;
+		list.keepIndex(() => fn());
+	}
+
+	Confirm {
+		id: removal
 	}
 
 	function opened(params): void {
@@ -170,13 +185,21 @@ LauncherPane {
 		editing = null;
 		section = "";
 		returnSection = "";
+		removal.reset();
 	}
 
 	function enter(e: var): void {
+		removal.reset();
 		if (mode === "type") {
 			if (!Settings.commitText(editing, query))
 				return;
 			leave();
+			return;
+		}
+		if (e.readOnly)
+			return;
+		if (e.directAdd) {
+			list.keepIndex(() => Settings.set(e, e.directValue ?? e.id));
 			return;
 		}
 		if (e.kind === "bool") {
@@ -283,6 +306,7 @@ LauncherPane {
 	}
 
 	onQueryChanged: {
+		removal.reset();
 		if (mode === "arrange" && query !== "")
 			pane.queryRequested("");
 		else if (mode !== "type")
@@ -301,6 +325,9 @@ LauncherPane {
 		id: list
 		anchors.fill: parent
 		visible: pane.mode !== "arrange"
+		armedId: removal.armed
+		armedText: "Delete again to remove"
+		onCurrentIndexChanged: removal.reset()
 
 		// Displays and audio answer later than the keypress: a new model would go back to the top.
 		onRowsChanged: {
@@ -323,18 +350,37 @@ LauncherPane {
 				var typed = liveEditing.custom ? liveEditing.custom(pane.q) : undefined;
 				var made = v => ({ label: liveEditing.customLabel ? liveEditing.customLabel(v) : String(v), value: v, swatch: liveEditing.presets || liveEditing.custom && typeof v === "string" ? v : undefined });
 				var baseChoices = Array.isArray(liveEditing.choices) ? liveEditing.choices : [];
-				var choices = baseChoices.concat(typed !== undefined && !baseChoices.some(c => c.value === typed) ? [made(typed)] : []);
+				var extras = Array.isArray(liveEditing.extraChoices) ? liveEditing.extraChoices : [];
+				var hasExtras = extras.length > 0 || !!liveEditing.remove;
+				var primary = baseChoices.map(c => hasExtras ? Object.assign({ heading: "Shortcut" }, c) : c);
+				var removeChoice = liveEditing.remove ? [{
+					label: "Remove " + liveEditing.label,
+					value: "__remove__",
+					lineIcon: "trash",
+					heading: "Remove",
+					confirm: "remove " + liveEditing.label.toLowerCase(),
+					isRemove: true
+				}] : [];
+				var choices = primary.concat(typed !== undefined && !baseChoices.some(c => c.value === typed) ? [made(typed)] : [], extras, removeChoice);
 				var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000
+					: c.matchKey && pane.q.length === 1 && c.matchKey === pane.q.toUpperCase() ? -100
 					: Search.matchScore([[String(c.label), 0]], pane.q));
 				return ranked.map(c => {
-					var active = c.value === activeVal;
+					var active = c.active !== undefined ? !!c.active : c.value === activeVal;
 					return {
 						label: String(c.label),
 						subtitle: active && c.swatch ? "Now" : "",
-						lineIcon: c.swatch ? "" : active ? "check" : "",
+						heading: pane.q !== "" ? "" : (c.heading ?? ""),
+						lineIcon: c.lineIcon ? c.lineIcon : c.swatch ? "" : active ? "check" : "",
 						swatch: c.swatch,
+						confirm: c.confirm,
 						run: () => {
-							pane.pick(c.value);
+							if (c.isRemove) {
+								liveEditing.remove();
+								pane.leave();
+							} else {
+								pane.pick(c.value);
+							}
 							return false;
 						}
 					};
@@ -356,6 +402,7 @@ LauncherPane {
 				alwaysDesc: pane.mode === "browse",
 				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
 				lineIcon: e.icon,
+				armId: e.id,
 				entry: e,
 				setting: Settings.rowValue(e),
 				run: () => {

@@ -402,3 +402,48 @@ function nextPowerProfile(current, order) {
 	var i = order.indexOf(current);
 	return order[(i + 1) % order.length];
 }
+
+// --- Quick Apps (special workspaces) -----------------------------------------
+
+function quickAppKeys(currentKey, freeKeys) {
+	var cur = String(currentKey || "").toUpperCase();
+	var keys = Array.isArray(freeKeys) ? freeKeys.slice() : [];
+	if (cur && !keys.includes(cur))
+		keys.push(cur);
+	return keys.sort();
+}
+
+function quickAppWithKey(data, name, nextKey) {
+	if (!data || !Array.isArray(data.specials))
+		return data;
+	var norm = String(nextKey || "").toUpperCase();
+	var oldKey = "";
+	var specials = data.specials.map(s => {
+		if (s.name !== name)
+			return s;
+		oldKey = String(s.key || "").toUpperCase();
+		return Object.assign({}, s, { key: norm });
+	});
+	var free = (data.freeKeys ?? []).filter(k => k !== norm);
+	if (oldKey && oldKey !== norm && !free.includes(oldKey))
+		free.push(oldKey);
+	free.sort();
+	return Object.assign({}, data, { specials: specials, freeKeys: free });
+}
+
+function quickAppWithout(data, name) {
+	if (!data || !Array.isArray(data.specials))
+		return data;
+	var removed = data.specials.find(s => s.name === name);
+	if (!removed)
+		return data;
+	var free = (data.freeKeys ?? []).slice();
+	var oldKey = String(removed.key || "").toUpperCase();
+	if (oldKey && !free.includes(oldKey))
+		free.push(oldKey);
+	free.sort();
+	return Object.assign({}, data, {
+		specials: data.specials.filter(s => s.name !== name),
+		freeKeys: free
+	});
+}
