@@ -981,6 +981,130 @@ class TestShellDebug(unittest.TestCase):
             self.assertEqual(summary["errors"], 0)
             self.assertEqual(summary["warnings"], 1)
 
+    def test_reload_toast_grace_delay_and_snappy_runtime_errors(self):
+        batcher = self.sd.NotificationBatcher(batch_sec=0.5, max_wait_sec=1.5, reload_grace_sec=2.5)
+        reload_events = [
+            self.sd.parse_quickshell_line(" ERROR: Failed to load configuration"),
+            self.sd.parse_quickshell_line(" WARN scene: @views/Bar.qml[12:2]: AudioView is not a type"),
+            self.sd.parse_quickshell_line(" ERROR: @shell.qml[10:2]: Type WallpaperView unavailable"),
+        ]
+        for ev in reload_events:
+            self.assertIsNotNone(ev)
+            self.assertTrue(self.sd.is_reload_error_event(ev))
+
+        runtime_err = self.sd.parse_quickshell_line(
+            " WARN scene: @Bar.qml[18:2]: TypeError: Cannot read property 'x' of null"
+        )
+        self.assertIsNotNone(runtime_err)
+        self.assertFalse(self.sd.is_reload_error_event(runtime_err))
+
+        # Reload error stays buffered past the normal 0.5s/1.5s windows while runtime errors still toast fast.
+        batcher.add(reload_events[0], 1, now_mono=100.0)
+        batcher.add(runtime_err, 1, now_mono=100.1)
+        self.assertEqual(batcher.pop_ready(now_mono=100.5), [])
+
+        ready_runtime = batcher.pop_ready(now_mono=100.65)
+        self.assertEqual([ev for ev, _ in ready_runtime], [runtime_err])
+        self.assertTrue(batcher.has_pending)
+        self.assertEqual(batcher.pop_ready(now_mono=102.0), [])
+
+        # `INFO: Configuration Loaded` within the grace window cancels pending reload toasts cleanly.
+        batcher.drop_reload_errors()
+        self.assertFalse(batcher.has_pending)
+        self.assertEqual(batcher.pop_ready(now_mono=103.0), [])
+
+        # Without a clean reload, the reload error toasts once the grace window elapses.
+        batcher.add(reload_events[1], 1, now_mono=200.0)
+        self.assertEqual(batcher.pop_ready(now_mono=202.4), [])
+        ready_reload = batcher.pop_ready(now_mono=202.5)
+        self.assertEqual([ev for ev, _ in ready_reload], [reload_events[1]])
+
+    def test_systemd_filters_bluez_teardown_hypr_no_coredump_and_terminal_scopes(self):
+        # HAL-124: PipeWire BlueZ node teardown race on Bluetooth disconnect is ignored...
+        for node in ("bluez_output.AA_BB_CC_DD_EE_FF.1-82", "bluez_input.AA_BB_CC_DD_EE_FF.0-83"):
+            self.assertIsNone(
+                self.sd.parse_systemd_journal_entry(
+                    {
+                        "_SYSTEMD_USER_UNIT": "pipewire.service",
+                        "PRIORITY": "3",
+                        "MESSAGE": f"pw.node: ({node}) running -> error (Received error event)",
+                    }
+                )
+            )
+        # ...while real PipeWire errors still alert.
+        pw_real = self.sd.parse_systemd_journal_entry(
+            {
+                "_SYSTEMD_USER_UNIT": "pipewire.service",
+                "PRIORITY": "3",
+                "MESSAGE": "pw.node: (alsa_output.pci-0000_00_1f.3.analog-stereo-42) running -> error (Received error event)",
+            }
+        )
+        self.assertIsNotNone(pw_real)
+        self.assertEqual(pw_real["location"], "pipewire.service")
+
+        # HAL-125: Hyprland --verify-config abnormal exit without coredump is ignored...
+        self.assertIsNone(
+            self.sd.parse_systemd_journal_entry(
+                {
+                    "SYSLOG_IDENTIFIER": "systemd-coredump",
+                    "PRIORITY": "2",
+                    "MESSAGE": "Process 4123 (Hyprland) of user 1000 terminated abnormally without generating a coredump.",
+                }
+            )
+        )
+        # ...while real Hyprland coredumps and other services' abnormal exits still alert.
+        hypr_real = self.sd.parse_systemd_journal_entry(
+            {
+                "SYSLOG_IDENTIFIER": "systemd-coredump",
+                "PRIORITY": "2",
+                "MESSAGE": "Process 4123 (Hyprland) of user 1000 dumped core.\n#0 real_crash",
+            }
+        )
+        self.assertIsNotNone(hypr_real)
+        self.assertEqual(hypr_real["message"], "Process (Hyprland) dumped core")
+        waybar_no_dump = self.sd.parse_systemd_journal_entry(
+            {
+                "SYSLOG_IDENTIFIER": "systemd-coredump",
+                "PRIORITY": "2",
+                "MESSAGE": "Process 999 (waybar) of user 1000 terminated abnormally without generating a coredump.",
+            }
+        )
+        self.assertIsNotNone(waybar_no_dump)
+
+        # HAL-140: Transient interactive terminal scopes are ignored...
+        for scope in (
+            "app-ghostty-surface-transient-42.scope",
+            "app-com.mitchellh.ghostty-12345.scope",
+            "app-kitty-999.scope",
+        ):
+            self.assertIsNone(
+                self.sd.parse_systemd_journal_entry(
+                    {
+                        "_SYSTEMD_USER_UNIT": scope,
+                        "SYSLOG_IDENTIFIER": "pipewire",
+                        "PRIORITY": "3",
+                        "MESSAGE": "pw.conf: can't load config pipewire.conf",
+                    }
+                )
+            )
+        # ...while the terminal service unit itself and non-terminal app scopes still alert.
+        ghostty_svc = self.sd.parse_systemd_journal_entry(
+            {
+                "_SYSTEMD_USER_UNIT": "app-com.mitchellh.ghostty.service",
+                "PRIORITY": "3",
+                "MESSAGE": "fatal renderer error",
+            }
+        )
+        self.assertIsNotNone(ghostty_svc)
+        firefox_scope = self.sd.parse_systemd_journal_entry(
+            {
+                "_SYSTEMD_USER_UNIT": "app-firefox-1234.scope",
+                "PRIORITY": "3",
+                "MESSAGE": "fatal sandbox crash",
+            }
+        )
+        self.assertIsNotNone(firefox_scope)
+
 
 class TestAudioDevices(unittest.TestCase):
     @classmethod
