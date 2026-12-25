@@ -24,7 +24,15 @@ Singleton {
 	readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
 	readonly property string savedPath: configDir + "/hypr/settings.lua"
 
-	readonly property var monitors: Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK")
+	property var allMonitors: []
+	readonly property var monitors: {
+		var live = Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK");
+		return allMonitors.length > 0 ? allMonitors.filter(m => !m.disabled) : live;
+	}
+	readonly property var displayMonitors: {
+		var live = Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK");
+		return allMonitors.length > 0 ? allMonitors : live;
+	}
 	property var savedDisplays: ({})
 
 	// Left out: ui.toml-managed look.lua options, Xwayland (xwayland-satellite),
@@ -147,10 +155,15 @@ Singleton {
 
 	readonly property var accentPresets: uiChoices.accents ?? []
 
+	function refreshMonitors(): void {
+		Hyprland.refreshMonitors();
+		monitorsProbe.run(["hyprctl", "monitors", "all", "-j"]);
+	}
+
 	function refresh(): void {
 		if (!describe.running && hyprOptions.length === 0)
 			describe.running = true;
-		Hyprland.refreshMonitors();
+		refreshMonitors();
 		refreshUi(Object.keys(root.uiChoices).length === 0);
 		Theme.refreshWallpapers();
 		if (!bedtimeGet.running)
@@ -354,15 +367,11 @@ Singleton {
 			isChanged: () => root.arrangementChanged(activeOutputs),
 			reset: () => root.resetArrangement(activeOutputs)
 		}] : [];
-		return root.monitors.reduce((list, m) => {
+		var showEnableToggle = root.displayMonitors.length > 1 || root.displayMonitors.some(m => m.disabled);
+		return root.displayMonitors.reduce((list, m) => {
+			if (!m.disabled && !M.isActiveMonitor(m))
+				return list;
 			var output = M.displayOutput(m);
-			var validScales = M.scales(m);
-			// 0.005 absorbs Hyprland's 2-decimal IPC JSON rounding (e.g. 1.33 for 160/120) without colliding neighbors.
-			var snapScale = v => validScales.find(s => Math.abs(s - v) < 0.005) ?? v;
-			var modeNow = M.currentMode(m);
-			var modes = (m.availableModes ?? []).map(s => s.replace(/Hz$/, ""));
-			if (!modes.includes(modeNow))
-				modes.unshift(modeNow);
 			var sub = M.displayName(m);
 			var saved = root.savedDisplays[output] ?? {};
 			var item = (extra, fields) => Object.assign({
@@ -372,7 +381,21 @@ Singleton {
 				isChanged: () => root.displayChanged(output, fields),
 				reset: () => root.resetDisplayFields(output, fields)
 			}, extra);
-			return list.concat([
+			var toggleEntry = showEnableToggle ? [item({
+				id: "display:" + m.name + ":enabled", name: m.name + " enabled", label: "Enabled",
+				keywords: "monitors screens power off disable enable turn off", kind: "bool",
+				value: !m.disabled, icon: "power",
+				apply: v => root.setDisplayEnabled(m, !!v)
+			}, ["disabled"])] : [];
+			if (m.disabled)
+				return list.concat(toggleEntry);
+			var validScales = M.scales(m);
+			var snapScale = v => M.snapScale(v);
+			var modeNow = M.currentMode(m);
+			var modes = (m.availableModes ?? []).map(s => s.replace(/Hz$/, ""));
+			if (!modes.includes(modeNow))
+				modes.unshift(modeNow);
+			return list.concat(toggleEntry, [
 				item({
 					id: "display:" + m.name + ":mode", name: m.name + " mode", label: "Resolution and refresh",
 					value: modeNow, icon: "monitor",
@@ -381,8 +404,8 @@ Singleton {
 				}, ["mode", "scale"]),
 				item({
 					id: "display:" + m.name + ":scale", name: m.name + " scale", label: "Scale",
-					value: m.scale, icon: "sliders-horizontal", stepless: false, slider: true,
-					choices: validScales.map(v => Math.abs(v - m.scale) < 0.005 ? m.scale : v).concat([m.scale]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
+					value: snapScale(m.scale), icon: "sliders-horizontal", stepless: false, slider: true,
+					choices: validScales.map(v => Math.abs(v - snapScale(m.scale)) < 0.005 ? snapScale(m.scale) : v).concat([snapScale(m.scale)]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
 					customLabel: v => Math.round(v * 100) + "%",
 					customHint: "or type one: 80%, 125%",
 					custom: t => {
@@ -1017,12 +1040,99 @@ Singleton {
 		write();
 	}
 
+	Connections {
+		target: Hypr
+		function onMonitorsChanged() {
+			monitorsAfter.restart();
+		}
+	}
+
+	CommandRunner {
+		id: monitorsProbe
+		mode: "replace"
+		onFinished: (code, out) => {
+			if (code !== 0 || out.trim() === "")
+				return;
+			try {
+				var parsed = JSON.parse(out);
+				if (Array.isArray(parsed))
+					root.allMonitors = parsed.filter(m => m && m.name && m.name !== "FALLBACK");
+			} catch (e) {
+				root.lastError = "hyprctl monitors: " + e;
+			}
+		}
+	}
+
+	function setDisplayEnabled(m: var, enabled: bool): void {
+		var out = M.displayOutput(m);
+		var active = root.monitors.filter(x => M.isActiveMonitor(x));
+		if (!enabled && active.length <= 1) {
+			root.lastError = "Can't disable the only active display";
+			return;
+		}
+		var placeCall = ' local w = require("hyprland.workspaces") if w.place then w.place() end';
+		var lua = enabled
+			? M.monitorCall(m, root.savedDisplays, { disabled: false, position: "auto" }) + placeCall
+			: M.monitorCall(m, root.savedDisplays, { disabled: true }) + placeCall;
+		Hypr.evalLua(lua, said => {
+			if (said === "ok") {
+				var next = Object.assign({}, root.savedDisplays);
+				if (enabled) {
+					if (next[out]) {
+						var d = Object.assign({}, next[out]);
+						delete d.disabled;
+						if (Object.keys(d).length === 0)
+							delete next[out];
+						else
+							next[out] = d;
+					}
+				} else {
+					next[out] = Object.assign({}, next[out], { disabled: true });
+				}
+				root.savedDisplays = next;
+				root.writeDisplays();
+			} else {
+				root.lastError = said.replace(/^error: .*?:1: /, "");
+			}
+			monitorsAfter.restart();
+		});
+	}
+
 	function setDisplay(m: var, change: var): void {
 		var out = M.displayOutput(m);
-		Hypr.evalLua(M.monitorCall(m, root.savedDisplays, change), said => {
+		var active = root.monitors.filter(x => M.isActiveMonitor(x));
+		var resizes = change.scale !== undefined || change.mode !== undefined || change.transform !== undefined;
+		var reflowed = null;
+		if (resizes && active.length > 1) {
+			var rects = active.map(x => {
+				var sz = M.logicalSize(x);
+				return { output: M.displayOutput(x), x: x.x, y: x.y, w: sz.w, h: sz.h };
+			});
+			reflowed = M.reflowLayout(rects, out, M.logicalSize(m, change));
+		}
+		var posByOut = {};
+		if (reflowed) {
+			for (const r of reflowed)
+				posByOut[r.output] = r.x + "x" + r.y;
+		}
+		var calls = reflowed
+			? active.map(x => {
+				var xo = M.displayOutput(x);
+				var patch = xo === out ? Object.assign({}, change, { position: posByOut[xo] }) : { position: posByOut[xo] };
+				return M.monitorCall(x, root.savedDisplays, patch);
+			})
+			: [M.monitorCall(m, root.savedDisplays, change)];
+		Hypr.evalLua(calls.join(" "), said => {
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
 				next[out] = Object.assign({}, next[out], change);
+				if (reflowed) {
+					var keys = Object.keys(posByOut).sort();
+					var layout = {};
+					for (const k of keys)
+						layout[k] = posByOut[k];
+					next[M.layoutKey(keys)] = layout;
+				}
 				root.savedDisplays = next;
 				root.writeDisplays();
 			} else {
@@ -1036,13 +1146,8 @@ Singleton {
 		var targets = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined);
 		var rects = targets.map(m => {
 			var parts = String(places[M.displayOutput(m)]).split("x").map(Number);
-			var turned = m.transform % 2 === 1;
-			return {
-				x: parts[0],
-				y: parts[1],
-				w: Math.round((turned ? m.height : m.width) / m.scale),
-				h: Math.round((turned ? m.width : m.height) / m.scale)
-			};
+			var sz = M.logicalSize(m);
+			return { x: parts[0], y: parts[1], w: sz.w, h: sz.h };
 		});
 		if (rects.length > 1 && !M.layoutValid(rects)) {
 			root.lastError = "Screens must touch without overlapping";
@@ -1143,7 +1248,7 @@ Singleton {
 	Timer {
 		id: monitorsAfter
 		interval: 300
-		onTriggered: Hyprland.refreshMonitors()
+		onTriggered: root.refreshMonitors()
 	}
 
 	FileView {

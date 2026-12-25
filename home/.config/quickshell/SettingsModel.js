@@ -63,10 +63,12 @@ function luaTree(name, value) {
 
 function monitorCall(m, savedDisplays, change) {
 	var out = displayOutput(m);
+	if (change && change.disabled === true)
+		return "hl.monitor({ output = " + quote(out) + ", disabled = true })";
 	var saved = savedDisplays && savedDisplays[out];
-	var f = Object.assign({ mode: currentMode(m), position: m.x + "x" + m.y, scale: m.scale, transform: m.transform },
+	var f = Object.assign({ mode: currentMode(m), position: m.x + "x" + m.y, scale: snapScale(m.scale), transform: m.transform },
 		saved && saved.vrr !== undefined ? { vrr: saved.vrr } : {}, change);
-	return "hl.monitor({ output = " + quote(out) + ", mode = " + quote(f.mode) + ", position = " + quote(f.position)
+	return "hl.monitor({ output = " + quote(out) + ", disabled = false, mode = " + quote(f.mode) + ", position = " + quote(f.position)
 		+ ", scale = " + f.scale + ", transform = " + f.transform + (f.vrr !== undefined ? ", vrr = " + f.vrr : "") + " })";
 }
 
@@ -100,7 +102,33 @@ function parseXkbLayouts(text) {
 // --- Display helpers ---------------------------------------------------------
 
 function isActiveMonitor(m) {
-	return m.x > -10000;
+	return !!m && !m.disabled && m.x > -10000;
+}
+
+function snapScale(v) {
+	var n = Number(v);
+	if (!n || n <= 0)
+		return 1;
+	var k = Math.round(n * 120);
+	return k > 0 && Math.abs(n - k / 120) < 0.005 ? k / 120 : n;
+}
+
+function logicalSize(m, change) {
+	var rawW = m.width, rawH = m.height;
+	if (change && typeof change.mode === "string") {
+		var match = /^(\d+)x(\d+)/.exec(change.mode);
+		if (match) {
+			rawW = Number(match[1]);
+			rawH = Number(match[2]);
+		}
+	}
+	var scale = snapScale(change && change.scale !== undefined ? change.scale : m.scale);
+	var transform = change && change.transform !== undefined ? change.transform : (m.transform ?? 0);
+	var turned = transform % 2 === 1;
+	return {
+		w: Math.round((turned ? rawH : rawW) / scale),
+		h: Math.round((turned ? rawW : rawH) / scale)
+	};
 }
 
 function displayOutput(m) {
@@ -331,24 +359,7 @@ function moveStop(draft, selected, dx, dy) {
 	return best;
 }
 
-function snapped(draft, i, x, y, reach) {
-	var s = draft[i], bestX = null, bestY = null;
-	if (!s || draft.length < 2)
-		return { x: Math.round(x), y: Math.round(y) };
-	for (const o of draft) {
-		if (o === s)
-			continue;
-		for (const v of [o.x - s.w, o.x, o.x + o.w - s.w, o.x + o.w])
-			if (Math.abs(v - x) < reach && (bestX === null || Math.abs(v - x) < Math.abs(bestX - x)))
-				bestX = v;
-		for (const v of [o.y - s.h, o.y, o.y + o.h - s.h, o.y + o.h])
-			if (Math.abs(v - y) < reach && (bestY === null || Math.abs(v - y) < Math.abs(bestY - y)))
-				bestY = v;
-	}
-	var rx = Math.round(bestX ?? x), ry = Math.round(bestY ?? y);
-	if (canPlace(draft, i, rx, ry))
-		return { x: rx, y: ry };
-	// Magnetically project onto the nearest valid edge-touching position so drags can never leave a gap or overlap.
+function _projectToCluster(cluster, size, x, y, reach) {
 	var snapCoord = (val, minV, maxV, anchors) => {
 		var c = Math.max(minV, Math.min(maxV, val));
 		var chosen = c, best = reach;
@@ -361,9 +372,64 @@ function snapped(draft, i, x, y, reach) {
 		return Math.round(chosen);
 	};
 	var bestPos = null, bestD2 = Infinity;
+	for (const o of cluster) {
+		var yAnchors = [o.y, o.y + o.h - size.h, Math.round(o.y + (o.h - size.h) / 2)];
+		var xAnchors = [o.x, o.x + o.w - size.w, Math.round(o.x + (o.w - size.w) / 2)];
+		var cy = snapCoord(Math.round(y), o.y - size.h + 1, o.y + o.h - 1, yAnchors);
+		var cx = snapCoord(Math.round(x), o.x - size.w + 1, o.x + o.w - 1, xAnchors);
+		for (const p of [
+			{ x: o.x - size.w, y: cy },
+			{ x: o.x + o.w, y: cy },
+			{ x: cx, y: o.y - size.h },
+			{ x: cx, y: o.y + o.h },
+		]) {
+			var probe = { x: p.x, y: p.y, w: size.w, h: size.h };
+			if (cluster.some(c => overlaps(probe, c)))
+				continue;
+			var d2 = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
+			if (d2 < bestD2) {
+				bestD2 = d2;
+				bestPos = p;
+			}
+		}
+	}
+	return bestPos;
+}
+
+function snapped(draft, i, x, y, reach) {
+	var s = draft[i];
+	if (!s || draft.length < 2)
+		return { x: Math.round(x), y: Math.round(y) };
+	var bestX = null, bestY = null;
 	for (const o of draft) {
 		if (o === s)
 			continue;
+		var xStops = [o.x - s.w, o.x, Math.round(o.x + (o.w - s.w) / 2), o.x + o.w - s.w, o.x + o.w];
+		for (const v of xStops)
+			if (Math.abs(v - x) < reach && (bestX === null || Math.abs(v - x) < Math.abs(bestX - x)))
+				bestX = v;
+		var yStops = [o.y - s.h, o.y, Math.round(o.y + (o.h - s.h) / 2), o.y + o.h - s.h, o.y + o.h];
+		for (const v of yStops)
+			if (Math.abs(v - y) < reach && (bestY === null || Math.abs(v - y) < Math.abs(bestY - y)))
+				bestY = v;
+	}
+	var rx = Math.round(bestX ?? x), ry = Math.round(bestY ?? y);
+	if (canPlace(draft, i, rx, ry))
+		return { x: rx, y: ry };
+	var others = draft.filter((_, j) => j !== i);
+	var validPos = null, validD2 = Infinity;
+	var snapCoord = (val, minV, maxV, anchors) => {
+		var c = Math.max(minV, Math.min(maxV, val));
+		var chosen = c, best = reach;
+		for (const a of anchors) {
+			if (a >= minV && a <= maxV && Math.abs(a - c) < best) {
+				best = Math.abs(a - c);
+				chosen = a;
+			}
+		}
+		return Math.round(chosen);
+	};
+	for (const o of others) {
 		var yAnchors = [o.y, o.y + o.h - s.h, Math.round(o.y + (o.h - s.h) / 2)];
 		var xAnchors = [o.x, o.x + o.w - s.w, Math.round(o.x + (o.w - s.w) / 2)];
 		var cy = snapCoord(ry, o.y - s.h + 1, o.y + o.h - 1, yAnchors);
@@ -377,13 +443,135 @@ function snapped(draft, i, x, y, reach) {
 			if (!canPlace(draft, i, p.x, p.y))
 				continue;
 			var d2 = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
-			if (d2 < bestD2) {
-				bestD2 = d2;
-				bestPos = p;
+			if (d2 < validD2) {
+				validD2 = d2;
+				validPos = p;
 			}
 		}
 	}
-	return bestPos ?? { x: s.x, y: s.y };
+	return validPos ?? { x: s.x, y: s.y };
+}
+
+function _rectDistance(a, b) {
+	var dx = Math.max(0, b.x - (a.x + a.w), a.x - (b.x + b.w));
+	var dy = Math.max(0, b.y - (a.y + a.h), a.y - (b.y + b.h));
+	return dx * dx + dy * dy;
+}
+
+function _relativeSide(parent, child) {
+	if (child.x === parent.x + parent.w && child.y < parent.y + parent.h && parent.y < child.y + child.h)
+		return "right";
+	if (child.x + child.w === parent.x && child.y < parent.y + parent.h && parent.y < child.y + child.h)
+		return "left";
+	if (child.y === parent.y + parent.h && child.x < parent.x + parent.w && parent.x < child.x + child.w)
+		return "below";
+	if (child.y + child.h === parent.y && child.x < parent.x + parent.w && parent.x < child.x + child.w)
+		return "above";
+	var dx = (child.x + child.w / 2) - (parent.x + parent.w / 2);
+	var dy = (child.y + child.h / 2) - (parent.y + parent.h / 2);
+	var nx = Math.abs(dx) / Math.max(1, (parent.w + child.w) / 2);
+	var ny = Math.abs(dy) / Math.max(1, (parent.h + child.h) / 2);
+	return nx >= ny ? (dx >= 0 ? "right" : "left") : (dy >= 0 ? "below" : "above");
+}
+
+function _alignCross(oldParentStart, oldParentLen, newParentStart, newParentLen, oldChildStart, childLen) {
+	if (oldChildStart === oldParentStart)
+		return newParentStart;
+	if (oldChildStart + childLen === oldParentStart + oldParentLen)
+		return newParentStart + newParentLen - childLen;
+	var oldCenter = oldChildStart + childLen / 2;
+	var ratio = oldParentLen > 0 ? (oldCenter - oldParentStart) / oldParentLen : 0.5;
+	var target = Math.round(newParentStart + ratio * newParentLen - childLen / 2);
+	return Math.max(newParentStart - childLen + 1, Math.min(newParentStart + newParentLen - 1, target));
+}
+
+// Re-packs a multi-monitor arrangement after one screen changes logical size (scale/mode/rotation)
+// or after an edit disconnects a cluster, preserving relative sides and alignments with zero gaps/overlaps.
+function reflowLayout(rects, anchorOutput, newSize) {
+	if (!Array.isArray(rects) || rects.length === 0)
+		return [];
+	var anchorIdx = rects.findIndex(r => r.output === anchorOutput);
+	if (anchorIdx < 0)
+		anchorIdx = 0;
+	var placed = {};
+	var anchor = rects[anchorIdx];
+	placed[anchorIdx] = Object.assign({}, anchor, {
+		w: newSize ? newSize.w : anchor.w,
+		h: newSize ? newSize.h : anchor.h
+	});
+	var placedList = [placed[anchorIdx]];
+	var remaining = [];
+	for (var i = 0; i < rects.length; i++)
+		if (i !== anchorIdx)
+			remaining.push(i);
+	while (remaining.length > 0) {
+		var bestPick = -1, bestParent = -1, bestTouching = false, bestDist = Infinity;
+		for (var r = 0; r < remaining.length; r++) {
+			var idx = remaining[r];
+			for (const pKey of Object.keys(placed)) {
+				var pIdx = Number(pKey);
+				var touch = touching(rects[pIdx], rects[idx]);
+				var dist = touch ? 0 : _rectDistance(rects[pIdx], rects[idx]);
+				if (bestPick < 0 || (touch && !bestTouching) || (touch === bestTouching && dist < bestDist)) {
+					bestPick = r;
+					bestParent = pIdx;
+					bestTouching = touch;
+					bestDist = dist;
+				}
+			}
+		}
+		var childIdx = remaining.splice(bestPick, 1)[0];
+		var oldP = rects[bestParent], newP = placed[bestParent], oldC = rects[childIdx];
+		var side = _relativeSide(oldP, oldC);
+		var ix, iy;
+		if (side === "right") {
+			ix = newP.x + newP.w;
+			iy = _alignCross(oldP.y, oldP.h, newP.y, newP.h, oldC.y, oldC.h);
+		} else if (side === "left") {
+			ix = newP.x - oldC.w;
+			iy = _alignCross(oldP.y, oldP.h, newP.y, newP.h, oldC.y, oldC.h);
+		} else if (side === "below") {
+			ix = _alignCross(oldP.x, oldP.w, newP.x, newP.w, oldC.x, oldC.w);
+			iy = newP.y + newP.h;
+		} else {
+			ix = _alignCross(oldP.x, oldP.w, newP.x, newP.w, oldC.x, oldC.w);
+			iy = newP.y - oldC.h;
+		}
+		var probe = Object.assign({}, oldC, { x: ix, y: iy });
+		if (placedList.some(c => overlaps(probe, c)) || !placedList.some(c => touching(probe, c))) {
+			var fallback = _projectToCluster(placedList, oldC, ix, iy, 16);
+			if (fallback)
+				probe = Object.assign({}, oldC, fallback);
+		}
+		placed[childIdx] = probe;
+		placedList.push(probe);
+	}
+	var out = rects.map((_, idx) => placed[idx]);
+	var x0 = Math.min(...out.map(d => d.x)), y0 = Math.min(...out.map(d => d.y));
+	return out.map(d => Object.assign({}, d, { x: d.x - x0, y: d.y - y0 }));
+}
+
+// Places monitor `i` at `(x, y)` with magnetic snapping; if moving a bridge monitor in a 3+
+// display setup would strand a neighbor, pulls the detached neighbor(s) flush back onto the cluster.
+function placeDraft(draft, i, x, y, reach) {
+	if (!draft[i] || draft.length < 2)
+		return draft.slice();
+	var p = snapped(draft, i, x, y, reach);
+	if (p.x !== draft[i].x || p.y !== draft[i].y) {
+		var direct = draft.slice();
+		direct[i] = Object.assign({}, draft[i], p);
+		if (layoutValid(direct))
+			return direct;
+	}
+	var others = draft.filter((_, j) => j !== i);
+	var target = _projectToCluster(others, draft[i], x, y, reach);
+	if (!target)
+		return draft.slice();
+	var moved = draft.slice();
+	moved[i] = Object.assign({}, draft[i], target);
+	if (layoutValid(moved))
+		return moved;
+	return reflowLayout(moved, moved[i].output, null);
 }
 
 function normalizePlaces(draft) {

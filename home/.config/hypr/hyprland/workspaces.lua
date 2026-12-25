@@ -167,15 +167,30 @@ function M.create(env)
 		return { output = output }
 	end
 
+	local function planned_override(output, saved)
+		local spec = machine_spec(output)
+		local chosen = saved and saved[output] or {}
+		return {
+			mode = chosen.mode or spec.mode,
+			scale = chosen.scale or spec.scale,
+			transform = chosen.transform ~= nil and chosen.transform or spec.transform,
+		}
+	end
+
 	local function rule(m, position, saved, layout_pos)
 		local all = saved or load_displays()
 		local chosen = all[m.output] or {}
+		if chosen.disabled == true and position ~= PARKED then
+			api.monitor({ output = m.output, disabled = true })
+			return
+		end
 		local pos = position
 		if pos ~= PARKED and layout_pos ~= nil then
 			pos = layout_pos
 		end
 		api.monitor({
 			output = m.output,
+			disabled = false,
 			mode = chosen.mode or m.mode or "preferred",
 			-- Parked stays parked: the arrangement is for a panel in use.
 			position = pos,
@@ -189,18 +204,21 @@ function M.create(env)
 		local saved_at_start = load_displays()
 		local active_monitors, active_outputs = {}, {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.enabled ~= false and (m.x == nil or m.x > -10000) then
+			local out = monitor_output(m)
+			local disabled = saved_at_start[out] and saved_at_start[out].disabled == true
+			if m.name ~= "FALLBACK" and m.enabled ~= false and not disabled and (m.x == nil or m.x > -10000) then
 				table.insert(active_monitors, m)
-				table.insert(active_outputs, monitor_output(m))
+				table.insert(active_outputs, out)
 			end
 		end
 		local layout = saved_positions_for(saved_at_start, active_outputs)
 		if next(layout) ~= nil then
 			local rects = {}
 			for _, m in ipairs(active_monitors) do
-				local x, y = parse_pos(layout[monitor_output(m)])
+				local out = monitor_output(m)
+				local x, y = parse_pos(layout[out])
 				if x ~= nil and y ~= nil then
-					local w, h = util.logical_size(m)
+					local w, h = util.logical_size(m, planned_override(out, saved_at_start))
 					table.insert(rects, { x = x, y = y, w = w, h = h })
 				end
 			end
@@ -250,7 +268,7 @@ function M.create(env)
 	local function externals()
 		local p, out = panel(), {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and (p == nil or m.name ~= p.name) then
+			if m.name ~= "FALLBACK" and m.enabled ~= false and (p == nil or m.name ~= p.name) then
 				table.insert(out, m)
 			end
 		end
@@ -658,8 +676,8 @@ function M.create(env)
 	end
 
 	-- Checks whether placing `target_mon` at `pos` alongside `peers` (using each peer's planned
-	-- `planned[output]` position when moving together, else live x/y) has zero overlaps and zero gaps.
-	local function layout_valid(target_mon, pos, peers, planned)
+	-- `planned[output]` position and saved scale/mode when moving together) has zero overlaps and zero gaps.
+	local function layout_valid(target_mon, pos, peers, planned, saved)
 		if target_mon == nil then
 			return true
 		end
@@ -667,7 +685,8 @@ function M.create(env)
 		if tx == nil then
 			return true
 		end
-		local tw, th = util.logical_size(target_mon)
+		local t_out = monitor_output(target_mon)
+		local tw, th = util.logical_size(target_mon, saved and planned_override(t_out, saved) or nil)
 		local rects = { { x = tx, y = ty, w = tw, h = th } }
 		for _, m in ipairs(peers) do
 			if m.name ~= target_mon.name and m.name ~= "FALLBACK" and m.enabled ~= false then
@@ -676,7 +695,7 @@ function M.create(env)
 				local mx = px ~= nil and px or m.x
 				local my = py ~= nil and py or m.y
 				if mx ~= nil and my ~= nil and mx > -10000 then
-					local mw, mh = util.logical_size(m)
+					local mw, mh = util.logical_size(m, saved and planned_override(out, saved) or nil)
 					table.insert(rects, { x = mx, y = my, w = mw, h = mh })
 				end
 			end
@@ -717,10 +736,10 @@ function M.create(env)
 		else
 			local saved_pos = layout[b_out] or layout[b.output]
 			local default_pos = panel_position()
-			if saved_pos ~= nil and layout_valid(p, saved_pos, others, layout) then
+			if saved_pos ~= nil and layout_valid(p, saved_pos, others, layout, saved) then
 				position = saved_pos
 				apply_layout_peers = true
-			elseif layout_valid(p, default_pos, others, nil) then
+			elseif layout_valid(p, default_pos, others, nil, saved) then
 				position = default_pos
 			else
 				position = "auto"
@@ -902,7 +921,7 @@ function M.create(env)
 	function S.spread()
 		local screens, held = {}, {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.name ~= parked then
+			if m.name ~= "FALLBACK" and m.enabled ~= false and m.name ~= parked then
 				table.insert(screens, m)
 				held[m.name] = {}
 			end
@@ -1475,5 +1494,6 @@ M.send_nth = live.send_nth
 M.toggle_floating = live.toggle_floating
 M.wake = live.wake
 M.forget = live.forget
+M.place = live.place
 
 return M

@@ -13,6 +13,8 @@ Item {
 	property var draft: []
 	property int selected: 0
 	property bool dirty: false
+	// Live magnetic snap target shown while dragging a monitor tile.
+	property var snapPreview: null
 
 	// The buttons, for the mouse: Enter and Esc for the keys.
 	signal applyRequested()
@@ -33,21 +35,41 @@ Item {
 
 	function load(): void {
 		var list = Settings.monitors.filter(m => M.isActiveMonitor(m)).map(m => {
-			var turned = m.transform % 2 === 1;
+			var sz = M.logicalSize(m);
 			return {
 				name: m.name,
 				output: M.displayOutput(m),
 				label: M.displayName(m),
 				x: m.x,
 				y: m.y,
-				w: Math.round((turned ? m.height : m.width) / m.scale),
-				h: Math.round((turned ? m.width : m.height) / m.scale),
+				w: sz.w,
+				h: sz.h,
 				focused: m.focused
 			};
 		});
 		draft = list;
 		selected = Math.max(0, list.findIndex(d => d.focused));
+		snapPreview = null;
 		dirty = false;
+	}
+
+	Connections {
+		target: Settings
+		function onMonitorsChanged() {
+			if (root.visible && !root.dirty)
+				root.load();
+		}
+	}
+
+	function applyDraft(next: var): bool {
+		if (!Array.isArray(next) || next.length !== draft.length)
+			return false;
+		var changed = next.some((d, idx) => d.x !== draft[idx].x || d.y !== draft[idx].y);
+		if (!changed)
+			return false;
+		draft = next;
+		dirty = true;
+		return true;
 	}
 
 	function place(i: int, x: int, y: int): bool {
@@ -55,16 +77,21 @@ Item {
 			return false;
 		var next = draft.slice();
 		next[i] = Object.assign({}, draft[i], { x: x, y: y });
-		draft = next;
-		dirty = true;
-		return true;
+		return applyDraft(next);
 	}
 
 	// The next place along one axis: beside another screen, or level with its edges.
 	function move(dx: int, dy: int): void {
 		var stop = M.moveStop(draft, selected, dx, dy);
-		if (stop)
+		if (stop) {
 			place(selected, stop.x, stop.y);
+			return;
+		}
+		var s = draft[selected];
+		if (!s || draft.length < 2)
+			return;
+		var step = Math.max(s.w, s.h);
+		applyDraft(M.placeDraft(draft, selected, s.x + dx * step, s.y + dy * step, snap / zoom));
 	}
 
 	function choose(delta: int): void {
@@ -73,14 +100,33 @@ Item {
 	}
 
 	// Within this many screen pixels a dragged edge meets another's.
-	readonly property int snap: 14
+	readonly property int snap: 18
 
-	function snapped(i: int, x: real, y: real): var {
-		return M.snapped(draft, i, x, y, snap / zoom);
+	function previewFor(i: int, x: real, y: real): var {
+		var next = M.placeDraft(draft, i, x, y, snap / zoom);
+		var item = next[i];
+		return item ? { x: item.x, y: item.y, w: item.w, h: item.h } : null;
+	}
+
+	function dropAt(i: int, x: real, y: real): bool {
+		return applyDraft(M.placeDraft(draft, i, x, y, snap / zoom));
 	}
 
 	function places(): var {
 		return M.normalizePlaces(draft);
+	}
+
+	Rectangle {
+		visible: root.snapPreview !== null
+		x: root.snapPreview ? root.originX + root.snapPreview.x * root.zoom : 0
+		y: root.snapPreview ? root.originY + root.snapPreview.y * root.zoom : 0
+		width: root.snapPreview ? root.snapPreview.w * root.zoom : 0
+		height: root.snapPreview ? root.snapPreview.h * root.zoom : 0
+		radius: Theme.roundingElement
+		color: Theme.alpha(Theme.accentBlue, 0.14)
+		border.width: 2
+		border.color: Theme.accentBlue
+		z: 1
 	}
 
 	Repeater {
@@ -143,6 +189,15 @@ Item {
 				color: Theme.textDim
 			}
 
+			onXChanged: {
+				if (dragging)
+					root.snapPreview = root.previewFor(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
+			}
+			onYChanged: {
+				if (dragging)
+					root.snapPreview = root.previewFor(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
+			}
+
 			MouseArea {
 				anchors.fill: parent
 				cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
@@ -152,11 +207,14 @@ Item {
 				drag.onActiveChanged: {
 					if (drag.active) {
 						screen.dragging = true;
+						root.snapPreview = root.previewFor(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
 						return;
 					}
-					var p = root.snapped(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
+					var lx = (screen.x - root.originX) / root.zoom;
+					var ly = (screen.y - root.originY) / root.zoom;
 					screen.dragging = false;
-					if (!root.place(screen.index, p.x, p.y) && typeof screen.follow === "function")
+					root.snapPreview = null;
+					if (!root.dropAt(screen.index, lx, ly) && typeof screen.follow === "function")
 						screen.follow();
 				}
 			}

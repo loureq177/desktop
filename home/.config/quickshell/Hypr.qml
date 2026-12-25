@@ -147,6 +147,7 @@ Singleton {
 	// SUPER + SHIFT + Q: first press arms & emits killPrompt(name), second press kills the process.
 	signal killPrompt(string appName)
 	signal killCleared()
+	signal monitorsChanged()
 	property string killArmed: ""
 	Timer {
 		id: killReset
@@ -208,6 +209,10 @@ Singleton {
 			if (ev.name === "changeworkspaceid") {
 				Hyprland.refreshWorkspaces();
 				Hyprland.refreshMonitors();
+			}
+			if (["monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"].includes(ev.name)) {
+				Hyprland.refreshMonitors();
+				root.monitorsChanged();
 			}
 		}
 	}

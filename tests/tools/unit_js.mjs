@@ -366,7 +366,7 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 	const mon = { name: "DP-1", description: "Monitor B", width: 2560, height: 1440, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 };
 	assert.equal(
 		SettingsModel.monitorCall(mon, { "desc:Monitor B": { vrr: 2 } }, { scale: 1.25 }),
-		'hl.monitor({ output = "desc:Monitor B", mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
+		'hl.monitor({ output = "desc:Monitor B", disabled = false, mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
 	);
 });
 
@@ -469,10 +469,41 @@ test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stop
 	same(SettingsModel.snapped([a, b], 0, 10, 5, 15), { x: 0, y: 0 });
 	same(SettingsModel.snapped([a, b], 0, 30, 5, 15), { x: 0, y: 0 });
 	same(SettingsModel.snapped([a, b], 0, -300, 100, 15), { x: 0, y: 100 });
+	// Center alignment snaps consistently along a shared edge.
+	same(SettingsModel.snapped([a, b], 0, 0, 175, 15), { x: 0, y: 180 });
 	same(SettingsModel.normalizePlaces([{ output: "eDP-1", x: -1920, y: 360 }, { output: "DP-1", x: 0, y: 0 }]), {
 		"eDP-1": "0x360",
 		"DP-1": "1920x0",
 	});
+
+	// Exact 1/120 scale snapping prevents rounding drift on 133% / 83% fractional scales.
+	assert.equal(SettingsModel.logicalSize({ width: 1920, height: 1080, scale: 1.33, transform: 0 }).w, 1440);
+	assert.equal(SettingsModel.logicalSize({ width: 1920, height: 1080, scale: 0.83, transform: 0 }).w, 2304);
+	assert.equal(SettingsModel.isActiveMonitor({ x: 0, disabled: false }), true);
+	assert.equal(SettingsModel.isActiveMonitor({ x: 0, disabled: true }), false);
+	assert.equal(SettingsModel.isActiveMonitor({ x: -20000, disabled: false }), false);
+	assert.match(SettingsModel.monitorCall({ name: "DP-5", description: "HP", width: 1920, height: 1080, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 }, {}, { disabled: true }), /disabled = true/);
+	assert.match(SettingsModel.monitorCall({ name: "DP-5", description: "HP", width: 1920, height: 1080, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 }, {}, { scale: 0.85 }), /disabled = false/);
+
+	// reflowLayout keeps 3-monitor T-shape touching with zero gaps or overlaps across scale shrink and grow.
+	const trio = [
+		{ output: "DP-4", x: 0, y: 0, w: 2259, h: 1271 },
+		{ output: "DP-5", x: 2259, y: 0, w: 2259, h: 1271 },
+		{ output: "eDP-1", x: 170, y: 1271, w: 1920, h: 1080 },
+	];
+	const shrunk = SettingsModel.reflowLayout(trio, "DP-4", { w: 1920, h: 1080 });
+	assert.equal(SettingsModel.layoutValid(shrunk), true);
+	assert.equal(shrunk[1].x, shrunk[0].x + shrunk[0].w);
+	assert.equal(shrunk[2].y, shrunk[0].y + shrunk[0].h);
+	const grown = SettingsModel.reflowLayout(shrunk, "DP-4", { w: 2560, h: 1440 });
+	assert.equal(SettingsModel.layoutValid(grown), true);
+	assert.equal(grown[1].x, grown[0].x + grown[0].w);
+	assert.equal(grown[2].y, grown[0].y + grown[0].h);
+
+	// placeDraft handles dragging a middle bridge monitor without deadlocking or leaving gaps.
+	const draggedBridge = SettingsModel.placeDraft(trio, 0, 2259, 1271, 20);
+	assert.equal(SettingsModel.layoutValid(draggedBridge), true);
+	assert.notDeepEqual(draggedBridge[0], trio[0]);
 });
 
 // --- CommandQueue.js ---------------------------------------------------------

@@ -847,6 +847,55 @@ do
 	if bad_local_panel ~= "auto" then
 		die("gap guard did not fall back to 'auto' when local.lua had a gap, got " .. tostring(bad_local_panel))
 	end
+
+	-- E: Saved fractional scale (0.85) is respected during init_rules/place layout validation
+	--    even when Hyprland reports pre-rule scale 1.0 before rules apply.
+	local edp_s = { id = 0, name = "eDP-1", description = "Panel A", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local b1_s = { id = 1, name = "DP-4", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local b2_s = { id = 2, name = "DP-5", description = "Monitor B2", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local fake_s = make_fake_hl({ monitors = { edp_s, b1_s, b2_s }, workspaces = {} })
+	local eng_s = ws_mod.create({
+		hl = fake_s.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return {
+				[desk_b1] = { scale = 0.85 },
+				[desk_b2] = { scale = 0.85 },
+				["layout:" .. desk_b1 .. "|" .. desk_b2 .. "|" .. panel] = {
+					[panel] = "170x1271",
+					[desk_b1] = "0x0",
+					[desk_b2] = "2259x0",
+				},
+			}
+		end,
+	})
+	eng_s.init_rules()
+	eng_s.place(false)
+	local pos_s = {}
+	for _, r in ipairs(fake_s.monitor_rules) do
+		if r.output ~= "" then pos_s[r.output] = r.position end
+	end
+	if pos_s[panel] ~= "170x1271" or pos_s[desk_b2] ~= "2259x0" then
+		die(string.format("saved scaled layout was wrongly dropped: panel=%s b2=%s", tostring(pos_s[panel]), tostring(pos_s[desk_b2])))
+	end
+
+	-- F: Disabled monitor in displays.lua receives disabled=true and is excluded from active layout.
+	local fake_dis = make_fake_hl({ monitors = { edp_s, b1_s, b2_s }, workspaces = {} })
+	local eng_dis = ws_mod.create({
+		hl = fake_dis.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return { [desk_b2] = { disabled = true } }
+		end,
+	})
+	eng_dis.init_rules()
+	local b2_disabled = false
+	for _, r in ipairs(fake_dis.monitor_rules) do
+		if r.output == desk_b2 and r.disabled == true then b2_disabled = true end
+	end
+	if not b2_disabled then
+		die("disabled monitor in displays.lua did not emit disabled=true rule")
+	end
 end
 
 -- 4. compact() breaks renumbering cycles and reserves free id 1 before focused occupied first workspace.

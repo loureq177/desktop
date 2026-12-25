@@ -114,12 +114,20 @@ def _lua_quote(text: str) -> str:
 # --- Geometry helpers --------------------------------------------------------
 
 
+def _snap_scale(raw: Any) -> float:
+    val = float(raw or 1) or 1.0
+    if val <= 0:
+        return 1.0
+    k = round(val * 120)
+    return k / 120.0 if k > 0 and abs(val - k / 120.0) < 0.005 else val
+
+
 def _monitors_valid(monitors: list[dict[str, Any]]) -> dict[str, Any]:
     active = []
     for m in monitors:
         if m.get("name") == "FALLBACK" or m.get("disabled") or m.get("x", 0) <= -10000:
             continue
-        scale = float(m.get("scale") or 1) or 1.0
+        scale = _snap_scale(m.get("scale"))
         turned = int(m.get("transform") or 0) % 2 == 1
         w = round((m["height"] if turned else m["width"]) / scale)
         h = round((m["width"] if turned else m["height"]) / scale)
@@ -571,6 +579,19 @@ def op_monitor(action: str = "list", target: str = "", extra: str = "") -> Any:
         mon_part = f", monitor = {_lua_quote(extra)}" if extra else ""
         hypr_dispatch(f"hl.dsp.dpms({{ action = {_lua_quote(target)}{mon_part} }})")
         return {"dpms": target, "monitor": extra or "all"}
+    if act in {"enable", "disable"}:
+        if not target:
+            raise HalError(f"monitor {act} requires a monitor name")
+        mons = hypr_json("monitors") or []
+        place_lua = 'local w = require("hyprland.workspaces") if w.place then w.place() end'
+        if act == "disable":
+            active = [m for m in mons if m.get("name") != "FALLBACK" and not m.get("disabled") and m.get("x", 0) > -10000]
+            if len(active) <= 1 and any(m.get("name") == target for m in active):
+                raise HalError("cannot disable the only active monitor", code=2)
+            hypr_eval(f'hl.monitor({{ output = {_lua_quote(target)}, disabled = true }}) {place_lua}')
+            return {"monitor": target, "disabled": True}
+        hypr_eval(f'hl.monitor({{ output = {_lua_quote(target)}, disabled = false, mode = "preferred", position = "auto", scale = 1 }}) {place_lua}')
+        return {"monitor": target, "disabled": False}
     if act == "reload":
         _run([_bin("hyprctl"), "reload"], check=True)
         return {"reloaded": True}
@@ -1437,7 +1458,8 @@ COMMANDS: list[dict[str, Any]] = [
         "usage": "hal monitor [ACTION] [ARGS...]",
         "actions": [
             ("list | layout", "List connected monitors and overlap/gap status"),
-            ("dpms <on|off> [MONITOR]", "Turn monitor(s) on or off"),
+            ("dpms <on|off> [MONITOR]", "Turn monitor panel(s) power on or off"),
+            ("enable <MONITOR> | disable <MONITOR>", "Enable or disable a plugged-in monitor"),
             ("reload", "Reload Hyprland configuration"),
         ],
         "examples": [("hal m", "Show monitor geometry and layout check")],
@@ -2557,8 +2579,8 @@ _hal() {
       ;;
     monitor)
       case ${#pos} in
-        1) local -a a=('list:List monitors & layout' 'layout:Check layout validity' 'dpms:Toggle monitor power' 'reload:Reload Hyprland'); _describe 'action' a ;;
-        2) [[ "$sub" == "dpms" ]] && compadd on off ;;
+        1) local -a a=('list:List monitors & layout' 'layout:Check layout validity' 'dpms:Toggle monitor power' 'enable:Enable a monitor' 'disable:Disable a monitor' 'reload:Reload Hyprland'); _describe 'action' a ;;
+        2) [[ "$sub" == "dpms" ]] && compadd on off; [[ "$sub" == "enable" || "$sub" == "disable" ]] && _hal_dyn monitors 'monitor' ;;
         3) [[ "$sub" == "dpms" ]] && _hal_dyn monitors 'monitor' ;;
       esac
       ;;

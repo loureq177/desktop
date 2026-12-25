@@ -34,11 +34,34 @@ M.apps = {
 	specials = type(raw_apps.specials) == "table" and raw_apps.specials or {},
 }
 
--- Logical size of monitor `m`, accounting for 90°/270° rotation (matches Hyprland's rounded m_size).
-function M.logical_size(m)
-	local w = math.floor(m.width / m.scale + 0.5)
-	local h = math.floor(m.height / m.scale + 0.5)
-	if (m.transform or 0) % 2 == 1 then
+-- Snaps Hyprland's 2-decimal rounded scales back to exact N/120 steps (e.g. 1.33 -> 160/120).
+function M.snap_scale(s)
+	local v = tonumber(s) or 1
+	if v <= 0 then
+		return 1
+	end
+	local k = math.floor(v * 120 + 0.5)
+	if k > 0 and math.abs(v - k / 120) < 0.005 then
+		return k / 120
+	end
+	return v
+end
+
+-- Logical size of monitor `m`, accounting for 90°/270° rotation and optional saved overrides.
+function M.logical_size(m, override)
+	local raw_w, raw_h = m.width, m.height
+	if type(override) == "table" and type(override.mode) == "string" then
+		local mw, mh = override.mode:match("^(%d+)x(%d+)")
+		if mw ~= nil and mh ~= nil then
+			raw_w, raw_h = tonumber(mw), tonumber(mh)
+		end
+	end
+	local scale = M.snap_scale((type(override) == "table" and override.scale) or m.scale)
+	local transform = (type(override) == "table" and override.transform ~= nil) and override.transform
+		or (m.transform or 0)
+	local w = math.floor(raw_w / scale + 0.5)
+	local h = math.floor(raw_h / scale + 0.5)
+	if transform % 2 == 1 then
 		return h, w
 	end
 	return w, h
