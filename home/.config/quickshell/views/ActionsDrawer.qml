@@ -248,7 +248,7 @@ Drawer {
 	// Sideways the volume moves by 2%, brightness by 5%, a row of tiles to its other tile.
 	function moveSide(delta: int): void {
 		if (navRow === 0)
-			Audio.setVolume(Audio.volume + 2 * delta);
+			Audio.step(2 * delta);
 		else if (navRow < sliders.length)
 			Brightness.setPercent(Brightness.percent + 5 * delta);
 		else {
