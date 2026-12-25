@@ -42,11 +42,6 @@ class TestDictationModel(unittest.TestCase):
     def setUpClass(cls):
         cls.dm = load_module("dictation_model", LIB_DIR / "dictation-model.py")
 
-    def test_cores_returns_positive_int(self):
-        c = self.dm.cores()
-        self.assertIsInstance(c, int)
-        self.assertGreaterEqual(c, 1)
-
     def test_wav_data_offset_handles_standard_and_extra_chunks(self):
         # Standard 44-byte PCM WAV header
         fmt = b"fmt " + (16).to_bytes(4, "little") + b"\x00" * 16
@@ -217,7 +212,7 @@ class TestClipboard(unittest.TestCase):
 
     def test_type_text_copies_and_pastes_by_window_class(self):
         for cls, expected_mods in (
-            ("chrome-web.whatsapp.com__-Default", "CTRL"),
+            ("webapp-example", "CTRL"),
             ("com.mitchellh.ghostty", "CTRL SHIFT"),
         ):
             calls: list[tuple[list[str], object]] = []
@@ -409,6 +404,36 @@ class TestApplyUi(unittest.TestCase):
         ui_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
         self.assertEqual(ui_json["derived"]["gaps_out"], 20)
         self.assertIn("gaps_out = 20,", (self.cfg / "hypr/ui.lua").read_text(encoding="utf-8"))
+
+    def test_apply_gtk_hides_hidden_files_in_gtk3_and_gtk4(self):
+        apply_ui = load_module("apply_ui_unit", BIN_DIR / "apply-ui")
+        with (self.cfg / "ui/ui.toml").open("rb") as f:
+            cfg = tomllib.load(f)
+        calls: list[tuple[list[str], str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs.get("input", "")))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch.object(apply_ui, "THEMES_DIR", self.cfg / "ui/themes"), mock.patch.object(
+            apply_ui.subprocess, "run", side_effect=fake_run
+        ):
+            apply_ui.apply_gtk(cfg)
+
+        self.assertEqual(len(calls), 1)
+        cmd, blob = calls[0]
+        self.assertEqual(cmd, ["dconf", "load", "/"])
+        sections: dict[str, dict[str, str]] = {}
+        current = None
+        for line in blob.splitlines():
+            if line.startswith("[") and line.endswith("]"):
+                current = line[1:-1]
+                sections[current] = {}
+            elif "=" in line and current is not None:
+                k, v = line.split("=", 1)
+                sections[current][k] = v
+        for schema in ("org/gtk/settings/file-chooser", "org/gtk/gtk4/settings/file-chooser"):
+            self.assertEqual(sections[schema]["show-hidden"], "false")
 
 
 class TestApplyApps(unittest.TestCase):
@@ -723,22 +748,22 @@ class TestNetwork(unittest.TestCase):
 
     def test_parse_connections_handles_escaped_colons_and_primary(self):
         sample = (
-            "u1:Home\\:5G:802-11-wireless:yes:wlan0\n"
+            "u1:Office\\:5G:802-11-wireless:yes:wlan0\n"
             "u2:tailscale0:tun:yes:tailscale0\n"
-            "u3:Uni VPN:vpn:no:\n"
-            "u4:Proton WG:wireguard:yes:wg0\n"
+            "u3:Work VPN:vpn:no:\n"
+            "u4:WG Tunnel:wireguard:yes:wg0\n"
             "u5:tun0:tun:yes:tun0\n"
         )
         conns = self.net.parse_connections(sample)
-        self.assertEqual(conns[0]["name"], "Home:5G")
+        self.assertEqual(conns[0]["name"], "Office:5G")
         primary = self.net.active_primary_connection(conns)
         self.assertEqual(primary["uuid"], "u1")
 
         vpns = self.net.list_vpns(conns)
         self.assertEqual([(v["name"], v["type"], v["active"], v["source"]) for v in vpns], [
-            ("Proton WG", "WireGuard", True, "nm"),
+            ("WG Tunnel", "WireGuard", True, "nm"),
             ("tun0", "Tunnel", True, "external"),
-            ("Uni VPN", "VPN", False, "nm"),
+            ("Work VPN", "VPN", False, "nm"),
         ])
 
     def test_detect_dns_preset(self):
@@ -762,11 +787,11 @@ class TestDefaultApps(unittest.TestCase):
             apps_dir = root / "apps"
             apps_dir.mkdir()
             (apps_dir / "browser.desktop").write_text(
-                "[Desktop Entry]\nName=Helium\nMimeType=text/html;x-scheme-handler/http;application/pdf;\n",
+                "[Desktop Entry]\nName=Browser\nMimeType=text/html;x-scheme-handler/http;application/pdf;\n",
                 encoding="utf-8",
             )
             (apps_dir / "reader.desktop").write_text(
-                "[Desktop Entry]\nName=Papers\nMimeType=application/pdf;\n",
+                "[Desktop Entry]\nName=Reader\nMimeType=application/pdf;\n",
                 encoding="utf-8",
             )
             entries = self.da.scan_desktop_entries([apps_dir])
@@ -981,22 +1006,135 @@ class TestShellDebug(unittest.TestCase):
             self.assertEqual(summary["errors"], 0)
             self.assertEqual(summary["warnings"], 1)
 
+    def test_reload_toast_grace_delay_and_snappy_runtime_errors(self):
+        batcher = self.sd.NotificationBatcher(batch_sec=0.5, max_wait_sec=1.5, reload_grace_sec=2.5)
+        reload_events = [
+            self.sd.parse_quickshell_line(" ERROR: Failed to load configuration"),
+            self.sd.parse_quickshell_line(" WARN scene: @views/Bar.qml[12:2]: AudioView is not a type"),
+            self.sd.parse_quickshell_line(" ERROR: @shell.qml[10:2]: Type WallpaperView unavailable"),
+        ]
+        for ev in reload_events:
+            self.assertIsNotNone(ev)
+            self.assertTrue(self.sd.is_reload_error_event(ev))
+
+        runtime_err = self.sd.parse_quickshell_line(
+            " WARN scene: @Bar.qml[18:2]: TypeError: Cannot read property 'x' of null"
+        )
+        self.assertIsNotNone(runtime_err)
+        self.assertFalse(self.sd.is_reload_error_event(runtime_err))
+
+        # Reload error stays buffered past the normal 0.5s/1.5s windows while runtime errors still toast fast.
+        batcher.add(reload_events[0], 1, now_mono=100.0)
+        batcher.add(runtime_err, 1, now_mono=100.1)
+        self.assertEqual(batcher.pop_ready(now_mono=100.5), [])
+
+        ready_runtime = batcher.pop_ready(now_mono=100.65)
+        self.assertEqual([ev for ev, _ in ready_runtime], [runtime_err])
+        self.assertTrue(batcher.has_pending)
+        self.assertEqual(batcher.pop_ready(now_mono=102.0), [])
+
+        # `INFO: Configuration Loaded` within the grace window cancels pending reload toasts cleanly.
+        batcher.drop_reload_errors()
+        self.assertFalse(batcher.has_pending)
+        self.assertEqual(batcher.pop_ready(now_mono=103.0), [])
+
+        # Without a clean reload, the reload error toasts once the grace window elapses.
+        batcher.add(reload_events[1], 1, now_mono=200.0)
+        self.assertEqual(batcher.pop_ready(now_mono=202.4), [])
+        ready_reload = batcher.pop_ready(now_mono=202.5)
+        self.assertEqual([ev for ev, _ in ready_reload], [reload_events[1]])
+
+    def test_systemd_filters_bluez_teardown_hypr_no_coredump_and_terminal_scopes(self):
+        # HAL-124: PipeWire BlueZ node teardown race on Bluetooth disconnect is ignored...
+        for node in ("bluez_output.AA_BB_CC_DD_EE_FF.1-82", "bluez_input.AA_BB_CC_DD_EE_FF.0-83"):
+            self.assertIsNone(
+                self.sd.parse_systemd_journal_entry(
+                    {
+                        "_SYSTEMD_USER_UNIT": "pipewire.service",
+                        "PRIORITY": "3",
+                        "MESSAGE": f"pw.node: ({node}) running -> error (Received error event)",
+                    }
+                )
+            )
+        # ...while real PipeWire errors still alert.
+        pw_real = self.sd.parse_systemd_journal_entry(
+            {
+                "_SYSTEMD_USER_UNIT": "pipewire.service",
+                "PRIORITY": "3",
+                "MESSAGE": "pw.node: (alsa_output.pci-0000_00_1f.3.analog-stereo-42) running -> error (Received error event)",
+            }
+        )
+        self.assertIsNotNone(pw_real)
+        self.assertEqual(pw_real["location"], "pipewire.service")
+
+        # HAL-125: Hyprland --verify-config abnormal exit without coredump is ignored...
+        self.assertIsNone(
+            self.sd.parse_systemd_journal_entry(
+                {
+                    "SYSLOG_IDENTIFIER": "systemd-coredump",
+                    "PRIORITY": "2",
+                    "MESSAGE": "Process 4123 (Hyprland) of user 1000 terminated abnormally without generating a coredump.",
+                }
+            )
+        )
+        # ...while real Hyprland coredumps and other services' abnormal exits still alert.
+        hypr_real = self.sd.parse_systemd_journal_entry(
+            {
+                "SYSLOG_IDENTIFIER": "systemd-coredump",
+                "PRIORITY": "2",
+                "MESSAGE": "Process 4123 (Hyprland) of user 1000 dumped core.\n#0 real_crash",
+            }
+        )
+        self.assertIsNotNone(hypr_real)
+        self.assertEqual(hypr_real["message"], "Process (Hyprland) dumped core")
+        waybar_no_dump = self.sd.parse_systemd_journal_entry(
+            {
+                "SYSLOG_IDENTIFIER": "systemd-coredump",
+                "PRIORITY": "2",
+                "MESSAGE": "Process 999 (waybar) of user 1000 terminated abnormally without generating a coredump.",
+            }
+        )
+        self.assertIsNotNone(waybar_no_dump)
+
+        # HAL-140: Transient interactive terminal scopes are ignored...
+        for scope in (
+            "app-ghostty-surface-transient-42.scope",
+            "app-com.mitchellh.ghostty-12345.scope",
+            "app-kitty-999.scope",
+        ):
+            self.assertIsNone(
+                self.sd.parse_systemd_journal_entry(
+                    {
+                        "_SYSTEMD_USER_UNIT": scope,
+                        "SYSLOG_IDENTIFIER": "pipewire",
+                        "PRIORITY": "3",
+                        "MESSAGE": "pw.conf: can't load config pipewire.conf",
+                    }
+                )
+            )
+        # ...while the terminal service unit itself and non-terminal app scopes still alert.
+        ghostty_svc = self.sd.parse_systemd_journal_entry(
+            {
+                "_SYSTEMD_USER_UNIT": "app-com.mitchellh.ghostty.service",
+                "PRIORITY": "3",
+                "MESSAGE": "fatal renderer error",
+            }
+        )
+        self.assertIsNotNone(ghostty_svc)
+        firefox_scope = self.sd.parse_systemd_journal_entry(
+            {
+                "_SYSTEMD_USER_UNIT": "app-firefox-1234.scope",
+                "PRIORITY": "3",
+                "MESSAGE": "fatal sandbox crash",
+            }
+        )
+        self.assertIsNotNone(firefox_scope)
+
 
 class TestAudioDevices(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.ad = load_module("audio_devices_unit", LIB_DIR / "audio-devices.py")
-
-    def test_uac_terminal_type_parser(self):
-        # Standard Interface (class=1 Audio, subclass=1 Control) + Output Terminal 0x0302 (Headphones)
-        # + Input Terminal 0x0402 (Headset) + non-audio interface ignored.
-        iface_ac = bytes([9, 0x04, 0, 0, 0, 0x01, 0x01, 0, 0])
-        term_hp = bytes([9, 0x24, 0x03, 1, 0x02, 0x03, 0, 0, 0])
-        term_hs = bytes([12, 0x24, 0x02, 2, 0x02, 0x04, 0, 0, 0, 0, 0, 0])
-        iface_hid = bytes([9, 0x04, 1, 0, 0, 0x03, 0x00, 0, 0])
-        fake_after_hid = bytes([6, 0x24, 0x03, 3, 0x01, 0x03])
-        terms = self.ad.parse_uac_terminal_types(iface_ac + term_hp + term_hs + iface_hid + fake_after_hid)
-        self.assertEqual(terms, {0x0302, 0x0402})
 
     def test_port_availability_and_icon_classification(self):
         unplugged_mic = {
@@ -1006,17 +1144,16 @@ class TestAudioDevices(unittest.TestCase):
             "properties": {},
         }
         self.assertFalse(self.ad.is_port_available(unplugged_mic))
-        self.assertEqual(self.ad.classify_icon(unplugged_mic, is_sink=False, uac_types=set()), "mic")
+        self.assertEqual(self.ad.classify_icon(unplugged_mic, is_sink=False), "mic")
 
         usb_headphones = {
-            "description": "Generic USB Audio Stereo",
+            "description": "USB Headphones",
             "active_port": "analog-output",
             "ports": [{"name": "analog-output", "type": "Analog", "availability": "availability unknown"}],
             "properties": {},
         }
         self.assertTrue(self.ad.is_port_available(usb_headphones))
-        self.assertEqual(self.ad.classify_icon(usb_headphones, is_sink=True, uac_types={0x0302}), "headphones")
-        self.assertEqual(self.ad.classify_icon(usb_headphones, is_sink=True, uac_types={0x0301}), "speaker")
+        self.assertEqual(self.ad.classify_icon(usb_headphones, is_sink=True), "headphones")
 
         hdmi_sink = {
             "description": "GPU Digital Stereo",
@@ -1024,7 +1161,7 @@ class TestAudioDevices(unittest.TestCase):
             "ports": [{"name": "hdmi-output-0", "type": "HDMI", "availability": "available"}],
             "properties": {},
         }
-        self.assertEqual(self.ad.classify_icon(hdmi_sink, is_sink=True, uac_types=set()), "monitor")
+        self.assertEqual(self.ad.classify_icon(hdmi_sink, is_sink=True), "monitor")
 
         webcam_src = {
             "description": "Integrated Camera",
@@ -1032,7 +1169,7 @@ class TestAudioDevices(unittest.TestCase):
             "ports": [],
             "properties": {"device.form_factor": "webcam"},
         }
-        self.assertEqual(self.ad.classify_icon(webcam_src, is_sink=False, uac_types=set()), "webcam")
+        self.assertEqual(self.ad.classify_icon(webcam_src, is_sink=False), "webcam")
 
 
 class TestHal(unittest.TestCase):
@@ -1082,6 +1219,30 @@ class TestHal(unittest.TestCase):
         )
         self.assertTrue(denied["result"]["isError"])
         self.assertIn("I'm sorry", denied["result"]["content"][0]["text"])
+
+    def test_mcp_disables_eval_and_validates_numeric_args(self):
+        import io
+
+        tools = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})["result"]["tools"]
+        hal_sys = next(t for t in tools if t["name"] == "hal_system")
+        self.assertNotIn("eval", hal_sys["inputSchema"]["properties"]["subsystem"]["enum"])
+        self.assertNotIn("eval", hal_sys["description"].lower())
+
+        rejected = self.hal._mcp_handle_message(
+            {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "hal_system", "arguments": {"subsystem": "eval", "action": "1+1"}}}
+        )
+        self.assertTrue(rejected["result"]["isError"])
+        self.assertIn("unknown subsystem: eval", rejected["result"]["content"][0]["text"])
+
+        with self.assertRaises(self.hal.HalError) as ctx:
+            self.hal.op_window("resize", "abc", "100")
+        self.assertEqual(ctx.exception.code, 2)
+
+        err_buf = io.StringIO()
+        with contextlib.redirect_stderr(err_buf):
+            rc = self.hal.main(["events", "--count", "abc"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--count", err_buf.getvalue())
 
     def test_cargo_style_help_aliases_and_completions_sync(self):
         # Plain help has Cargo sections; colored help emits ANSI green/cyan.
@@ -1250,6 +1411,62 @@ class TestClipboardRegressions(unittest.TestCase):
     def test_insert_propagates_decode_failure(self):
         with mock.patch.object(self.cb.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
             self.assertEqual(self.cb.insert("42"), 3)
+
+    def test_copy_path_decodes_to_retained_dir_and_copies_without_newline(self):
+        with tempfile.TemporaryDirectory(prefix="test-clip-path-") as td:
+            calls: list[tuple[list[str], object]] = []
+            payloads = {
+                "42": b"\x89PNG\r\n\x1a\npng-bytes",
+                "43": b"RIFF\x00\x00\x00\x00WEBPwebp-bytes",
+                "44": b"\xff\xd8\xff\xe0jpeg-bytes",
+            }
+
+            def fake_run(cmd, **kwargs):
+                calls.append((cmd, kwargs.get("input")))
+                if cmd[:2] == ["cliphist", "decode"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=payloads[cmd[2]], stderr=b"")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.cb.subprocess, "run", side_effect=fake_run
+            ):
+                self.assertEqual(self.cb.copy_path("42", "PNG"), 0)
+                self.assertEqual(self.cb.copy_path("43"), 0)
+                self.assertEqual(self.cb.copy_path("44"), 0)
+
+            out_dir = Path(td) / "hal-clipboard"
+            for entry_id, ext in (("42", "png"), ("43", "webp"), ("44", "jpg")):
+                expected = out_dir / f"{entry_id}.{ext}"
+                self.assertEqual(expected.read_bytes(), payloads[entry_id])
+                self.assertIn((["wl-copy"], str(expected).encode()), calls)
+
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}, clear=False):
+            self.assertEqual(self.cb._retained_dir(), Path("/tmp/hal-clipboard"))
+
+    def test_copy_path_rejects_bad_inputs_and_propagates_failures(self):
+        with mock.patch.object(self.cb.subprocess, "run") as run_mock:
+            self.assertNotEqual(self.cb.copy_path("../bad", "png"), 0)
+            self.assertNotEqual(self.cb.copy_path("42", "../png"), 0)
+            run_mock.assert_not_called()
+
+        with tempfile.TemporaryDirectory(prefix="test-clip-path-fail-") as td:
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.cb.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["cliphist", "decode", "42"], 3, stdout=b""),
+            ):
+                self.assertEqual(self.cb.copy_path("42", "png"), 3)
+                self.assertFalse((Path(td) / "hal-clipboard" / "42.png").exists())
+
+            def fail_copy(cmd, **_kwargs):
+                if cmd[:2] == ["cliphist", "decode"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"\x89PNG\r\n\x1a\n", stderr=b"")
+                return subprocess.CompletedProcess(cmd, 5, stdout=b"", stderr=b"")
+
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.cb.subprocess, "run", side_effect=fail_copy
+            ):
+                self.assertEqual(self.cb.copy_path("42", "png"), 5)
 
 
 if __name__ == "__main__":

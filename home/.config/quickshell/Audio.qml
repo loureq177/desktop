@@ -103,9 +103,14 @@ Singleton {
 			source.audio.muted = !source.audio.muted;
 	}
 
+	function setCallMute(on: bool): void {
+		mutedForCall = on;
+		if (inputMuted !== on)
+			toggleInputMute();
+	}
+
 	function toggleCallMute(): void {
-		mutedForCall = !inputMuted;
-		toggleInputMute();
+		setCallMute(!inputMuted);
 	}
 
 	onMicInUseChanged: {
@@ -232,14 +237,76 @@ Singleton {
 		playerLastActive = next;
 	}
 
-	// All active/usable MPRIS players (excluding playerctld and idle empty browser shells
-	// with PlaybackStatus=Stopped, CanPlay=false, and no track title), playing first, then MRU.
+	// All active/usable MPRIS players (excluding playerctld, ignored system utilities, and idle
+	// empty browser shells with PlaybackStatus=Stopped, CanPlay=false, and no track title),
+	// playing first, then MRU.
 	readonly property var mprisPlayers: (Mpris.players.values ?? [])
-		.filter(p => p && !String(p.dbusName || "").endsWith(".playerctld")
+		.filter(p => p && !AudioModel.isIgnoredMprisPlayer(p)
 			&& (p.isPlaying || p.canPlay || String(p.trackTitle || "").trim() !== ""))
 		.sort((a, b) => (b.isPlaying ? 1 : 0) - (a.isPlaying ? 1 : 0)
 			|| (root.playerLastActive[b.dbusName] ?? 0) - (root.playerLastActive[a.dbusName] ?? 0)
 			|| String(a.identity || "").localeCompare(String(b.identity || "")))
+
+	// Non-MPRIS qualified streams with an Active PipeWire link and not per-app muted.
+	readonly property var externalActiveStreams: (root.linkActiveStreams ?? []).filter(n => !root.mprisFor(n))
+
+	// IDs of non-MPRIS active streams currently producing audible audio so silent lingering
+	// Active links (e.g. paused games) do not falsely pause MPRIS playback.
+	property var audibleExternalStreamIds: ({})
+	property var singletonState: AudioModel.createSingletonState()
+	property bool singletonReady: false
+
+	function setExternalStreamAudible(id: int, audible: bool): void {
+		if (id < 0)
+			return;
+		if (!!audibleExternalStreamIds[id] === audible)
+			return;
+		var next = Object.assign({}, audibleExternalStreamIds);
+		if (audible)
+			next[id] = true;
+		else
+			delete next[id];
+		audibleExternalStreamIds = next;
+		reconcileSingletonPlayback();
+	}
+
+	onExternalActiveStreamsChanged: {
+		var pruned = AudioModel.pruneQualifiedIds(audibleExternalStreamIds, externalActiveStreams);
+		if (pruned !== null) {
+			audibleExternalStreamIds = pruned;
+			reconcileSingletonPlayback();
+		}
+	}
+
+	onMprisPlayersChanged: reconcileSingletonPlayback()
+
+	function reconcileSingletonPlayback(): void {
+		var audibleExternal = (root.externalActiveStreams ?? []).filter(n => !!root.audibleExternalStreamIds[n.id]);
+		var result = AudioModel.reconcileSingletonPlayback(
+			root.singletonState,
+			root.mprisPlayers,
+			audibleExternal,
+			Date.now(),
+			!root.singletonReady
+		);
+		root.singletonState = result.nextState;
+		for (var i = 0; i < result.toPause.length; i++) {
+			var p = result.toPause[i];
+			if (p && p.canPause && p.isPlaying)
+				p.pause();
+		}
+	}
+
+	// Seed already-playing media while D-Bus/PipeWire finish initial discovery on startup/reload.
+	Timer {
+		id: singletonStartupTimer
+		interval: 1000
+		running: true
+		onTriggered: {
+			root.singletonReady = true;
+			root.reconcileSingletonPlayback();
+		}
+	}
 
 	// Playback streams truly producing sound right now: combines PipeWire Active links with
 	// live sink peak detection and MPRIS state so pausing clears the bar in ~280 ms while
@@ -387,22 +454,7 @@ Singleton {
 	}
 
 	function mprisFor(node: var): var {
-		var props = node?.properties ?? ({});
-		var title = streamTitle(node).toLowerCase();
-		var bin = String(props["application.process.binary"] || "").toLowerCase();
-		var pid = String(props["application.process.id"] || "");
-		var players = mprisPlayers;
-		if (pid !== "") {
-			var byPid = players.find(p => String(p.dbusName || "").endsWith(".instance" + pid));
-			if (byPid)
-				return byPid;
-		}
-		return players.find(p => {
-			var id = String(p.identity || "").toLowerCase();
-			var de = String(p.desktopEntry || "").toLowerCase();
-			return (id !== "" && (id === title || title.includes(id) || id.includes(title)))
-				|| (bin !== "" && de !== "" && (de === bin || de.includes(bin) || bin.includes(de)));
-		}) ?? null;
+		return AudioModel.findMprisForStream(node, mprisPlayers);
 	}
 
 	function streamSubtitle(node: var): string {
@@ -505,7 +557,8 @@ Singleton {
 		}
 	}
 
-	// Track MPRIS playback transitions so MRU ordering stays accurate even while Sound is closed.
+	// Track MPRIS playback transitions so MRU ordering and singleton playback stay accurate
+	// even while Sound is closed.
 	Variants {
 		model: Mpris.players.values
 
@@ -515,10 +568,12 @@ Singleton {
 			onPlayingChanged: {
 				if (modelData?.dbusName)
 					root.touchPlayer(modelData.dbusName);
+				root.reconcileSingletonPlayback();
 			}
 			Component.onCompleted: {
 				if (modelData?.isPlaying && modelData?.dbusName)
 					root.touchPlayer(modelData.dbusName);
+				root.reconcileSingletonPlayback();
 			}
 		}
 	}
@@ -587,6 +642,39 @@ Singleton {
 				onTriggered: {
 					if (!(cand.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
 						cand.qualifyTimer.stop();
+				}
+			}
+		}
+	}
+
+	// Monitor non-MPRIS qualified active streams so genuinely audible non-MPRIS media/games
+	// pause playing MPRIS players without false pauses from silent lingering Active links.
+	Variants {
+		model: root.externalActiveStreams
+
+		QtObject {
+			id: ext
+			required property PwNode modelData
+			readonly property int streamId: modelData?.id ?? -1
+
+			readonly property PwNodePeakMonitor peakMonitor: PwNodePeakMonitor {
+				node: ext.modelData
+				enabled: ext.modelData !== null
+				onPeakChanged: {
+					if (peak > AudioModel.AUDIBLE_PEAK_THRESHOLD) {
+						ext.silenceTimer.stop();
+						root.setExternalStreamAudible(ext.streamId, true);
+					} else if (root.audibleExternalStreamIds[ext.streamId] && !ext.silenceTimer.running) {
+						ext.silenceTimer.start();
+					}
+				}
+			}
+
+			readonly property Timer silenceTimer: Timer {
+				interval: AudioModel.EXTERNAL_SILENCE_MS
+				onTriggered: {
+					if (!(ext.peakMonitor.peak > AudioModel.AUDIBLE_PEAK_THRESHOLD))
+						root.setExternalStreamAudible(ext.streamId, false);
 				}
 			}
 		}

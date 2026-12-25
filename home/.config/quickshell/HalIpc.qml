@@ -375,13 +375,15 @@ Scope {
 				var cm = root.parseBool(value || target);
 				if (cm === null)
 					Audio.toggleCallMute();
-				else if (Audio.mutedForCall !== cm)
-					Audio.toggleCallMute();
+				else
+					Audio.setCallMute(cm);
 				return root.ok({ mutedForCall: Audio.mutedForCall, inputMuted: Audio.inputMuted });
 			}
 			if (act === "stream-volume" || act === "stream-mute" || act === "stream-focus") {
 				var list = Audio.streams || [];
-				var needle = String(target || "").toLowerCase();
+				var needle = String(target || "").trim().toLowerCase();
+				if (needle === "")
+					return root.err("audio stream target required");
 				var idNum = parseInt(needle, 10);
 				var match = null;
 				for (var i = 0; i < list.length; i++) {
@@ -416,7 +418,9 @@ Scope {
 			}
 			if (act === "sink" || act === "source") {
 				var devs = Audio.devices(act === "sink") || [];
-				var q = String(target || "").toLowerCase();
+				var q = String(target || "").trim().toLowerCase();
+				if (q === "")
+					return root.err(act + " device target required");
 				var did = parseInt(q, 10);
 				var chosen = null;
 				for (var j = 0; j < devs.length; j++) {
@@ -595,7 +599,9 @@ Scope {
 					if (System.btEnabled !== bwant)
 						System.toggleBt();
 				} else if (act === "connect" || act === "disconnect") {
-					var q = String(target || "").toLowerCase();
+					var q = String(target || "").trim().toLowerCase();
+					if (q === "")
+						return root.err("bluetooth device target required");
 					var found = null;
 					for (var k = 0; k < devs.length; k++) {
 						var bd = devs[k];
@@ -695,6 +701,9 @@ Scope {
 				} catch (e) {
 					parsed = value;
 				}
+				var defVal = Prefs.defaults[key];
+				if (Array.isArray(defVal) ? !Array.isArray(parsed) : typeof parsed !== typeof defVal)
+					return root.err("invalid type for pref " + key + " (expected " + (Array.isArray(defVal) ? "array" : typeof defVal) + ")");
 				Prefs.set(key, parsed);
 				return root.ok({ key: key, value: Prefs.values[key] });
 			}

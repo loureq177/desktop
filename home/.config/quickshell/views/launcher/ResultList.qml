@@ -417,31 +417,11 @@ SelectList {
 		}
 
 		// The heading's name inside its divider: ── NAME ──────
-		RowLayout {
+		SectionDivider {
 			visible: row.heading !== ""
 			width: parent.width
 			height: list.headingHeight
-			spacing: 8
-
-			Rectangle {
-				Layout.preferredWidth: 12
-				Layout.preferredHeight: 1
-				color: Theme.tileBorder
-			}
-
-			StyledText {
-				text: row.heading.toUpperCase()
-				font.pixelSize: Theme.fontSizeTiny
-				font.bold: true
-				font.letterSpacing: 1
-				color: Theme.textMuted
-			}
-
-			Rectangle {
-				Layout.fillWidth: true
-				Layout.preferredHeight: 1
-				color: Theme.tileBorder
-			}
+			title: row.heading
 		}
 
 		RowLayout {

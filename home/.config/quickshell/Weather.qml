@@ -2,6 +2,7 @@ pragma Singleton
 import Quickshell
 import Quickshell.Io
 import QtQuick
+import "widgets"
 import "WeatherModel.js" as WeatherModel
 
 // Open-Meteo's forecast every 15 minutes, for the town set in the settings (Open-Meteo's
@@ -43,23 +44,41 @@ Singleton {
 		retries = 0;
 	}
 
-	// Single-flight JSON fetcher (GET or POST with JSON body).
+	// Single-flight JSON fetcher (GET or POST with JSON body) via CommandRunner.
 	function fetchJson(url: string, timeoutSec: int, onOk, onErr, postBody): void {
-		if (fetcher.running || wifiScanner.running) {
+		if (fetcher.busy || wifiScanner.busy) {
 			refreshPending = true;
 			return;
 		}
-		fetcher.onOk = onOk;
-		fetcher.onErr = onErr;
 		var args = root.curl.concat(["--max-time", String(timeoutSec)]);
 		if (postBody !== undefined && postBody !== null)
 			args = args.concat(["-X", "POST", "-H", "Content-Type: application/json", "-d", JSON.stringify(postBody)]);
-		fetcher.command = args.concat([url]);
-		fetcher.running = true;
+		fetcher.run(args.concat([url]), {
+			done: (code, out) => {
+				if (root.refreshPending) {
+					root.refreshPending = false;
+					Qt.callLater(root.refresh);
+					return;
+				}
+				if (code !== 0 || out.trim() === "") {
+					if (onErr)
+						onErr();
+					return;
+				}
+				try {
+					var parsed = JSON.parse(out);
+					if (onOk)
+						Qt.callLater(() => onOk(parsed));
+				} catch (e) {
+					if (onErr)
+						onErr();
+				}
+			}
+		});
 	}
 
 	function refresh(): void {
-		if (fetcher.running || wifiScanner.running) {
+		if (fetcher.busy || wifiScanner.busy) {
 			refreshPending = true;
 			return;
 		}
@@ -91,8 +110,26 @@ Singleton {
 	}
 
 	function detectAuto(keepError: bool): void {
-		wifiScanner.keepError = keepError;
-		wifiScanner.running = true;
+		wifiScanner.run(["nmcli", "-t", "-f", "BSSID,SIGNAL", "dev", "wifi", "list"], {
+			done: (code, out) => {
+				if (root.refreshPending) {
+					root.refreshPending = false;
+					Qt.callLater(root.refresh);
+					return;
+				}
+				var aps = code === 0 ? WeatherModel.parseWifiAps(out) : [];
+				if (aps.length === 0) {
+					Qt.callLater(() => root.fetchByIp(keepError));
+					return;
+				}
+				if (root.wifiPlace && root.wifiPlace.bssid === aps[0].macAddress) {
+					var p = root.wifiPlace;
+					Qt.callLater(() => root.fetchForecast(p.latitude, p.longitude, p.name, keepError));
+					return;
+				}
+				Qt.callLater(() => root.fetchByWifi(aps, keepError));
+			}
+		});
 	}
 
 	function fetchByWifi(aps: var, keepError: bool): void {
@@ -208,59 +245,14 @@ Singleton {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: wifiScanner
-		property bool keepError: false
-		command: ["nmcli", "-t", "-f", "BSSID,SIGNAL", "dev", "wifi", "list"]
-		stdout: StdioCollector { id: wifiOut }
-		onExited: code => {
-			if (root.refreshPending) {
-				root.refreshPending = false;
-				Qt.callLater(root.refresh);
-				return;
-			}
-			var aps = code === 0 ? WeatherModel.parseWifiAps(wifiOut.text) : [];
-			if (aps.length === 0) {
-				Qt.callLater(() => root.fetchByIp(wifiScanner.keepError));
-				return;
-			}
-			if (root.wifiPlace && root.wifiPlace.bssid === aps[0].macAddress) {
-				var p = root.wifiPlace;
-				Qt.callLater(() => root.fetchForecast(p.latitude, p.longitude, p.name, wifiScanner.keepError));
-				return;
-			}
-			Qt.callLater(() => root.fetchByWifi(aps, wifiScanner.keepError));
-		}
+		mode: "latest"
 	}
 
-	Process {
+	CommandRunner {
 		id: fetcher
-		property var onOk: null
-		property var onErr: null
-		stdout: StdioCollector { id: fetchOut }
-		onExited: code => {
-			var ok = onOk, err = onErr;
-			onOk = null;
-			onErr = null;
-			if (root.refreshPending) {
-				root.refreshPending = false;
-				Qt.callLater(root.refresh);
-				return;
-			}
-			if (code !== 0 || fetchOut.text.trim() === "") {
-				if (err)
-					err();
-				return;
-			}
-			try {
-				var parsed = JSON.parse(fetchOut.text);
-				if (ok)
-					Qt.callLater(() => ok(parsed));
-			} catch (e) {
-				if (err)
-					err();
-			}
-		}
+		mode: "latest"
 	}
 
 	Connections {

@@ -12,6 +12,10 @@ Singleton {
 
 	// --- Memory (/proc/meminfo: 5 s while Actions is open or RAM > 70%, 15 s idle) -
 	property int memoryPercent: -1
+	// Notify once at >= 90% RAM; re-arm once usage drops back to <= 80%.
+	property bool memoryWarned: false
+	readonly property int memoryWarnThreshold: 90
+	readonly property int memoryRearmThreshold: 80
 
 	Timer {
 		interval: Panels.active === "actions" || root.memoryPercent > 70 ? 5000 : 15000
@@ -29,6 +33,25 @@ Singleton {
 			var total = Number((text.match(/MemTotal:\s+(\d+)/) || [0, 0])[1]);
 			var avail = Number((text.match(/MemAvailable:\s+(\d+)/) || [0, 0])[1]);
 			root.memoryPercent = total > 0 ? Math.round((total - avail) * 100 / total) : -1;
+		}
+	}
+
+	onMemoryPercentChanged: root.warnHighMemory()
+
+	function warnHighMemory(): void {
+		if (root.memoryPercent < 0)
+			return;
+		if (root.memoryPercent <= root.memoryRearmThreshold) {
+			root.memoryWarned = false;
+			return;
+		}
+		if (root.memoryPercent >= root.memoryWarnThreshold && !root.memoryWarned) {
+			root.memoryWarned = true;
+			Quickshell.execDetached([
+				"notify-send", "--app-name", "System", "-u", "critical", "-i", "dialog-warning",
+				"High memory usage",
+				root.memoryPercent + "% of RAM in use"
+			]);
 		}
 	}
 

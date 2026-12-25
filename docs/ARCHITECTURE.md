@@ -24,7 +24,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `shell.qml`: root loader assembling views and singletons.
 - **State singletons**: `Theme.qml`, `Prefs.qml`, `Panels.qml`, `Hypr.qml`, `Audio.qml`, `Battery.qml`, `Brightness.qml`, `Modes.qml`, `Notifications.qml`, `Settings.qml`, `Commands.qml`, `Keybinds.qml`, `System.qml`, `Weather.qml`.
 - **IPC seam**: `HalIpc.qml` (`IpcHandler { target: "hal" }`) is the single JSON RPC surface between external callers (`hal`) and Quickshell state/actions.
-- **Primitives**: `widgets/` (`CommandRunner`, `Drawer`, `ModalWindow`, `SelectList`, `LineIcon`, `StyledText`, etc.) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
+- **Primitives**: `widgets/` (`CommandRunner`, `Drawer`, `SectionDivider`, `SelectList`, `LineIcon`, `StyledText`, etc.) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
 - **Views**: `views/` (`Bar`, `ActionsDrawer`, `LockScreen`, `Screensaver`, `LookView`, `NotificationCenter`, `NotificationToasts`, `Osd`, `PowerView`, `RecordOverlay`, `SpecialOverlay`, `WeatherView`, `launcher/*`, `actionmenu/*`).
 
 ### 3. CLI, MCP & User Scripts (`home/.local/bin/`, `home/.local/lib/`)

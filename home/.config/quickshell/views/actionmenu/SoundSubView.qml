@@ -264,7 +264,7 @@ SubViewPage {
 				if (st)
 					Audio.setStreamVolume(st, Audio.streamVolume(st) + 2 * side);
 			} else if (navRow === outRow) {
-				Audio.setVolume(Audio.volume + 2 * side);
+				Audio.step(2 * side);
 			} else if (navRow === micRow) {
 				Audio.setInputVolume(Audio.inputVolume + 2 * side);
 			} else {

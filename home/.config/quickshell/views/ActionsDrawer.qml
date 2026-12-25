@@ -22,6 +22,13 @@ Drawer {
 	property int editIndex: 0
 	property string dragId: ""
 
+	onEditInAvailableChanged: {
+		if (editInAvailable)
+			mainFlick.contentY = Math.max(0, mainFlick.contentHeight - mainFlick.height);
+		else
+			mainFlick.contentY = 0;
+	}
+
 	readonly property var pages: ({ main: mainPage, sound: soundPage, network: networkPage, wifi: networkPage, bluetooth: btPage, nightlight: nightPage, focus: focusPage, record: recordPage })
 	tall: subView === "sound"
 	contentHeight: (pages[subView] ?? mainPage).implicitHeight
@@ -248,7 +255,7 @@ Drawer {
 	// Sideways the volume moves by 2%, brightness by 5%, a row of tiles to its other tile.
 	function moveSide(delta: int): void {
 		if (navRow === 0)
-			Audio.setVolume(Audio.volume + 2 * delta);
+			Audio.step(2 * delta);
 		else if (navRow < sliders.length)
 			Brightness.setPercent(Brightness.percent + 5 * delta);
 		else {
@@ -768,8 +775,10 @@ Drawer {
 			case Qt.Key_Space:
 				if (win.navRow === 0)
 					event.key === Qt.Key_Space ? Audio.toggleMute() : volRow.pageRequested();
-				else if (win.navRow < win.sliders.length)
-					event.key === Qt.Key_Space || briRow.pageRequested();
+				else if (win.navRow < win.sliders.length) {
+					if (event.key !== Qt.Key_Space)
+						briRow.pageRequested();
+				}
 				else if (tile)
 					event.key === Qt.Key_Space ? tile.flip() : tile.open();
 				break;
