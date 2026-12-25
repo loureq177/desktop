@@ -1601,6 +1601,38 @@ class TestHal(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertFalse(json.loads(out)["healthy"])
 
+    def test_cli_fetch_json_and_rendered_art_contract(self):
+        fake_fetch = {
+            "host": {"user": "tester", "hostname": "box"},
+            "hal": {"version": "0.2.0", "commands": 30, "mcpTools": 10, "healthy": True, "issues": [], "shellDebug": {"errors": 0, "warnings": 1}},
+            "system": {"os": "Arch Linux", "kernel": "6.12.0", "uptimeSeconds": 7500, "cpu": "Ryzen 5", "memory": {"usedGiB": 4.0, "totalGiB": 16.0, "percent": 25.0}},
+            "compositor": {"hyprland": "0.57.2", "quickshell": "0.3.2"},
+            "services": {"units": {"quickshell": "active", "hypridle": "active"}, "active": 2, "total": 2},
+            "codebase": {"totalFiles": 100, "totalLines": 12400, "byLanguage": {"qml": {"files": 50, "lines": 8000}, "lua": {"files": 6, "lines": 2000}}},
+            "state": {
+                "shell": {"look": {"theme": "github", "wallpaperName": "waves"}, "modes": {"awake": True}, "audio": {"volume": 50, "muted": False, "inputVolume": 80, "inputMuted": False, "players": []}, "battery": {"present": True, "percent": 80, "status": "Charging"}, "notifications": {"count": 2}, "system": {"net": {"wifiStatus": "Home", "btConnected": [], "btEnabled": False}}},
+                "hyprland": {"windowCount": 3, "workspaces": [{"id": 1}], "monitors": [{"name": "eDP-1", "height": 1080, "scale": 1}], "monitorLayout": {"valid": True}},
+            },
+            "ui": {"colors": {"bg_main": "#0d1117", "accent_blue": "#58a6ff"}, "derived": {"gaps_out": 12}, "rounding": {"window": 12}},
+        }
+        with mock.patch.object(self.hal, "op_fetch", return_value=fake_fetch):
+            rc_json, out_json, _ = self._run_cli(["fetch", "--json"])
+            self.assertEqual(rc_json, 0)
+            self.assertEqual(json.loads(out_json)["hal"]["version"], "0.2.0")
+
+            rc_plain, out_plain, _ = self._run_cli(["f", "--color=never"])
+            self.assertEqual(rc_plain, 0)
+            self.assertNotIn("\033[", out_plain)
+            self.assertIn("H A L   9000", out_plain)
+            self.assertIn("tester@box", out_plain)
+            self.assertIn("12.4k LOC", out_plain)
+            self.assertIn("2/2 active", out_plain)
+
+            rc_col, out_col, _ = self._run_cli(["fetch", "--color=always"])
+            self.assertEqual(rc_col, 0)
+            self.assertIn("\033[38;2;", out_col)
+            self.assertIn("███", out_col)
+
     def test_mcp_stdio_end_to_end_newline_and_content_length_protocol(self):
         # 1. Newline-delimited JSON-RPC session: initialize, silent notification, lists, read, call, errors.
         messages = [

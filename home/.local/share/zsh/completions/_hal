@@ -20,6 +20,7 @@ _hal() {
   commands=(
     'state:Show full live snapshot of shell & Hyprland'
     'health:Check Hyprland, Lua, Quickshell IPC, monitors & systemd'
+    'fetch:Show HAL 9000 art with live shell, system & codebase metrics'
     'panel:Open, close, toggle, or inspect Quickshell panels'
     'mode:Control desktop modes (focus, nightlight, awake, battery-care, timer, record, dictation, debug)'
     'audio:Master/mic volume, per-app streams, output & input devices'

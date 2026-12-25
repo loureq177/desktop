@@ -316,6 +316,30 @@ def op_health() -> dict[str, Any]:
     }
 
 
+def _load_fetch_module() -> Any:
+    import importlib.util
+
+    path = Path(__file__).resolve().parent.parent / "lib" / "dotfiles" / "hal_fetch.py"
+    spec = importlib.util.spec_from_file_location("hal_fetch", path)
+    if spec is None or spec.loader is None:
+        raise HalError(f"cannot load hal_fetch module from {path}")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def op_fetch() -> dict[str, Any]:
+    mod = _load_fetch_module()
+    return mod.collect_fetch(
+        version=VERSION,
+        hal_script=Path(__file__),
+        command_count=len(COMMANDS),
+        mcp_tool_count=len(MCP_TOOLS),
+        get_state=op_state,
+        get_health=op_health,
+    )
+
+
 def op_panel(action: str = "status", name: str = "", mode: str = "") -> Any:
     return qs_hal("panel", action, name, mode)
 
@@ -1324,6 +1348,14 @@ COMMANDS: list[dict[str, Any]] = [
         "examples": [("hal health", "Run one-shot desktop diagnostic")],
     },
     {
+        "name": "fetch",
+        "aliases": ["f"],
+        "summary": "Show HAL 9000 art with live shell, system & codebase metrics",
+        "usage": "hal fetch [OPTIONS]",
+        "actions": [],
+        "examples": [("hal fetch", "Display HAL 9000 system & shell summary"), ("hal fetch --json", "Dump fetch metrics as JSON")],
+    },
+    {
         "name": "panel",
         "aliases": ["p"],
         "summary": "Open, close, toggle, or inspect Quickshell panels",
@@ -2235,6 +2267,8 @@ def _print_result(cmd: str, data: Any, as_json: bool, color_mode: str = "auto") 
         print(_fmt_state(data, s))
     elif cmd == "health" and isinstance(data, dict):
         print(_fmt_health(data, s))
+    elif cmd == "fetch" and isinstance(data, dict):
+        print(_load_fetch_module().format_fetch(data, s))
     elif cmd == "audio" and isinstance(data, dict):
         print(_fmt_audio(data, s))
     elif cmd == "media" and isinstance(data, dict):
@@ -2812,6 +2846,8 @@ def main(argv: list[str]) -> int:
             res: Any = op_state()
         elif cmd == "health":
             res = op_health()
+        elif cmd == "fetch":
+            res = op_fetch()
         elif cmd == "panel":
             res = op_panel(arg(0, "status"), arg(1), arg(2))
         elif cmd == "mode":
