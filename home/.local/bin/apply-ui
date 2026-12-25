@@ -97,9 +97,10 @@ def write(path, content):
 # GTK and the portals read these from dconf. Hyprland sets them again at every
 # start (--gtk): dconf needs the session bus, which install.sh may not have.
 def apply_gtk(cfg):
-    # The file chooser opens in the folder the program runs in (home, for
-    # the portal), not in Recent, and lists folders first, dotfiles included.
-    file_chooser = {"startup-mode": "cwd", "sort-directories-first": True, "show-hidden": True}
+    # The file chooser (and Nautilus, which shares GTK's file-chooser schema)
+    # opens in the folder the program runs in (home, for the portal), not in
+    # Recent, lists folders first, and hides dotfiles by default.
+    file_chooser = {"startup-mode": "cwd", "sort-directories-first": True, "show-hidden": False}
     accent = "blue"
     with contextlib.suppress(OSError, ValueError):
         accent = load_theme(cfg["theme"]["name"]).get("accent", "blue")

@@ -124,6 +124,12 @@ if ! err="$(stow --simulate --restow --target ~ home 2>&1)"; then
 fi
 stow --verbose --restow --target ~ home
 
+# With --no-dotfiles, ensure Ghostty still loads hal's arch.conf and theme (ui.conf).
+if [ ! -e "$cfg_dir/ghostty/config" ]; then
+    mkdir -p "$cfg_dir/ghostty"
+    printf 'config-file = arch.conf\n' >"$cfg_dir/ghostty/config"
+fi
+
 _log_info "Rendering the browser and the apps..."
 "$HOME/.local/bin/apply-apps" --no-reload || _log_warn "Failed to render ~/.config/apps/apps.toml."
 
@@ -168,7 +174,7 @@ systemctl --user daemon-reload 2>/dev/null || true
 # units in ~/.config/systemd/user are somebody else's business.
 while IFS= read -r unit; do
     base="$(basename "$unit")"
-    [[ "$base" == *@.* ]] && continue
+    [[ "$base" == *@.* || "$base" == "shell-debug.service" ]] && continue
     enable_user_unit "$base"
 done < <(grep -l '^\[Install\]' home/.config/systemd/user/*.{timer,service,socket,path} 2>/dev/null | sort)
 # Shipped by their packages, configured here; the session starts them.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, Input.js, CommandQueue.js).
+// Unit tests for Quickshell JS modules (Search.js, WeatherModel.js, SettingsModel.js, AudioModel.js, BatteryModel.js, Input.js, CommandQueue.js).
 // Zero external dependencies: uses Node's built-in assert + vm to evaluate QML JS libraries.
 
 import assert from "node:assert/strict";
@@ -31,14 +31,14 @@ function test(name, fn) {
 // --- Search.js ---------------------------------------------------------------
 const Search = loadQmlJs("Search.js");
 
-test("Search.fieldScore handles prefix, word boundary, substring, Polish letters, and 1-char rule", () => {
+test("Search.fieldScore handles prefix, word boundary, substring, Unicode letters, and 1-char rule", () => {
 	assert.equal(Search.fieldScore("Firefox", "fire"), 0);
-	assert.equal(Search.fieldScore("Google Chrome", "chr"), 1);
-	assert.equal(Search.fieldScore("Zażółć gęślą", "gęś"), 1);
+	assert.equal(Search.fieldScore("Web Browser", "bro"), 1);
+	assert.equal(Search.fieldScore("Café résumé", "rés"), 1);
 	assert.equal(Search.fieldScore("Firefox", "fox"), 2);
 	// Single-letter queries match prefix or word start, never middle substring.
 	assert.equal(Search.fieldScore("Firefox", "f"), 0);
-	assert.equal(Search.fieldScore("Google Chrome", "c"), 1);
+	assert.equal(Search.fieldScore("Web Browser", "b"), 1);
 	assert.equal(Search.fieldScore("Firefox", "x"), -1);
 	assert.equal(Search.fieldScore("", "a"), -1);
 	assert.equal(Search.fieldScore("Firefox", ""), -1);
@@ -71,9 +71,9 @@ test("Search.emojiScore matches exact, prefix, Damerau-Levenshtein typos/inflect
 	// "care" matches "Battery care" as a strong word-start (score 1), beating weak fuzzy command matches.
 	assert.equal(Search.fieldScore("Battery care", "care"), 1);
 	assert.ok(Search.fieldScore("Battery care", "care") < Search.fieldScore("Color picker", "care") || Search.fieldScore("Color picker", "care") === -1);
-	// Unicode diacritic folding works across Latin locales (German, French, Polish).
+	// Unicode diacritic folding works across Latin locales (including non-NFD Polish ł/Ł).
 	assert.equal(Search.fieldScore("Überblick", "uber"), 0);
-	assert.equal(Search.fieldScore("Łódź", "lodz"), 0);
+	assert.equal(Search.fieldScore("Głośno", "glosno"), 0);
 	assert.equal(Search.emojiScore("flag: São Tomé & Príncipe", "sao tome"), 0);
 	// "smile" does not false-match unrelated longer words like "silence".
 	assert.equal(Search.emojiScore("shushing face silence shushing_face quiet", "smile"), -1);
@@ -162,18 +162,18 @@ const Weather = loadQmlJs("WeatherModel.js");
 
 test("WeatherModel parses nmcli Wi-Fi APs and reverse-geocoded city names", () => {
 	const raw = [
-		"90\\:5C\\:44\\:53\\:E1\\:FC:92",
-		"AC\\:22\\:05\\:B2\\:54\\:65:59",
-		"90\\:5C\\:44\\:53\\:E1\\:FC:80",
+		"02\\:00\\:00\\:00\\:00\\:01:92",
+		"02\\:00\\:00\\:00\\:00\\:02:59",
+		"02\\:00\\:00\\:00\\:00\\:01:80",
 		"invalid:50",
 		"",
 	].join("\n");
 	same(Weather.parseWifiAps(raw), [
-		{ macAddress: "90:5c:44:53:e1:fc", signalStrength: -54 },
-		{ macAddress: "ac:22:05:b2:54:65", signalStrength: -70 },
+		{ macAddress: "02:00:00:00:00:01", signalStrength: -54 },
+		{ macAddress: "02:00:00:00:00:02", signalStrength: -70 },
 	]);
-	assert.equal(Weather.parseReverseCity({ city: "Jaworzno", locality: "Jaworzno" }), "Jaworzno");
-	assert.equal(Weather.parseReverseCity({ address: { town: "Chrzanów" } }), "Chrzanów");
+	assert.equal(Weather.parseReverseCity({ city: "Springfield", locality: "Springfield" }), "Springfield");
+	assert.equal(Weather.parseReverseCity({ address: { town: "Rivertown" } }), "Rivertown");
 	assert.equal(Weather.parseReverseCity(null), "");
 });
 
@@ -314,11 +314,11 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 	same(SettingsModel.parseTable(rawLua, true), raw);
 
 	const nested = {
-		'desc:LG "Ultra"': { mode: "2560x1440@144.00", scale: 1.25, vrr: 2, active: true },
+		'desc:Monitor "A"': { mode: "2560x1440@144.00", scale: 1.25, vrr: 2, active: true },
 		"eDP-1": { mode: "1920x1080@60.00", scale: 1, transform: 0 },
-		[SettingsModel.layoutKey(["desc:iiyama", "desc:BOE 0x0998"])]: {
-			"desc:BOE 0x0998": "0x360",
-			"desc:iiyama": "1920x0",
+		[SettingsModel.layoutKey(["desc:Monitor B", "desc:Panel A"])]: {
+			"desc:Panel A": "0x360",
+			"desc:Monitor B": "1920x0",
 		},
 	};
 	assert.equal(SettingsModel.layoutKey(["desc:B", "desc:A"]), "layout:desc:A|desc:B");
@@ -330,10 +330,10 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 	same(SettingsModel.parseTable('return {\n\t["a"] = { x = 1, y = "ok" }\n}\n', false), { a: { x: 1, y: "ok" } });
 
 	assert.equal(SettingsModel.luaTree("decoration:blur:passes", "3"), '{ ["decoration"] = { ["blur"] = { ["passes"] = 3 } } }');
-	const mon = { name: "DP-1", description: "Dell U27", width: 2560, height: 1440, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 };
+	const mon = { name: "DP-1", description: "Monitor B", width: 2560, height: 1440, refreshRate: 60, x: 0, y: 0, scale: 1, transform: 0 };
 	assert.equal(
-		SettingsModel.monitorCall(mon, { "desc:Dell U27": { vrr: 2 } }, { scale: 1.25 }),
-		'hl.monitor({ output = "desc:Dell U27", mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
+		SettingsModel.monitorCall(mon, { "desc:Monitor B": { vrr: 2 } }, { scale: 1.25 }),
+		'hl.monitor({ output = "desc:Monitor B", mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
 	);
 });
 
@@ -347,14 +347,32 @@ test("SettingsModel parses idle.conf, XKB layouts, and display 1/120 scales", ()
 		{ label: "Polish", value: "pl" },
 	]);
 
-	const scales1080 = SettingsModel.scales({ width: 1920, height: 1080 });
-	assert.ok(scales1080.includes(0.5));
-	assert.ok(scales1080.includes(0.75));
-	assert.ok(scales1080.includes(0.8));
-	assert.ok(scales1080.includes(1));
-	assert.ok(scales1080.includes(1.25));
-	assert.ok(scales1080.includes(1.5));
-	assert.ok(scales1080.every((s) => Number.isInteger(Math.round((1920 / s) * 1e6) / 1e6)));
+	const resolutions = [
+		{ width: 1920, height: 1080 },
+		{ width: 2560, height: 1440 },
+		{ width: 2560, height: 1600 },
+		{ width: 3440, height: 1440 },
+		{ width: 3840, height: 2160 },
+	];
+	const expectedPercents = [50, 75, 80, 100, 105, 110, 115, 120, 125, 133, 140, 150, 160, 167, 175, 180, 200, 250, 300];
+	for (const mon of resolutions) {
+		const list = SettingsModel.scales(mon);
+		assert.equal(list[0], 0.5);
+		assert.equal(list[list.length - 1], 3);
+		// Strictly ascending, exact N/120 wp_fractional_scale_v1 steps, and unique rounded % labels.
+		const seenPct = new Set();
+		for (let i = 0; i < list.length; i++) {
+			const s = list[i];
+			if (i > 0)
+				assert.ok(s > list[i - 1], `scales not strictly ascending at ${i}`);
+			assert.ok(Math.abs(s * 120 - Math.round(s * 120)) < 1e-9, `scale ${s} is not on the 1/120 grid`);
+			const pct = Math.round(s * 100);
+			assert.ok(!seenPct.has(pct), `duplicate scale label ${pct}%`);
+			seenPct.add(pct);
+		}
+		for (const pct of expectedPercents)
+			assert.ok(seenPct.has(pct), `${mon.width}x${mon.height} missing ${pct}% scale`);
+	}
 	assert.equal(SettingsModel.displayName({ name: "eDP-1", make: "BOE", model: "X" }), "Built-in display");
 	assert.equal(SettingsModel.displayName({ name: "DP-1", make: "LG", model: "UltraFine" }), "LG UltraFine");
 });
@@ -374,6 +392,13 @@ test("SettingsModel formats, parses, clamps, steps, and describes settings entri
 	assert.equal(SettingsModel.stepped(num, 1), 0.6);
 	assert.equal(SettingsModel.stepped({ kind: "float", min: 0, max: 1, step: 0.5, value: 0.8 }, 1), 1);
 	assert.equal(SettingsModel.stepped({ kind: "bool", value: false }, 1), true);
+
+	const pct = { kind: "int", min: 0, max: 100, step: 3, unit: "%", value: 33 };
+	assert.equal(SettingsModel.display(pct), "33%");
+	assert.equal(SettingsModel.parse(pct, "50"), 50);
+	assert.equal(SettingsModel.parse(pct, "101"), undefined);
+	assert.equal(SettingsModel.stepped(pct, 1), 36);
+	assert.equal(SettingsModel.stepped({ ...pct, value: 1 }, -1), 0);
 });
 
 test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stops, magnetic snapping, and normalization", () => {
@@ -549,29 +574,29 @@ test("AudioModel hard-ignores non-playback nodes, system/event roles, and loopba
 	assert.equal(AudioModel.isHardIgnored(mkStream(7, "pw-play", { "application.name": "pw-play" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(8, "quickshell-peak", { "application.process.binary": "quickshell" })), true);
 	assert.equal(AudioModel.isHardIgnored(mkStream(9, "obs-loopback", {})), true);
-	assert.equal(AudioModel.isHardIgnored(mkStream(10, "T3 Code Beta", { "application.name": "T3 Code Beta", "application.process.binary": "t3code" })), false);
+	assert.equal(AudioModel.isHardIgnored(mkStream(10, "AppA", { "application.name": "AppA", "application.process.binary": "appa" })), false);
 });
 
 test("AudioModel rejects unlabeled transient app chimes while admitting media roles, MPRIS, calls, and qualified streams", () => {
-	const t3Chime = mkStream(69, "T3 Code Beta", {
-		"application.name": "T3 Code Beta",
-		"application.process.binary": "t3code",
-		"application.process.id": "324066",
+	const appChime = mkStream(69, "AppA", {
+		"application.name": "AppA",
+		"application.process.binary": "appa",
+		"application.process.id": "1001",
 		"media.name": "Playback",
 	});
-	const unready = mkStream(70, "T3 Code Beta", {}, { ready: false });
-	const spotify = mkStream(81, "spotify", { "application.name": "Spotify", "media.role": "Music" });
-	const browser = mkStream(134, "Ardia", { "application.name": "Ardia", "application.process.binary": "ardia", "media.name": "Playback" });
-	const call = mkStream(200, "Discord", { "application.name": "Discord", "application.process.binary": "discord", "application.process.id": "5555" });
-	const game = mkStream(201, "HollowKnight", { "application.name": "HollowKnight", "application.process.binary": "hollow_knight" });
+	const unready = mkStream(70, "AppA", {}, { ready: false });
+	const player = mkStream(81, "music", { "application.name": "MusicPlayer", "media.role": "Music" });
+	const browser = mkStream(134, "BrowserA", { "application.name": "BrowserA", "application.process.binary": "browsera", "media.name": "Playback" });
+	const call = mkStream(200, "VoiceApp", { "application.name": "VoiceApp", "application.process.binary": "voiceapp", "application.process.id": "1002" });
+	const game = mkStream(201, "GameA", { "application.name": "GameA", "application.process.binary": "gamea" });
 	const emptyMic = AudioModel.collectMicKeys([]);
 
 	// Unready nodes and unlabeled Electron/app notification chimes are never admitted without qualification.
 	assert.equal(AudioModel.isQualifiedStream(unready, false, emptyMic, {}), false);
-	assert.equal(AudioModel.isQualifiedStream(t3Chime, false, emptyMic, {}), false);
+	assert.equal(AudioModel.isQualifiedStream(appChime, false, emptyMic, {}), false);
 
 	// Explicit media roles and active MPRIS players qualify immediately even when paused/corked.
-	assert.equal(AudioModel.isQualifiedStream(spotify, false, emptyMic, {}), true);
+	assert.equal(AudioModel.isQualifiedStream(player, false, emptyMic, {}), true);
 	assert.equal(AudioModel.isQualifiedStream(browser, true, emptyMic, {}), true);
 	assert.equal(AudioModel.isQualifiedStream(browser, false, emptyMic, {}), false);
 
@@ -580,13 +605,13 @@ test("AudioModel rejects unlabeled transient app chimes while admitting media ro
 		{ target: { isStream: true, name: "pw-record", properties: { "application.process.binary": "pw-record" } } },
 		{ target: { isStream: true, name: "echo_cancel_capture", properties: {} } },
 		{ target: { isStream: true, name: "effect_input.rnnoise", properties: {} } },
-		{ target: { isStream: true, name: "Discord input", properties: { "application.process.id": "5555", "application.process.binary": "discord" } } },
+		{ target: { isStream: true, name: "VoiceApp input", properties: { "application.process.id": "1002", "application.process.binary": "voiceapp" } } },
 	];
 	const micNodes = AudioModel.micCaptureNodes(micGroups);
 	assert.equal(micNodes.length, 1);
 	const micKeys = AudioModel.collectMicKeys(micNodes);
 	assert.equal(AudioModel.isQualifiedStream(call, false, micKeys, {}), true);
-	assert.equal(AudioModel.isQualifiedStream(t3Chime, false, micKeys, {}), false);
+	assert.equal(AudioModel.isQualifiedStream(appChime, false, micKeys, {}), false);
 
 	// Unlabeled non-MPRIS streams (e.g. games/mpv) enter once they prove sustained audible output.
 	assert.equal(AudioModel.isQualifiedStream(game, false, emptyMic, {}), false);
@@ -607,6 +632,132 @@ test("AudioModel filters real output sink links and prunes departed qualified ID
 	assert.equal(AudioModel.pruneQualifiedIds({ 201: true }, [{ id: 201 }]), null);
 	same(AudioModel.pruneQualifiedIds({ 201: true, 202: true }, [{ id: 201 }]), { 201: true });
 	same(AudioModel.pruneQualifiedIds({ 202: true }, []), {});
+});
+
+const mkPlayer = (dbusName, identity, desktopEntry, isPlaying, canPause = true) => ({
+	dbusName,
+	identity,
+	desktopEntry,
+	isPlaying,
+	canPause,
+});
+
+test("AudioModel singleton playback seeds startup without pausing and pauses previous MPRIS player when newcomer starts", () => {
+	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
+	const browser = (playing) => mkPlayer("org.mpris.MediaPlayer2.chromium.instance1234", "Ardia", "ardia", playing);
+	const vlc = (playing) => mkPlayer("org.mpris.MediaPlayer2.vlc", "VLC media player", "vlc", playing);
+
+	// Startup seed: already-playing players (even multiple) are recorded without pausing.
+	let st = AudioModel.createSingletonState();
+	let r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 1000, true);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Once startup settle finishes, still no pause if nothing new started.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 2000, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Browser stops; Spotify keeps playing.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(false)], [], 2500, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Video starts in browser while Spotify plays -> pause Spotify, keep browser playing.
+	r = AudioModel.reconcileSingletonPlayback(st, [browser(true), spotify(true)], [], 3000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Reverse direction: after Spotify settles and user resumes it, browser pauses.
+	r = AudioModel.reconcileSingletonPlayback(st, [browser(true), spotify(false)], [], 3300, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), browser(true)], [], 5000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.chromium.instance1234"]);
+	st = r.nextState;
+
+	// Unpausable player is skipped cleanly when a third player starts.
+	const unpausable = mkPlayer("org.mpris.MediaPlayer2.radio", "Radio", "radio", true, false);
+	st = AudioModel.reconcileSingletonPlayback(AudioModel.createSingletonState(), [unpausable], [], 6000, false).nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [vlc(true), unpausable], [], 7000, false);
+	same(r.toPause, []);
+});
+
+test("AudioModel singleton playback avoids duplicate pauses and ping-pong loops on slow or flickering players", () => {
+	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
+	const firefox = (playing) => mkPlayer("org.mpris.MediaPlayer2.firefox.instance42", "Mozilla Firefox", "firefox", playing);
+
+	let st = AudioModel.createSingletonState();
+	st = AudioModel.reconcileSingletonPlayback(st, [spotify(true)], [], 1000, false).nextState;
+
+	// Firefox starts -> pauses Spotify.
+	let r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Rapid state burst before Spotify reports isPlaying=false -> no duplicate pause, Firefox untouched.
+	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2100, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// Spotify flickers false -> true within cooldown -> ignored, does NOT ping-pong and pause Firefox.
+	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(false)], [], 2200, false);
+	same(r.toPause, []);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 2400, false);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// After Spotify settles and cooldown expires, genuine user play on Spotify pauses Firefox.
+	st = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(false)], [], 2600, false).nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 3500, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
+});
+
+test("AudioModel singleton playback pauses MPRIS for non-MPRIS qualified streams without self-pausing or pausing on notifications", () => {
+	const spotify = mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", true);
+	const browser = mkPlayer("org.mpris.MediaPlayer2.chromium.instance777", "Ardia", "ardia", false);
+	const speech = mkPlayer("org.mpris.MediaPlayer2.speech-dispatcher", "speech-dispatcher", "speech-dispatcher", true);
+	const playerctld = mkPlayer("org.mpris.MediaPlayer2.playerctld", "playerctld", "playerctld", true);
+
+	assert.equal(AudioModel.isIgnoredMprisPlayer(speech), true);
+	assert.equal(AudioModel.isIgnoredMprisPlayer(playerctld), true);
+	assert.equal(AudioModel.isIgnoredMprisPlayer(spotify), false);
+
+	const spotifyStream = mkStream(10, "spotify", { "application.name": "Spotify", "application.process.binary": "spotify", "media.role": "Music" });
+	const browserStream = mkStream(11, "Ardia", { "application.name": "Ardia", "application.process.binary": "ardia", "application.process.id": "777" });
+	const notifyStream = mkStream(12, "bell", { "application.name": "Notify", "media.role": "notification" });
+	const chimeStream = mkStream(13, "pw-play", { "application.name": "pw-play" });
+	const mpvStream = mkStream(14, "mpv", { "application.name": "mpv", "application.process.binary": "mpv", "media.role": "video" });
+
+	assert.equal(AudioModel.findMprisForStream(spotifyStream, [spotify, browser]), spotify);
+	assert.equal(AudioModel.findMprisForStream(browserStream, [spotify, browser]), browser);
+	assert.equal(AudioModel.findMprisForStream(mpvStream, [spotify, browser]), null);
+
+	// Seed with Spotify playing (and ignored system MPRIS entries present).
+	let st = AudioModel.reconcileSingletonPlayback(AudioModel.createSingletonState(), [spotify, browser, speech, playerctld], [], 1000, false).nextState;
+
+	// Spotify's own PipeWire stream, a paused browser's lingering stream, and notification/system chimes
+	// must NOT pause Spotify.
+	let r = AudioModel.reconcileSingletonPlayback(
+		st,
+		[spotify, browser, speech, playerctld],
+		[spotifyStream, browserStream, notifyStream, chimeStream],
+		2000,
+		false
+	);
+	same(r.toPause, []);
+	st = r.nextState;
+
+	// A qualified non-MPRIS video/game stream (mpv without MPRIS) starts -> pauses Spotify.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify, browser], [spotifyStream, mpvStream], 3000, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Steady-state re-evaluation while mpv keeps playing does not re-trigger pause.
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify, browser], [mpvStream], 4500, false);
+	same(r.toPause, []);
 });
 
 test("SettingsModel gates performance profile on battery/degradation and cycles cleanly", () => {
@@ -631,6 +782,60 @@ test("SettingsModel gates performance profile on battery/degradation and cycles 
 	// Desktop PC (no battery) with performance support includes performance.
 	same(SettingsModel.powerProfileOrder(true, false, false, false), ["power-saver", "balanced", "performance"]);
 	same(SettingsModel.powerProfileOrder(false, false, false, false), ["power-saver", "balanced"]);
+});
+
+// --- BatteryModel.js ---------------------------------------------------------
+const BatteryModel = loadQmlJs("BatteryModel.js");
+
+test("BatteryModel parses power probe output and keeps charger-online state authoritative", () => {
+	same(BatteryModel.parseProbe("1\nCharging\n"), { chargerOnline: true, kernelStatus: "Charging" });
+	same(BatteryModel.parseProbe("1\nNot charging\n"), { chargerOnline: true, kernelStatus: "Not charging" });
+	same(BatteryModel.parseProbe("0\nDischarging\n"), { chargerOnline: false, kernelStatus: "Discharging" });
+	same(BatteryModel.parseProbe(""), { chargerOnline: false, kernelStatus: "" });
+
+	// Charger online overrides lagging or flickering Discharging/Unknown/empty kernel status,
+	// while preserving Full and battery-care's Not charging.
+	assert.equal(BatteryModel.deriveStatus("Discharging", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Unknown", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Charging", true, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Full", true, false), "Full");
+	assert.equal(BatteryModel.deriveStatus("Not charging", true, false), "Not charging");
+
+	// Unplug settling immediately reports Discharging while kernel status catches up.
+	assert.equal(BatteryModel.deriveStatus("Charging", false, true), "Discharging");
+	assert.equal(BatteryModel.deriveStatus("Not charging", false, true), "Discharging");
+	assert.equal(BatteryModel.deriveStatus("Charging", false, false), "Charging");
+	assert.equal(BatteryModel.deriveStatus("Discharging", false, false), "Discharging");
+	assert.equal(BatteryModel.deriveStatus("", false, false), "");
+});
+
+test("BatteryModel tracks unplug settling and suppresses low-battery alerts while charging", () => {
+	// Unplug from AC while kernel still reports Charging starts the settle window.
+	same(BatteryModel.stepUnplugSettle(true, false, "Charging", false), { settling: true, timer: "restart" });
+	// Intermediate Unknown/Not charging blips keep settling until Discharging arrives.
+	same(BatteryModel.stepUnplugSettle(false, false, "Unknown", true), { settling: true, timer: "keep" });
+	same(BatteryModel.stepUnplugSettle(false, false, "Discharging", true), { settling: false, timer: "stop" });
+	// Re-plugging cancels settling immediately.
+	same(BatteryModel.stepUnplugSettle(false, true, "Discharging", true), { settling: false, timer: "stop" });
+
+	// Never warns when charger is online, not on battery, or battery is absent.
+	assert.equal(BatteryModel.pendingLowLevel(true, false, true, 4, 101), 0);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, true, 4, 101), 0);
+	assert.equal(BatteryModel.pendingLowLevel(false, true, false, 4, 101), 0);
+
+	// Warns once at 10% and once at 5% when genuinely discharging without a charger.
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 10, 101), 10);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 8, 10), 0);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 5, 10), 5);
+	assert.equal(BatteryModel.pendingLowLevel(true, true, false, 3, 5), 0);
+
+	// Re-arms thresholds only after charging actually climbs above them.
+	assert.equal(BatteryModel.rearmWarnedAt(4, 5), 5);
+	assert.equal(BatteryModel.rearmWarnedAt(6, 5), 10);
+	assert.equal(BatteryModel.rearmWarnedAt(10, 10), 10);
+	assert.equal(BatteryModel.rearmWarnedAt(11, 10), 101);
+	assert.equal(BatteryModel.rearmWarnedAt(11, 5), 101);
 });
 
 console.log(`unit_js: ${passed} tests passed`);

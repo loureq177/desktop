@@ -130,6 +130,9 @@ run_tasks() {
         while :; do
             finished=0
             for ((i = 0; i < n; i++)); do
+                if [[ -z "${_TASK_KIND[i]:-}" && ! -f "$TASKS_DIR/$i.rc" ]] && ! kill -0 "${_TASK_PIDS[i]}" 2>/dev/null; then
+                    printf '137\n' >"$TASKS_DIR/$i.rc"
+                fi
                 [[ -z "${_TASK_KIND[i]:-}" && -f "$TASKS_DIR/$i.rc" ]] && _task_settle "$i"
                 [[ -n "${_TASK_KIND[i]:-}" ]] && finished=$((finished + 1))
             done

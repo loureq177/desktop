@@ -170,8 +170,12 @@ end
 -- Check hyprland.util helpers under rotated monitor and nil API returns.
 local util = require("hyprland.util")
 local rw, rh = util.logical_size({ width = 1920, height = 1080, scale = 1.5, transform = 1 })
-if math.abs(rw - 720) > 0.01 or math.abs(rh - 1280) > 0.01 then
+if rw ~= 720 or rh ~= 1280 then
 	die(string.format("util.logical_size rotated mismatch: got %s x %s", tostring(rw), tostring(rh)))
+end
+local fw, fh = util.logical_size({ width = 2560, height = 1440, scale = 1.5, transform = 0 })
+if fw ~= 1707 or fh ~= 960 then
+	die(string.format("util.logical_size fractional rounding mismatch: got %s x %s", tostring(fw), tostring(fh)))
 end
 _G.hl.get_cursor_pos = function() return nil end
 util.refresh_pointer()
@@ -562,24 +566,24 @@ end
 -- 3c. displays.lua positions are scoped per monitor set, overlapping positions are rejected,
 --     and the parked lid_watch timer wakes eDP-1 even if libinput drops switch:off:Lid Switch.
 do
-	local boe = "desc:BOE 0x0998"
-	local iiyama = "desc:iiyama PL2792Q"
-	local hp1 = "desc:HP E231 A"
-	local hp2 = "desc:HP E231 B"
+	local panel = "desc:Panel A"
+	local desk_a = "desc:Monitor A"
+	local desk_b1 = "desc:Monitor B1"
+	local desk_b2 = "desc:Monitor B2"
 	local machine_cfg = {
-		laptop = { output = boe },
+		laptop = { output = panel },
 		monitors = {
-			{ output = iiyama, position = "0x0", laptop = "320x1440" },
-			{ output = hp1, position = "0x0", laptop = "-1920x0" },
-			{ output = hp2, position = "1920x0" },
+			{ output = desk_a, position = "0x0", laptop = "320x1440" },
+			{ output = desk_b1, position = "0x0", laptop = "-1920x0" },
+			{ output = desk_b2, position = "1920x0" },
 		},
 	}
 
-	-- A: Stale legacy flat displays.lua saved on the iiyama desk must NOT override laptop position
-	--    onto DP-6 (0x0) when plugged into the two HPs.
-	local edp = { id = 0, name = "eDP-1", description = "BOE 0x0998", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = false }
-	local dp6 = { id = 2, name = "DP-6", description = "HP E231 A", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
-	local dp5 = { id = 1, name = "DP-5", description = "HP E231 B", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
+	-- A: Stale legacy flat displays.lua saved on desk A must NOT override laptop position
+	--    onto DP-6 (0x0) when plugged into desk B's dual monitors.
+	local edp = { id = 0, name = "eDP-1", description = "Panel A", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = false }
+	local dp6 = { id = 2, name = "DP-6", description = "Monitor B1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
+	local dp5 = { id = 1, name = "DP-5", description = "Monitor B2", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true, dpms_status = true }
 	local lid_state = true
 	local fake = make_fake_hl({ monitors = { edp, dp5, dp6 }, workspaces = {} })
 	local eng = ws_mod.create({
@@ -588,14 +592,13 @@ do
 		lid_closed = function() return lid_state end,
 		load_displays = function()
 			return {
-				[boe] = { position = "0x360" },
-				[iiyama] = { position = "1920x0" },
+				[panel] = { position = "0x360" },
+				[desk_a] = { position = "1920x0" },
 			}
 		end,
 	})
 	eng.init_rules()
 	eng.place(true)
-	-- Verify lid_watch armed while parked, then simulate physical lid open WITHOUT switch:off event.
 	local lid_watch = fake.timers[1]
 	if not lid_watch or not lid_watch.enabled then
 		die("lid_watch timer was not enabled while panel was parked")
@@ -607,24 +610,24 @@ do
 	if eng.is_parked() ~= nil or fake.dpms["eDP-1"] ~= "on" or lid_watch.enabled then
 		die("lid_watch did not wake parked panel and disarm itself when ACPI lid opened")
 	end
-	local boe_pos = nil
+	local panel_pos = nil
 	for _, r in ipairs(fake.monitor_rules) do
-		if r.output == boe then boe_pos = r.position end
+		if r.output == panel then panel_pos = r.position end
 	end
-	if boe_pos ~= "-1920x0" then
-		die("stale iiyama displays.lua leaked onto 2x HP desk: expected eDP-1 at -1920x0, got " .. tostring(boe_pos))
+	if panel_pos ~= "-1920x0" then
+		die("stale displays.lua leaked across desks: expected eDP-1 at -1920x0, got " .. tostring(panel_pos))
 	end
 
-	-- B: Keyed layout matching the connected monitor set (BOE + iiyama) applies both positions cleanly.
-	local edp_i = { id = 0, name = "eDP-1", description = "BOE 0x0998", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
-	local mon_i = { id = 1, name = "DP-3", description = "iiyama PL2792Q", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, enabled = true }
+	-- B: Keyed layout matching the connected monitor set (panel + desk_a) applies both positions cleanly.
+	local edp_i = { id = 0, name = "eDP-1", description = "Panel A", x = -20000, y = -20000, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local mon_i = { id = 1, name = "DP-3", description = "Monitor A", x = 0, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, enabled = true }
 	local fake_i = make_fake_hl({ monitors = { edp_i, mon_i }, workspaces = {} })
 	local eng_i = ws_mod.create({
 		hl = fake_i.hl,
 		machine = machine_cfg,
 		load_displays = function()
 			return {
-				["layout:" .. boe .. "|" .. iiyama] = { [boe] = "0x360", [iiyama] = "1920x0" },
+				["layout:" .. desk_a .. "|" .. panel] = { [panel] = "0x360", [desk_a] = "1920x0" },
 			}
 		end,
 	})
@@ -633,8 +636,8 @@ do
 	for _, r in ipairs(fake_i.monitor_rules) do
 		pos_by_out[r.output] = r.position
 	end
-	if pos_by_out[boe] ~= "0x360" or pos_by_out[iiyama] ~= "1920x0" then
-		die(string.format("matching keyed layout not applied: boe=%s iiyama=%s", tostring(pos_by_out[boe]), tostring(pos_by_out[iiyama])))
+	if pos_by_out[panel] ~= "0x360" or pos_by_out[desk_a] ~= "1920x0" then
+		die(string.format("matching keyed layout not applied: panel=%s desk_a=%s", tostring(pos_by_out[panel]), tostring(pos_by_out[desk_a])))
 	end
 
 	-- C: Hard overlap guard rejects even a matching layout if it overlaps a peer monitor.
@@ -644,17 +647,17 @@ do
 		machine = machine_cfg,
 		load_displays = function()
 			return {
-				["layout:" .. boe .. "|" .. hp1] = { [boe] = "0x360", [hp1] = "0x0" },
+				["layout:" .. desk_b1 .. "|" .. panel] = { [panel] = "0x360", [desk_b1] = "0x0" },
 			}
 		end,
 	})
 	eng_ov.place(false)
-	local ov_boe = nil
+	local ov_panel = nil
 	for _, r in ipairs(fake_ov.monitor_rules) do
-		if r.output == boe then ov_boe = r.position end
+		if r.output == panel then ov_panel = r.position end
 	end
-	if ov_boe ~= "-1920x0" then
-		die("overlap guard did not reject overlapping layout position 0x360, got " .. tostring(ov_boe))
+	if ov_panel ~= "-1920x0" then
+		die("overlap guard did not reject overlapping layout position 0x360, got " .. tostring(ov_panel))
 	end
 
 	-- D: Gap guard rejects disconnected/gapped layouts (both displays.lua and local.lua fallback).
@@ -664,34 +667,34 @@ do
 		machine = machine_cfg,
 		load_displays = function()
 			return {
-				["layout:" .. boe .. "|" .. hp1] = { [boe] = "-2500x0", [hp1] = "0x0" },
+				["layout:" .. desk_b1 .. "|" .. panel] = { [panel] = "-2500x0", [desk_b1] = "0x0" },
 			}
 		end,
 	})
 	eng_gap.place(false)
-	local gap_boe = nil
+	local gap_panel = nil
 	for _, r in ipairs(fake_gap.monitor_rules) do
-		if r.output == boe then gap_boe = r.position end
+		if r.output == panel then gap_panel = r.position end
 	end
-	if gap_boe ~= "-1920x0" then
-		die("gap guard did not reject gapped layout position -2500x0, got " .. tostring(gap_boe))
+	if gap_panel ~= "-1920x0" then
+		die("gap guard did not reject gapped layout position -2500x0, got " .. tostring(gap_panel))
 	end
 
 	local fake_bad_local = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
 	local eng_bad_local = ws_mod.create({
 		hl = fake_bad_local.hl,
 		machine = {
-			laptop = { output = boe },
-			monitors = { { output = hp1, position = "0x0", laptop = "-3000x0" } },
+			laptop = { output = panel },
+			monitors = { { output = desk_b1, position = "0x0", laptop = "-3000x0" } },
 		},
 	})
 	eng_bad_local.place(false)
-	local bad_local_boe = nil
+	local bad_local_panel = nil
 	for _, r in ipairs(fake_bad_local.monitor_rules) do
-		if r.output == boe then bad_local_boe = r.position end
+		if r.output == panel then bad_local_panel = r.position end
 	end
-	if bad_local_boe ~= "auto" then
-		die("gap guard did not fall back to 'auto' when local.lua had a gap, got " .. tostring(bad_local_boe))
+	if bad_local_panel ~= "auto" then
+		die("gap guard did not fall back to 'auto' when local.lua had a gap, got " .. tostring(bad_local_panel))
 	end
 end
 
@@ -862,19 +865,19 @@ do
 	local orig_dispatch = _G.hl.dispatch
 	local ws_norm = { id = 4, name = "4", special = false }
 	local ws_spec = { id = -99, name = "special:calendar", special = true }
-	local w_other = { address = "0x1", class = "helium", title = "Docs - Helium", workspace = ws_norm, focus_history_id = 0 }
-	local w_gemini = { address = "0x2", class = "helium", title = "Chat - Google Gemini - Helium", workspace = ws_norm, focus_history_id = 2 }
-	local w_spec = { address = "0x3", class = "helium", title = "Gemini Special", workspace = ws_spec, focus_history_id = 1 }
-	_G.hl.get_windows = function() return { w_other, w_gemini, w_spec } end
+	local w_other = { address = "0x1", class = "browser", title = "Docs - Browser", workspace = ws_norm, focus_history_id = 0 }
+	local w_target = { address = "0x2", class = "browser", title = "Chat - Browser", workspace = ws_norm, focus_history_id = 2 }
+	local w_spec = { address = "0x3", class = "browser", title = "Chat Special", workspace = ws_spec, focus_history_id = 1 }
+	_G.hl.get_windows = function() return { w_other, w_target, w_spec } end
 	_G.hl.dispatch = function(cmd)
 		if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
 			focused = cmd.args[1].window
 		end
 	end
-	util.focus_app("helium", "Gemini")
+	util.focus_app("browser", "Chat")
 	_G.hl.get_windows = orig_get_windows
 	_G.hl.dispatch = orig_dispatch
-	if focused ~= w_gemini then
+	if focused ~= w_target then
 		die("util.focus_app did not prefer non-special window matching title hint")
 	end
 end
@@ -966,8 +969,7 @@ if #state.window_rules < 3 then
 	die("expected >= 3 window rules loaded from hyprland.lua, got " .. tostring(#state.window_rules))
 end
 
--- Regression test (DES-88): toggling a special workspace whose app window was moved onto a
--- regular workspace focuses that window instead of opening an empty special overlay.
+-- Toggling a special workspace whose app window was moved onto a regular workspace focuses it.
 do
 	local specials_mod = require("hyprland.specials")
 	local orig_get_windows = _G.hl.get_windows
@@ -976,9 +978,9 @@ do
 	local orig_dispatch = _G.hl.dispatch
 	local orig_list_ai = specials_mod.list.ai
 
-	specials_mod.list.ai = { id = "ai", key = "A", desc = "AI", exe = "t3code", class = "com\\.t3tools\\.T3Code" }
+	specials_mod.list.ai = { id = "ai", key = "A", desc = "AI", exe = "app-a", class = "com\\.example\\.AppA" }
 	local regular_ws = { id = 2, name = "2", special = false }
-	local moved_win = { address = "0xdead", class = "com.t3tools.T3Code", title = "T3 Code", mapped = true, workspace = regular_ws }
+	local moved_win = { address = "0xdead", class = "com.example.AppA", title = "AppA", mapped = true, workspace = regular_ws }
 	local recorded = {}
 
 	_G.hl.get_windows = function(opts)

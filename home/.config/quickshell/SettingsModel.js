@@ -115,14 +115,21 @@ function isLayoutKey(key) {
 	return String(key || "").startsWith("layout:");
 }
 
-// Scales Hyprland takes without a warning: whole logical pixels, in 1/120 steps (50%..300%).
-function scales(m) {
-	var out = [];
-	for (var lw = Math.ceil(m.width / 3); lw <= Math.floor(m.width * 2); lw++) {
-		if ((m.height * lw) % m.width === 0 && (120 * m.width) % lw === 0)
-			out.push(m.width / lw);
-	}
-	return out.reverse();
+// Clean wp_fractional_scale_v1 (N/120) scale factors across 50%..300%: 5% steps through 200%,
+// 10%/25% steps above 200%, plus standard thirds/sixths (67%, 83%, 133%, 167%, 233%, 267%).
+// Every value is an exact N/120 multiple so clients and Hyprland stay on the same fractional grid
+// (paired with debug.disable_scale_checks in hyprland.lua so Hyprland accepts non-divisor steps).
+var SCALE_NUMERATORS = (function() {
+	var ks = [80, 100, 160, 200, 270, 280, 320, 330];
+	for (var k = 60; k <= 240; k += 6)
+		ks.push(k);
+	for (var k2 = 252; k2 <= 360; k2 += 12)
+		ks.push(k2);
+	return ks.sort((a, b) => a - b);
+})();
+
+function scales() {
+	return SCALE_NUMERATORS.map(k => k / 120);
 }
 
 function currentMode(m) {

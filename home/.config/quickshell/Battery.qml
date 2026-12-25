@@ -3,6 +3,7 @@ import Quickshell
 import Quickshell.Io
 import Quickshell.Services.UPower
 import QtQuick
+import "BatteryModel.js" as BatteryModel
 import "widgets"
 
 Singleton {
@@ -14,17 +15,17 @@ Singleton {
 	// The kernel's word, read here: plugging in a charger can come with no event at all,
 	// and UPower then only notices at its next poll, half a minute on.
 	property string kernelStatus: ""
+	// True when any system Mains/USB* power supply reports online == 1.
+	property bool chargerOnline: false
 	// The charger's uevent comes at once; the battery's status ~2.3 s later and UPower's
-	// ~3 s (2026-11-18). Until the status moves, the guess the charger's event gives.
-	property bool plugChanged: false
-	property string guessFrom: ""
-	property string guess: ""
-	readonly property string status: plugChanged ? guess : kernelStatus
+	// ~3 s (2026-11-18). Hold "Discharging" right after an unplug until the battery catches up.
+	property bool unplugSettling: false
+	readonly property string status: BatteryModel.deriveStatus(kernelStatus, chargerOnline, unplugSettling)
 	readonly property bool full: status === "Full"
 	readonly property bool charging: status === "Charging"
-	readonly property bool onBattery: status === "Discharging"
+	readonly property bool onBattery: !chargerOnline && status === "Discharging"
 	// On the charger, battery care's "Not charging" too: the charger's event shows at once.
-	readonly property bool plugged: charging || full || status === "Not charging"
+	readonly property bool plugged: chargerOnline || charging || full || status === "Not charging"
 	readonly property bool critical: !plugged && percent <= 10
 	readonly property bool low: !plugged && percent <= 30
 	readonly property color color: critical ? Theme.critical
@@ -60,7 +61,7 @@ Singleton {
 		running: root.present
 		repeat: true
 		triggeredOnStart: true
-		onTriggered: statusFile.reload()
+		onTriggered: root.probePower()
 	}
 
 	// Power supply uevents, as they come. Die with Quickshell so KillMode=process never orphans udevadm.
@@ -72,12 +73,7 @@ Singleton {
 			onRead: line => {
 				if (!line.includes("/power_supply/"))
 					return;
-				var m = line.match(/\/power_supply\/([^ \/]+) /);
-				if (m && m[1] !== root.device?.nativePath) {
-					chargerTypeFile.path = "/sys/class/power_supply/" + m[1] + "/type";
-					chargerTypeFile.reload();
-				}
-				statusFile.reload();
+				root.probePower();
 			}
 		}
 		onExited: uRestart.start()
@@ -89,57 +85,81 @@ Singleton {
 		onTriggered: uevents.running = root.present
 	}
 
-	// A charger the battery does not follow: its word after all.
+	// A charger unplug the battery does not follow: its word after all.
 	Timer {
-		id: plugSettle
+		id: unplugSettle
 		interval: 10000
-		onTriggered: root.plugChanged = false
+		onTriggered: root.unplugSettling = false
 	}
 
-	FileView {
-		id: chargerTypeFile
-		printErrors: false
-		onLoaded: {
-			var m = String(this.path).match(/\/power_supply\/([^\/]+)\/type$/);
-			var kind = this.text().trim();
-			if ((kind === "Mains" || kind.startsWith("USB")) && m) {
-				chargerFile.path = "/sys/class/power_supply/" + m[1] + "/online";
-				chargerFile.reload();
-			}
-		}
+	// Absorb brief USB-C PD renegotiation dropouts before firing a low-battery alert.
+	Timer {
+		id: lowWarnTimer
+		interval: BatteryModel.LOW_WARN_SETTLE_MS
+		onTriggered: root.emitLowWarning()
 	}
 
-	FileView {
-		id: chargerFile
-		printErrors: false
-		onLoaded: {
-			var guess = this.text().trim() === "1" ? "Charging" : "Discharging";
-			if ((root.plugChanged ? root.guess : root.kernelStatus === "Discharging" ? "Discharging" : "Charging") === guess)
+	CommandRunner {
+		id: powerProbe
+		mode: "latest"
+		onFinished: (code, out) => {
+			if (code !== 0 || !root.present)
 				return;
-			if (!root.plugChanged)
-				root.guessFrom = root.kernelStatus;
-			root.guess = guess;
-			root.plugChanged = true;
-			plugSettle.restart();
+			var sample = BatteryModel.parseProbe(out);
+			var next = BatteryModel.stepUnplugSettle(
+				root.chargerOnline, sample.chargerOnline, sample.kernelStatus, root.unplugSettling
+			);
+			// Order updates so derived status/onBattery never flicker through an intermediate state.
+			if (sample.chargerOnline) {
+				root.chargerOnline = true;
+				root.unplugSettling = false;
+				root.kernelStatus = sample.kernelStatus;
+			} else {
+				root.unplugSettling = next.settling;
+				root.kernelStatus = sample.kernelStatus;
+				root.chargerOnline = false;
+			}
+			if (next.timer === "restart")
+				unplugSettle.restart();
+			else if (next.timer === "stop")
+				unplugSettle.stop();
 		}
 	}
 
-	FileView {
-		id: statusFile
-		path: root.device ? "/sys/class/power_supply/" + root.device.nativePath + "/status" : ""
-		printErrors: false
-		onLoaded: {
-			root.kernelStatus = this.text().trim();
-			if (root.plugChanged && root.kernelStatus !== root.guessFrom)
-				root.plugChanged = false;
-		}
+	function probePower(): void {
+		if (!root.present)
+			return;
+		var script =
+			'online=0\n' +
+			'for d in /sys/class/power_supply/*; do\n' +
+			'  [ -r "$d/type" ] && [ -r "$d/online" ] || continue\n' +
+			'  t=""; IFS= read -r t < "$d/type" 2>/dev/null\n' +
+			'  case "$t" in\n' +
+			'    Mains|USB*)\n' +
+			'      s=""; [ -r "$d/scope" ] && IFS= read -r s < "$d/scope" 2>/dev/null\n' +
+			'      [ "$s" = "Device" ] && continue\n' +
+			'      o=""; IFS= read -r o < "$d/online" 2>/dev/null\n' +
+			'      [ "$o" = 1 ] && { online=1; break; }\n' +
+			'      ;;\n' +
+			'  esac\n' +
+			'done\n' +
+			'st=""\n' +
+			'[ -n "$1" ] && [ -r "/sys/class/power_supply/$1/status" ] && IFS= read -r st < "/sys/class/power_supply/$1/status" 2>/dev/null\n' +
+			'printf "%s\\n%s\\n" "$online" "$st"\n';
+		powerProbe.run(["sh", "-c", script, "sh", root.device ? root.device.nativePath : ""], { key: "probe" });
 	}
 
+	onDeviceChanged: {
+		if (root.present)
+			root.probePower();
+	}
+	onPresentChanged: root.syncLowWarning()
 	onPercentChanged: {
-		root.warnLow();
+		root.syncLowWarning();
 		careCheck.restart();
 	}
-	onOnBatteryChanged: root.warnLow()
+	onOnBatteryChanged: root.syncLowWarning()
+	onChargerOnlineChanged: root.syncLowWarning()
 	onPluggedChanged: careCheck.restart()
 
 	Connections {
@@ -188,26 +208,41 @@ Singleton {
 		]);
 	}
 
-	function warnLow(): void {
-		if (!root.present || !root.onBattery) {
-			root.warnedAt = 101;
+	function syncLowWarning(): void {
+		if (!root.present || !root.onBattery || root.chargerOnline) {
+			lowWarnTimer.stop();
+			if (root.present)
+				root.warnedAt = BatteryModel.rearmWarnedAt(root.percent, root.warnedAt);
+			else
+				root.warnedAt = 101;
 			return;
 		}
-		for (const level of [5, 10]) {
-			if (root.percent > level || level >= root.warnedAt)
-				continue;
-			root.warnedAt = level;
-			// Critical at 5%: through do-not-disturb, and it stays.
-			var critical = level === 5;
-			Quickshell.execDetached(["notify-send", "--app-name", "Battery", "--urgency", critical ? "critical" : "normal",
-				"Battery low", root.percent + "% left" + (critical ? ": plug in the charger" : "")]);
-			return;
+		var level = BatteryModel.pendingLowLevel(root.present, root.onBattery, root.chargerOnline, root.percent, root.warnedAt);
+		if (level > 0) {
+			if (!lowWarnTimer.running)
+				lowWarnTimer.start();
+		} else {
+			lowWarnTimer.stop();
 		}
+	}
+
+	function emitLowWarning(): void {
+		var level = BatteryModel.pendingLowLevel(root.present, root.onBattery, root.chargerOnline, root.percent, root.warnedAt);
+		if (level === 0)
+			return;
+		root.warnedAt = level;
+		// Critical at 5%: through do-not-disturb, and it stays.
+		var critical = level === 5;
+		Quickshell.execDetached(["notify-send", "--app-name", "Battery", "--urgency", critical ? "critical" : "normal",
+			"Battery low", root.percent + "% left" + (critical ? ": plug in the charger" : "")]);
 	}
 
 	// KillMode=process keeps child processes alive across quickshell restarts; stop udevadm cleanly.
 	Component.onDestruction: {
 		uRestart.stop();
+		unplugSettle.stop();
+		lowWarnTimer.stop();
+		powerProbe.cancel();
 		uevents.running = false;
 	}
 }

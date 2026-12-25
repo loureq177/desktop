@@ -99,7 +99,7 @@ render_node() {
 write_cloud_init() {
     local dir="$1" first_login
     if ((install)); then
-        first_login='"$HOME/Projects/hal/install.sh" && sudo reboot'
+        first_login='"$HOME/Projects/hal/install.sh" --defaults && sudo reboot'
     else
         first_login="echo 'Install hal: ~/Projects/hal/install.sh'"
     fi

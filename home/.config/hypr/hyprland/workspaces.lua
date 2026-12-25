@@ -274,7 +274,7 @@ function M.create(env)
 		local out = {}
 		for _, ws in ipairs(api.get_workspaces()) do
 			-- Not the closed panel's: focus would go where nothing can be seen.
-			if not ws.special and (ws.monitor == nil or ws.monitor.name ~= parked) then
+			if not ws.special and ws.id ~= nil and (ws.monitor == nil or ws.monitor.name ~= parked) then
 				table.insert(out, ws)
 			end
 		end
@@ -291,7 +291,7 @@ function M.create(env)
 			if ma.y ~= mb.y then
 				return ma.y < mb.y
 			end
-			return a.id < b.id
+			return (a.id or 0) < (b.id or 0)
 		end)
 		return out
 	end
@@ -316,7 +316,7 @@ function M.create(env)
 	local function taken_ids()
 		local used = {}
 		for _, ws in ipairs(api.get_workspaces()) do
-			if not ws.special then
+			if not ws.special and ws.id ~= nil then
 				used[ws.id] = true
 			end
 		end
@@ -326,7 +326,7 @@ function M.create(env)
 	local function max_id(workspaces)
 		local top = 0
 		for _, ws in ipairs(workspaces) do
-			if ws.id < PARKED_WS then
+			if ws.id ~= nil and ws.id < PARKED_WS then
 				top = math.max(top, ws.id)
 			end
 		end
@@ -996,14 +996,19 @@ function M.create(env)
 	-- From a floating window Hyprland only looks among the floating ones: the nearest
 	-- of any kind on that side, by its middle.
 	local function nearest_from_floating(win, dir)
+		if win == nil or win.workspace == nil or type(win.at) ~= "table" or type(win.size) ~= "table" then
+			return nil
+		end
 		local horiz = dir == "left" or dir == "right"
 		local middle = horiz and (win.at.x + win.size.x / 2) or (win.at.y + win.size.y / 2)
 		local best, best_distance
 		for _, w in ipairs(api.get_windows({ workspace = win.workspace, mapped = true })) do
-			local pos = horiz and (w.at.x + w.size.x / 2) or (w.at.y + w.size.y / 2)
-			local distance = (dir == "left" or dir == "up") and (middle - pos) or (pos - middle)
-			if not w.hidden and distance > 0 and (best == nil or distance < best_distance) then
-				best, best_distance = w, distance
+			if type(w.at) == "table" and type(w.size) == "table" then
+				local pos = horiz and (w.at.x + w.size.x / 2) or (w.at.y + w.size.y / 2)
+				local distance = (dir == "left" or dir == "up") and (middle - pos) or (pos - middle)
+				if not w.hidden and distance > 0 and (best == nil or distance < best_distance) then
+					best, best_distance = w, distance
+				end
 			end
 		end
 		return best
@@ -1013,18 +1018,20 @@ function M.create(env)
 	local function window_at_side(ws, side)
 		local best, best_key, best_tie
 		for _, w in ipairs(api.get_windows({ workspace = ws, mapped = true, floating = false })) do
-			local key, tie
-			if side == "left" then
-				key, tie = w.at.x, w.at.y
-			elseif side == "right" then
-				key, tie = -(w.at.x + w.size.x), w.at.y
-			elseif side == "top" then
-				key, tie = w.at.y, w.at.x
-			else
-				key, tie = -(w.at.y + w.size.y), w.at.x
-			end
-			if not w.hidden and (best == nil or key < best_key or (key == best_key and tie < best_tie)) then
-				best, best_key, best_tie = w, key, tie
+			if type(w.at) == "table" and type(w.size) == "table" then
+				local key, tie
+				if side == "left" then
+					key, tie = w.at.x, w.at.y
+				elseif side == "right" then
+					key, tie = -(w.at.x + w.size.x), w.at.y
+				elseif side == "top" then
+					key, tie = w.at.y, w.at.x
+				else
+					key, tie = -(w.at.y + w.size.y), w.at.x
+				end
+				if not w.hidden and (best == nil or key < best_key or (key == best_key and tie < best_tie)) then
+					best, best_key, best_tie = w, key, tie
+				end
 			end
 		end
 		return best
@@ -1297,7 +1304,7 @@ function M.create(env)
 	-- Takes `win` to the workspace beside its own on the same monitor, past the monitor's
 	-- end to a new one; alone there, a new one would be the same place: it stays.
 	function S.carry(win, dir)
-		local current = win.workspace
+		local current = win and win.workspace
 		if current == nil or current.special or current.monitor == nil then
 			return
 		end
@@ -1427,7 +1434,7 @@ end
 local edge_watch
 edge_watch = hl.timer(function()
 	drag.ticks = drag.ticks + 1
-	if drag.ticks > 600 then
+	if drag.ticks > 150 then
 		drag.on = false
 		edge_watch:set_enabled(false)
 		return

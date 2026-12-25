@@ -9,21 +9,23 @@ summary.json) with deduplicated desktop notifications.
 from __future__ import annotations
 
 import argparse
-from collections import OrderedDict
 import contextlib
-from datetime import datetime
+import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import selectors
+import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
+from collections import OrderedDict
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 UNIT_NAME = "shell-debug.service"
@@ -32,6 +34,7 @@ TRIM_THRESHOLD = 600
 DEFAULT_COOLDOWN_SEC = 60.0
 DEFAULT_BATCH_MS = 500
 MAX_BATCH_WAIT_SEC = 1.5
+RELOAD_TOAST_GRACE_SEC = 2.5
 CAUSED_BY_FLUSH_SEC = 0.15
 RELOAD_TEARDOWN_GRACE_SEC = 2.0
 
@@ -57,7 +60,13 @@ QS_ERROR_PATTERNS = (
     re.compile(r"is not a type\b"),
     re.compile(r"Failed to load configuration"),
     re.compile(r"Session lock object was destroyed"),
-    re.compile(r"Type \w+ unavailable"),
+    re.compile(r"Type \S+ unavailable"),
+)
+
+QS_RELOAD_ERROR_PATTERNS = (
+    re.compile(r"^(?:Failed to load configuration|caused by )"),
+    re.compile(r"\bis not a type\b"),
+    re.compile(r"\bType .+ unavailable\b"),
 )
 
 QS_WARN_PATTERNS = (
@@ -97,6 +106,14 @@ SYSTEMD_SKIP_UNITS = {
     "dbus-broker.service",
     "gnome-keyring-daemon.service",
 }
+
+INTERACTIVE_TERMINAL_SCOPE_RE = re.compile(
+    r"^(?:app-(?:[\w.-]+[.-])?(?:ghostty|kitty|alacritty|foot|wezterm)(?:[-@].*)?|vte-spawn-.*)\.scope$"
+)
+PIPEWIRE_BLUEZ_TEARDOWN_RE = re.compile(r"bluez_(?:output|input)\..*running -> error")
+HYPR_VERIFY_NO_COREDUMP_RE = re.compile(
+    r"Process \d+ \(Hyprland\).*terminated abnormally without generating a coredump"
+)
 
 HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]{4,}")
 PID_RE = re.compile(r"\bpid[= ]\d+", re.I)
@@ -174,7 +191,7 @@ def is_reload_error_event(ev: dict[str, Any]) -> bool:
     if ev.get("source") != "quickshell":
         return False
     msg = str(ev.get("message") or "")
-    return msg.startswith(("Failed to load configuration", "caused by "))
+    return any(p.search(msg) for p in QS_RELOAD_ERROR_PATTERNS)
 
 
 class QuickshellLogAssembler:
@@ -332,18 +349,24 @@ def parse_systemd_journal_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
     msg = str(entry.get("MESSAGE") or "").strip()
     if not msg:
         return None
-    # Ignore unrelated container/DB chatter and interactive terminal PAM/sudo scopes.
+    # Ignore unrelated container/DB chatter, interactive terminal scopes, and PAM/sudo scopes.
     low_unit = unit.lower()
     if any(tok in low_unit for tok in ("docker", "postgres", "podman", "containerd", "kaneo_")):
+        return None
+    if INTERACTIVE_TERMINAL_SCOPE_RE.match(low_unit):
         return None
     if low_unit.endswith(".scope") and (
         "pam_unix(" in msg or "a password is required" in msg
     ):
         return None
-    # Ignore Hyprland --verify-config probe coredumps (cleanTimersEv) from test runs,
-    # and collapse real coredumps to a single deduplicated summary line.
+    # Ignore transient BlueZ node teardown errors when a Bluetooth audio device disconnects.
+    if low_unit in ("pipewire.service", "pipewire") and PIPEWIRE_BLUEZ_TEARDOWN_RE.search(msg):
+        return None
+    # Ignore Hyprland --verify-config teardown crashes from test runs (both cleanTimersEv
+    # coredumps and no-coredump notices when MaxUse skips dumping), and collapse real
+    # coredumps to a single deduplicated summary line.
     if unit == "systemd-coredump":
-        if "CConfigManager11cleanTimersEv" in msg:
+        if "CConfigManager11cleanTimersEv" in msg or HYPR_VERIFY_NO_COREDUMP_RE.search(msg):
             return None
         m = re.search(r"Process \d+ \(([^)]+)\).*dumped core", msg)
         if m:
@@ -371,6 +394,7 @@ class EventStore:
         self.dir = directory
         self.log_path = directory / "errors.jsonl"
         self.summary_path = directory / "summary.json"
+        self._lock_path = directory / ".lock"
         self.cooldown_sec = cooldown_sec
         self._by_fp: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._last_notified: dict[str, float] = {}
@@ -379,6 +403,21 @@ class EventStore:
         self._warnings = 0
         self._last_log_size = 0
         self._load_existing()
+
+    @contextlib.contextmanager
+    def _locked(self) -> Any:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        with self._lock_path.open("a+", encoding="utf-8") as lock_file:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def _atomic_write(self, path: Path, content: str) -> None:
+        tmp = path.with_suffix(f"{path.suffix}.tmp.{os.getpid()}")
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
 
     def _current_log_size(self) -> int:
         try:
@@ -451,9 +490,8 @@ class EventStore:
         self._by_fp.move_to_end(fp, last=False)
         return 1
 
-    def write_summary(self) -> dict[str, Any]:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        summary = {
+    def snapshot(self) -> dict[str, Any]:
+        return {
             "updated": now_iso(),
             "total": self._total,
             "errors": self._errors,
@@ -462,20 +500,25 @@ class EventStore:
             "log": str(self.log_path),
             "recent": list(self._by_fp.values())[:25],
         }
-        tmp = self.summary_path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, self.summary_path)
+
+    def _write_summary_unlocked(self) -> dict[str, Any]:
+        summary = self.snapshot()
+        self._atomic_write(self.summary_path, json.dumps(summary, indent=2) + "\n")
         return summary
 
+    def write_summary(self) -> dict[str, Any]:
+        with self._locked():
+            return self._write_summary_unlocked()
+
     def record(self, ev: dict[str, Any], now_mono: float | None = None) -> tuple[bool, int]:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self._sync_if_cleared()
-        count = self._ingest_memory(ev)
-        with self.log_path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
-        self._trim_log_if_needed()
-        self._last_log_size = self._current_log_size()
-        self.write_summary()
+        with self._locked():
+            self._sync_if_cleared()
+            count = self._ingest_memory(ev)
+            with self.log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+            self._trim_log_if_needed()
+            self._last_log_size = self._current_log_size()
+            self._write_summary_unlocked()
 
         t = time.monotonic() if now_mono is None else now_mono
         fp = ev["fingerprint"]
@@ -493,110 +536,136 @@ class EventStore:
         if len(lines) <= TRIM_THRESHOLD:
             return
         kept = lines[-MAX_LOG_LINES:]
-        tmp = self.log_path.with_suffix(".jsonl.tmp")
-        tmp.write_text("\n".join(kept) + "\n", encoding="utf-8")
-        os.replace(tmp, self.log_path)
+        self._atomic_write(self.log_path, "\n".join(kept) + "\n")
 
     def resolve_reload_errors(self) -> int:
         """Clear superseded Quickshell config-load errors once configuration loads cleanly."""
-        self._sync_if_cleared()
-        if not self.log_path.is_file():
-            return 0
-        try:
-            raw_lines = self.log_path.read_text(encoding="utf-8").splitlines()
-        except OSError:
-            return 0
-
-        kept_events: list[dict[str, Any]] = []
-        removed = 0
-        for line in raw_lines:
-            if not line.strip():
-                continue
+        with self._locked():
+            self._sync_if_cleared()
+            if not self.log_path.is_file():
+                return 0
             try:
-                ev = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if is_reload_error_event(ev):
-                removed += 1
-            else:
-                kept_events.append(ev)
+                raw_lines = self.log_path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                return 0
 
-        if removed == 0:
-            return 0
+            kept_events: list[dict[str, Any]] = []
+            removed = 0
+            for line in raw_lines:
+                if not line.strip():
+                    continue
+                try:
+                    ev = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if is_reload_error_event(ev):
+                    removed += 1
+                else:
+                    kept_events.append(ev)
 
-        self._by_fp.clear()
-        self._total = 0
-        self._errors = 0
-        self._warnings = 0
-        for ev in kept_events:
-            self._ingest_memory(ev)
-        # Drop cooldown entries for cleared reload errors so a future failure notifies immediately.
-        self._last_notified = {fp: ts for fp, ts in self._last_notified.items() if fp in self._by_fp}
+            if removed == 0:
+                return 0
 
-        tmp = self.log_path.with_suffix(".jsonl.tmp")
-        content = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in kept_events)
-        tmp.write_text((content + "\n") if content else "", encoding="utf-8")
-        os.replace(tmp, self.log_path)
-        self._last_log_size = self._current_log_size()
-        self.write_summary()
-        return removed
+            self._by_fp.clear()
+            self._total = 0
+            self._errors = 0
+            self._warnings = 0
+            for ev in kept_events:
+                self._ingest_memory(ev)
+            # Drop cooldown entries for cleared reload errors so a future failure notifies immediately.
+            self._last_notified = {fp: ts for fp, ts in self._last_notified.items() if fp in self._by_fp}
+
+            content = "\n".join(json.dumps(ev, ensure_ascii=False) for ev in kept_events)
+            self._atomic_write(self.log_path, (content + "\n") if content else "")
+            self._last_log_size = self._current_log_size()
+            self._write_summary_unlocked()
+            return removed
 
     def clear(self) -> None:
-        self.dir.mkdir(parents=True, exist_ok=True)
-        self._by_fp.clear()
-        self._last_notified.clear()
-        self._total = 0
-        self._errors = 0
-        self._warnings = 0
-        self.log_path.write_text("", encoding="utf-8")
-        self._last_log_size = 0
-        self.write_summary()
+        with self._locked():
+            self._by_fp.clear()
+            self._last_notified.clear()
+            self._total = 0
+            self._errors = 0
+            self._warnings = 0
+            self._atomic_write(self.log_path, "")
+            self._last_log_size = 0
+            self._write_summary_unlocked()
 
 
 # --- Notifications -----------------------------------------------------------
 
 
 class NotificationBatcher:
-    """Coalesces bursts of errors/warnings within a short debounce window into a single toast."""
+    """Coalesces bursts of errors/warnings within a short debounce window into a single toast.
 
-    def __init__(self, batch_sec: float = DEFAULT_BATCH_MS / 1000.0, max_wait_sec: float = MAX_BATCH_WAIT_SEC) -> None:
+    QML reload/load errors wait for a longer grace period so a subsequent
+    `INFO: Configuration Loaded` during multi-file edits cancels the pending toast.
+    """
+
+    def __init__(
+        self,
+        batch_sec: float = DEFAULT_BATCH_MS / 1000.0,
+        max_wait_sec: float = MAX_BATCH_WAIT_SEC,
+        reload_grace_sec: float = RELOAD_TOAST_GRACE_SEC,
+    ) -> None:
         self.batch_sec = max(0.0, batch_sec)
         self.max_wait_sec = max(self.batch_sec, max_wait_sec)
+        self.reload_grace_sec = max(self.batch_sec, reload_grace_sec)
         self._items: OrderedDict[str, tuple[dict[str, Any], int]] = OrderedDict()
         self._first_at: float = 0.0
         self._last_at: float = 0.0
+        self._reload_items: OrderedDict[str, tuple[dict[str, Any], int]] = OrderedDict()
+        self._reload_first_at: float = 0.0
+        self._reload_last_at: float = 0.0
 
     @property
     def has_pending(self) -> bool:
-        return bool(self._items)
+        return bool(self._items or self._reload_items)
 
     def add(self, ev: dict[str, Any], count: int, now_mono: float | None = None) -> None:
         t = time.monotonic() if now_mono is None else now_mono
+        fp = str(ev.get("fingerprint") or "")
+        if is_reload_error_event(ev):
+            if not self._reload_items:
+                self._reload_first_at = t
+            self._reload_last_at = t
+            self._reload_items[fp] = (ev, count)
+            return
         if not self._items:
             self._first_at = t
         self._last_at = t
-        fp = str(ev.get("fingerprint") or "")
         self._items[fp] = (ev, count)
 
     def drop_reload_errors(self) -> None:
-        for fp in [k for k, (ev, _) in self._items.items() if is_reload_error_event(ev)]:
-            del self._items[fp]
-        if not self._items:
-            self._first_at = 0.0
-            self._last_at = 0.0
+        self._reload_items.clear()
+        self._reload_first_at = 0.0
+        self._reload_last_at = 0.0
 
     def pop_ready(self, now_mono: float | None = None, force: bool = False) -> list[tuple[dict[str, Any], int]]:
-        if not self._items:
+        if not self._items and not self._reload_items:
             return []
         t = time.monotonic() if now_mono is None else now_mono
-        quiet_done = (t - self._last_at) >= self.batch_sec
-        capped = (t - self._first_at) >= self.max_wait_sec
-        if not force and not quiet_done and not capped:
-            return []
-        out = list(self._items.values())
-        self._items.clear()
-        self._first_at = 0.0
-        self._last_at = 0.0
+        out: list[tuple[dict[str, Any], int]] = []
+
+        if self._items:
+            quiet_done = (t - self._last_at) >= self.batch_sec
+            capped = (t - self._first_at) >= self.max_wait_sec
+            if force or quiet_done or capped:
+                out.extend(self._items.values())
+                self._items.clear()
+                self._first_at = 0.0
+                self._last_at = 0.0
+
+        if self._reload_items:
+            reload_ready = (t - self._reload_last_at) >= self.reload_grace_sec
+            reload_capped = (t - self._reload_first_at) >= (self.reload_grace_sec + self.max_wait_sec)
+            if force or reload_ready or reload_capped:
+                out.extend(self._reload_items.values())
+                self._reload_items.clear()
+                self._reload_first_at = 0.0
+                self._reload_last_at = 0.0
+
         return out
 
 
@@ -673,18 +742,13 @@ def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) ->
                 subprocess.run(["wl-copy"], input=snippet, text=True, check=False)
             elif action == "open" and shutil.which("ghostty"):
                 subprocess.Popen(
-                    ["ghostty", "+new-window", "-e", "sh", "-c", f'{self_bin} log; exec "$SHELL"'],
+                    ["ghostty", "+new-window", "-e", "sh", "-c", f'{shlex.quote(self_bin)} log; exec "$SHELL"'],
                     start_new_session=True,
                 )
         except (OSError, subprocess.SubprocessError):
             pass
 
     threading.Thread(target=_dispatch, daemon=True).start()
-
-
-def send_notification(ev: dict[str, Any], count: int, log_path: Path) -> None:
-    urgency, title, body, snippet = format_batch_notification([(ev, count)], log_path)
-    _dispatch_notification(urgency, title, body, snippet)
 
 
 def send_batch_notification(items: list[tuple[dict[str, Any], int]], log_path: Path) -> None:
@@ -801,7 +865,7 @@ def cmd_log(limit: int, raw: bool, as_json: bool) -> int:
             print(line)
         return 0
 
-    summary = store.write_summary()
+    summary = store.snapshot()
     rows = summary["recent"][:limit]
     if as_json:
         print(json.dumps(summary, indent=2))
@@ -981,7 +1045,9 @@ def cmd_watch(no_notify: bool) -> int:
         if should_notify and not no_notify:
             batcher.add(ev, count)
 
+    seen_cfg_fps: set[str] = set()
     for ev in check_hypr_configerrors():
+        seen_cfg_fps.add(ev["fingerprint"])
         _handle(ev)
 
     buffers: dict[str, str] = {"quickshell": "", "systemd": ""}
@@ -1059,8 +1125,11 @@ def cmd_watch(no_notify: bool) -> int:
 
             if now_m - last_cfg_check >= 15.0:
                 last_cfg_check = now_m
-                for ev in check_hypr_configerrors():
-                    _handle(ev)
+                cur_cfg = {ev["fingerprint"]: ev for ev in check_hypr_configerrors()}
+                for fp, ev in cur_cfg.items():
+                    if fp not in seen_cfg_fps:
+                        _handle(ev)
+                seen_cfg_fps = set(cur_cfg)
     finally:
         for ev in qs_assembler.flush(force=True):
             _handle(ev)
