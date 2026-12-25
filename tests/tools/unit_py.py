@@ -987,17 +987,6 @@ class TestAudioDevices(unittest.TestCase):
     def setUpClass(cls):
         cls.ad = load_module("audio_devices_unit", LIB_DIR / "audio-devices.py")
 
-    def test_uac_terminal_type_parser(self):
-        # Standard Interface (class=1 Audio, subclass=1 Control) + Output Terminal 0x0302 (Headphones)
-        # + Input Terminal 0x0402 (Headset) + non-audio interface ignored.
-        iface_ac = bytes([9, 0x04, 0, 0, 0, 0x01, 0x01, 0, 0])
-        term_hp = bytes([9, 0x24, 0x03, 1, 0x02, 0x03, 0, 0, 0])
-        term_hs = bytes([12, 0x24, 0x02, 2, 0x02, 0x04, 0, 0, 0, 0, 0, 0])
-        iface_hid = bytes([9, 0x04, 1, 0, 0, 0x03, 0x00, 0, 0])
-        fake_after_hid = bytes([6, 0x24, 0x03, 3, 0x01, 0x03])
-        terms = self.ad.parse_uac_terminal_types(iface_ac + term_hp + term_hs + iface_hid + fake_after_hid)
-        self.assertEqual(terms, {0x0302, 0x0402})
-
     def test_port_availability_and_icon_classification(self):
         unplugged_mic = {
             "description": "Dock USB Audio Mono",
@@ -1006,17 +995,16 @@ class TestAudioDevices(unittest.TestCase):
             "properties": {},
         }
         self.assertFalse(self.ad.is_port_available(unplugged_mic))
-        self.assertEqual(self.ad.classify_icon(unplugged_mic, is_sink=False, uac_types=set()), "mic")
+        self.assertEqual(self.ad.classify_icon(unplugged_mic, is_sink=False), "mic")
 
         usb_headphones = {
-            "description": "Generic USB Audio Stereo",
+            "description": "USB Headphones",
             "active_port": "analog-output",
             "ports": [{"name": "analog-output", "type": "Analog", "availability": "availability unknown"}],
             "properties": {},
         }
         self.assertTrue(self.ad.is_port_available(usb_headphones))
-        self.assertEqual(self.ad.classify_icon(usb_headphones, is_sink=True, uac_types={0x0302}), "headphones")
-        self.assertEqual(self.ad.classify_icon(usb_headphones, is_sink=True, uac_types={0x0301}), "speaker")
+        self.assertEqual(self.ad.classify_icon(usb_headphones, is_sink=True), "headphones")
 
         hdmi_sink = {
             "description": "GPU Digital Stereo",
@@ -1024,7 +1012,7 @@ class TestAudioDevices(unittest.TestCase):
             "ports": [{"name": "hdmi-output-0", "type": "HDMI", "availability": "available"}],
             "properties": {},
         }
-        self.assertEqual(self.ad.classify_icon(hdmi_sink, is_sink=True, uac_types=set()), "monitor")
+        self.assertEqual(self.ad.classify_icon(hdmi_sink, is_sink=True), "monitor")
 
         webcam_src = {
             "description": "Integrated Camera",
@@ -1032,7 +1020,7 @@ class TestAudioDevices(unittest.TestCase):
             "ports": [],
             "properties": {"device.form_factor": "webcam"},
         }
-        self.assertEqual(self.ad.classify_icon(webcam_src, is_sink=False, uac_types=set()), "webcam")
+        self.assertEqual(self.ad.classify_icon(webcam_src, is_sink=False), "webcam")
 
 
 class TestHal(unittest.TestCase):

@@ -30,8 +30,12 @@ pkgbuild_install() {
     rm -rf "$dir"
     mkdir -p "$dir"
     cp -RL "$PKGBUILDS_DIR/$name/." "$dir/" || return 1
-    if [[ -n "$version" ]] && ! grep -qx "pkgver=$version" "$dir/PKGBUILD"; then
-        sed -i "s/^pkgver=.*/pkgver=$version/" "$dir/PKGBUILD"
+    if [[ -n "$version" ]] && ! grep -qxF "pkgver=$version" "$dir/PKGBUILD"; then
+        awk -v ver="$version" '
+            /^pkgver=/ { print "pkgver=" ver; next }
+            /^pkgrel=/ { print "pkgrel=1"; next }
+            { print }
+        ' "$dir/PKGBUILD" >"$dir/PKGBUILD.tmp" && mv -f "$dir/PKGBUILD.tmp" "$dir/PKGBUILD"
         (cd "$dir" && updpkgsums) || return 1
     fi
     (cd "$dir" && makepkg -sric --noconfirm)

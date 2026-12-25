@@ -135,7 +135,12 @@ def desktop_entry(command):
         return {}
     words[0] = words[0].rsplit("/", 1)[-1]
     data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
-    for folder in (data / "applications", Path("/usr/share/applications")):
+    for folder in (
+        data / "applications",
+        data / "flatpak/exports/share/applications",
+        Path("/var/lib/flatpak/exports/share/applications"),
+        Path("/usr/share/applications"),
+    ):
         for path in sorted(folder.glob("*.desktop")):
             cp = configparser.RawConfigParser(interpolation=None, strict=False, comment_prefixes=("#",), delimiters=("=",))
             cp.optionxform = str
@@ -243,10 +248,9 @@ def render(catalog, choices):
         (CONFIG_DIR / "hyprland-mimeapps.list", mime),
     ):
         path.parent.mkdir(parents=True, exist_ok=True)
-        target = path.resolve() if path.is_symlink() else path
-        tmp = target.with_name(f".{target.name}.tmp.{os.getpid()}")
+        tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
         tmp.write_text(content)
-        os.replace(tmp, target)
+        os.replace(tmp, path)
         print(f"  {_GREEN}✓{_RESET} Generated: {path}")
 
 
