@@ -34,6 +34,7 @@ TRIM_THRESHOLD = 600
 DEFAULT_COOLDOWN_SEC = 60.0
 DEFAULT_BATCH_MS = 500
 MAX_BATCH_WAIT_SEC = 1.5
+RELOAD_TOAST_GRACE_SEC = 2.5
 CAUSED_BY_FLUSH_SEC = 0.15
 RELOAD_TEARDOWN_GRACE_SEC = 2.0
 
@@ -59,7 +60,13 @@ QS_ERROR_PATTERNS = (
     re.compile(r"is not a type\b"),
     re.compile(r"Failed to load configuration"),
     re.compile(r"Session lock object was destroyed"),
-    re.compile(r"Type \w+ unavailable"),
+    re.compile(r"Type \S+ unavailable"),
+)
+
+QS_RELOAD_ERROR_PATTERNS = (
+    re.compile(r"^(?:Failed to load configuration|caused by )"),
+    re.compile(r"\bis not a type\b"),
+    re.compile(r"\bType .+ unavailable\b"),
 )
 
 QS_WARN_PATTERNS = (
@@ -99,6 +106,14 @@ SYSTEMD_SKIP_UNITS = {
     "dbus-broker.service",
     "gnome-keyring-daemon.service",
 }
+
+INTERACTIVE_TERMINAL_SCOPE_RE = re.compile(
+    r"^(?:app-(?:[\w.-]+[.-])?(?:ghostty|kitty|alacritty|foot|wezterm)(?:[-@].*)?|vte-spawn-.*)\.scope$"
+)
+PIPEWIRE_BLUEZ_TEARDOWN_RE = re.compile(r"bluez_(?:output|input)\..*running -> error")
+HYPR_VERIFY_NO_COREDUMP_RE = re.compile(
+    r"Process \d+ \(Hyprland\).*terminated abnormally without generating a coredump"
+)
 
 HEX_ADDR_RE = re.compile(r"0x[0-9a-fA-F]{4,}")
 PID_RE = re.compile(r"\bpid[= ]\d+", re.I)
@@ -176,7 +191,7 @@ def is_reload_error_event(ev: dict[str, Any]) -> bool:
     if ev.get("source") != "quickshell":
         return False
     msg = str(ev.get("message") or "")
-    return msg.startswith(("Failed to load configuration", "caused by "))
+    return any(p.search(msg) for p in QS_RELOAD_ERROR_PATTERNS)
 
 
 class QuickshellLogAssembler:
@@ -334,18 +349,24 @@ def parse_systemd_journal_entry(entry: dict[str, Any]) -> dict[str, Any] | None:
     msg = str(entry.get("MESSAGE") or "").strip()
     if not msg:
         return None
-    # Ignore unrelated container/DB chatter and interactive terminal PAM/sudo scopes.
+    # Ignore unrelated container/DB chatter, interactive terminal scopes, and PAM/sudo scopes.
     low_unit = unit.lower()
     if any(tok in low_unit for tok in ("docker", "postgres", "podman", "containerd", "kaneo_")):
+        return None
+    if INTERACTIVE_TERMINAL_SCOPE_RE.match(low_unit):
         return None
     if low_unit.endswith(".scope") and (
         "pam_unix(" in msg or "a password is required" in msg
     ):
         return None
-    # Ignore Hyprland --verify-config probe coredumps (cleanTimersEv) from test runs,
-    # and collapse real coredumps to a single deduplicated summary line.
+    # Ignore transient BlueZ node teardown errors when a Bluetooth audio device disconnects.
+    if low_unit in ("pipewire.service", "pipewire") and PIPEWIRE_BLUEZ_TEARDOWN_RE.search(msg):
+        return None
+    # Ignore Hyprland --verify-config teardown crashes from test runs (both cleanTimersEv
+    # coredumps and no-coredump notices when MaxUse skips dumping), and collapse real
+    # coredumps to a single deduplicated summary line.
     if unit == "systemd-coredump":
-        if "CConfigManager11cleanTimersEv" in msg:
+        if "CConfigManager11cleanTimersEv" in msg or HYPR_VERIFY_NO_COREDUMP_RE.search(msg):
             return None
         m = re.search(r"Process \d+ \(([^)]+)\).*dumped core", msg)
         if m:
@@ -576,46 +597,75 @@ class EventStore:
 
 
 class NotificationBatcher:
-    """Coalesces bursts of errors/warnings within a short debounce window into a single toast."""
+    """Coalesces bursts of errors/warnings within a short debounce window into a single toast.
 
-    def __init__(self, batch_sec: float = DEFAULT_BATCH_MS / 1000.0, max_wait_sec: float = MAX_BATCH_WAIT_SEC) -> None:
+    QML reload/load errors wait for a longer grace period so a subsequent
+    `INFO: Configuration Loaded` during multi-file edits cancels the pending toast.
+    """
+
+    def __init__(
+        self,
+        batch_sec: float = DEFAULT_BATCH_MS / 1000.0,
+        max_wait_sec: float = MAX_BATCH_WAIT_SEC,
+        reload_grace_sec: float = RELOAD_TOAST_GRACE_SEC,
+    ) -> None:
         self.batch_sec = max(0.0, batch_sec)
         self.max_wait_sec = max(self.batch_sec, max_wait_sec)
+        self.reload_grace_sec = max(self.batch_sec, reload_grace_sec)
         self._items: OrderedDict[str, tuple[dict[str, Any], int]] = OrderedDict()
         self._first_at: float = 0.0
         self._last_at: float = 0.0
+        self._reload_items: OrderedDict[str, tuple[dict[str, Any], int]] = OrderedDict()
+        self._reload_first_at: float = 0.0
+        self._reload_last_at: float = 0.0
 
     @property
     def has_pending(self) -> bool:
-        return bool(self._items)
+        return bool(self._items or self._reload_items)
 
     def add(self, ev: dict[str, Any], count: int, now_mono: float | None = None) -> None:
         t = time.monotonic() if now_mono is None else now_mono
+        fp = str(ev.get("fingerprint") or "")
+        if is_reload_error_event(ev):
+            if not self._reload_items:
+                self._reload_first_at = t
+            self._reload_last_at = t
+            self._reload_items[fp] = (ev, count)
+            return
         if not self._items:
             self._first_at = t
         self._last_at = t
-        fp = str(ev.get("fingerprint") or "")
         self._items[fp] = (ev, count)
 
     def drop_reload_errors(self) -> None:
-        for fp in [k for k, (ev, _) in self._items.items() if is_reload_error_event(ev)]:
-            del self._items[fp]
-        if not self._items:
-            self._first_at = 0.0
-            self._last_at = 0.0
+        self._reload_items.clear()
+        self._reload_first_at = 0.0
+        self._reload_last_at = 0.0
 
     def pop_ready(self, now_mono: float | None = None, force: bool = False) -> list[tuple[dict[str, Any], int]]:
-        if not self._items:
+        if not self._items and not self._reload_items:
             return []
         t = time.monotonic() if now_mono is None else now_mono
-        quiet_done = (t - self._last_at) >= self.batch_sec
-        capped = (t - self._first_at) >= self.max_wait_sec
-        if not force and not quiet_done and not capped:
-            return []
-        out = list(self._items.values())
-        self._items.clear()
-        self._first_at = 0.0
-        self._last_at = 0.0
+        out: list[tuple[dict[str, Any], int]] = []
+
+        if self._items:
+            quiet_done = (t - self._last_at) >= self.batch_sec
+            capped = (t - self._first_at) >= self.max_wait_sec
+            if force or quiet_done or capped:
+                out.extend(self._items.values())
+                self._items.clear()
+                self._first_at = 0.0
+                self._last_at = 0.0
+
+        if self._reload_items:
+            reload_ready = (t - self._reload_last_at) >= self.reload_grace_sec
+            reload_capped = (t - self._reload_first_at) >= (self.reload_grace_sec + self.max_wait_sec)
+            if force or reload_ready or reload_capped:
+                out.extend(self._reload_items.values())
+                self._reload_items.clear()
+                self._reload_first_at = 0.0
+                self._reload_last_at = 0.0
+
         return out
 
 
