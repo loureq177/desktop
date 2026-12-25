@@ -298,8 +298,8 @@ Rectangle {
 			// bigSlot matches picAspect exactly, so Crop fits screenshots whole too without switching fillMode.
 			fillMode: Image.PreserveAspectCrop
 			asynchronous: true
-			// Share decoded file-backed previews between toast and center; keep transient qsimage uncached.
-			cache: !root.picSource.startsWith("image://")
+			// Never cache by URL: satty overwrites the screenshot file in place, and qsimage URLs are transient.
+			cache: false
 			mipmap: true
 			function syncNatural(): void {
 				root.picNatural = status === Image.Ready ? sourceSize : Qt.size(0, 0);
