@@ -1,7 +1,6 @@
 import "../.."
 import "../../widgets"
 import Quickshell
-import Quickshell.Io
 import QtQuick
 import QtQuick.Controls
 
@@ -97,8 +96,8 @@ LauncherPane {
 	function closed(): void {
 		saveEdited();
 		wipeConfirm.reset();
-		decoder.running = false;
-		snipper.running = false;
+		decoder.cancel();
+		snipper.cancel();
 		snipper.wanted = [];
 		snipper.batch = [];
 		snipper.then = null;
@@ -262,7 +261,7 @@ LauncherPane {
 				}
 			};
 			all.slice(0, 12).forEach(e => pane.want(e));
-			if (!snipper.running && snipper.wanted.length === 0) {
+			if (!snipper.busy && snipper.wanted.length === 0) {
 				const done = snipper.then;
 				snipper.then = null;
 				done();
@@ -270,69 +269,66 @@ LauncherPane {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: snipper
+		mode: "latest"
 		property var wanted: []
 		property var batch: []
 		property var then: null
 
 		function next(): void {
-			if (running || wanted.length === 0)
+			if (busy || wanted.length === 0)
 				return;
 			batch = wanted.slice(0, 16);
 			wanted = wanted.slice(16);
-			command = [Commands.bin + "clipboard", "snippets", pane.thumbDir]
-				.concat(batch.map(e => (pane.imageInfo(e.preview) ? "i" : "") + e.id));
-			running = true;
+			var cur = batch;
+			var cmd = [Commands.bin + "clipboard", "snippets", pane.thumbDir]
+				.concat(cur.map(e => (pane.imageInfo(e.preview) ? "i" : "") + e.id));
+			run(cmd, {
+				done: (code, out) => {
+					var parsed = {};
+					try {
+						parsed = JSON.parse(out);
+					} catch (e) {}
+					var got = Object.assign({}, pane.snippets, parsed);
+					for (const e of cur)
+						if (got[e.id] === undefined)
+							got[e.id] = { text: "", lines: 0, chars: 0 };
+					pane.snippets = got;
+					batch = [];
+					if (then && wanted.length === 0) {
+						const cb = then;
+						then = null;
+						cb();
+					}
+					Qt.callLater(next);
+				}
+			});
 		}
-
-		onExited: {
-			var parsed = {};
-			try {
-				parsed = JSON.parse(snipOut.text);
-			} catch (e) {}
-			var got = Object.assign({}, pane.snippets, parsed);
-			for (const e of batch)
-				if (got[e.id] === undefined)
-					got[e.id] = { text: "", lines: 0, chars: 0 };
-			pane.snippets = got;
-			batch = [];
-			if (then && wanted.length === 0) {
-				const done = then;
-				then = null;
-				done();
-			}
-			Qt.callLater(next);
-		}
-
-		stdout: StdioCollector { id: snipOut }
 	}
 
 	// Single-flight full decode of the selected entry while expanded.
-	Process {
+	CommandRunner {
 		id: decoder
-		property string entryId: ""
-		property bool image: false
+		mode: "latest"
 
 		function decode(): void {
 			var e = pane.current;
-			if (running || !pane.visible || !pane.expanded || !e || e.id === pane.decodedId)
+			if (busy || !pane.visible || !pane.expanded || !e || e.id === pane.decodedId)
 				return;
-			entryId = e.id;
-			image = pane.imageInfo(e.preview) !== null;
-			command = image ? [Commands.bin + "clipboard", "decode", e.id, pane.previewPath] : ["cliphist", "decode", e.id];
-			running = true;
+			var eid = e.id;
+			var isImg = pane.imageInfo(e.preview) !== null;
+			var cmd = isImg ? [Commands.bin + "clipboard", "decode", eid, pane.previewPath] : ["cliphist", "decode", eid];
+			run(cmd, {
+				done: (code, out) => {
+					if (code === 0 && eid === pane.current?.id) {
+						pane.decodedText = isImg ? "" : out;
+						pane.decodedId = eid;
+					}
+					Qt.callLater(decode);
+				}
+			});
 		}
-
-		onExited: code => {
-			if (code === 0 && entryId === pane.current?.id) {
-				pane.decodedText = image ? "" : decodedOut.text;
-				pane.decodedId = entryId;
-			}
-			Qt.callLater(decode);
-		}
-
-		stdout: StdioCollector { id: decodedOut }
 	}
 
 	SelectList {

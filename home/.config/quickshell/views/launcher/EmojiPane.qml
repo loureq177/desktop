@@ -434,31 +434,11 @@ LauncherPane {
 			}
 
 			// Section divider matching ResultList: ── RECENT ────── / ── SMILEYS & EMOTION ──────
-			RowLayout {
+			SectionDivider {
 				visible: emojiRow.heading !== ""
 				width: parent.width
 				height: pane.headingHeight
-				spacing: 8
-
-				Rectangle {
-					Layout.preferredWidth: 12
-					Layout.preferredHeight: 1
-					color: Theme.tileBorder
-				}
-
-				StyledText {
-					text: emojiRow.heading.toUpperCase()
-					font.pixelSize: Theme.fontSizeTiny
-					font.bold: true
-					font.letterSpacing: 1
-					color: Theme.textMuted
-				}
-
-				Rectangle {
-					Layout.fillWidth: true
-					Layout.preferredHeight: 1
-					color: Theme.tileBorder
-				}
+				title: emojiRow.heading
 			}
 
 			// Integer Repeater model keeps cell delegates alive across searches (zero churn).
