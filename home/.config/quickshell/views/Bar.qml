@@ -718,24 +718,19 @@ PanelWindow {
 				}
 			}
 
-			// The activity special, with the memory's number once it is high; the other open
-			// specials follow it, side by side. Actions always has the number.
+			// The activity special when open; the other open specials follow it,
+			// side by side. Actions always shows the memory readout.
 			Row {
 				visible: Prefs.values.barSpecials
 				Layout.alignment: Qt.AlignVCenter
 
 				Pill {
-					readonly property bool high: System.memoryPercent > 70
-
-					shown: high || Hypr.specials.includes("activity")
+					shown: Hypr.specials.includes("activity")
 					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces
 					interactive: Prefs.findSpecial("activity") !== null
 					icon: "memory-stick"
-					value: high ? System.memoryPercent + "%" : ""
 					isActive: bar.visibleSpecial === "activity"
-					textColor: System.memoryPercent >= 90 ? Theme.critical
-						: System.memoryPercent >= 75 ? Theme.warning
-						: isActive ? Theme.accentBlue : Theme.textDim
+					textColor: isActive ? Theme.accentBlue : Theme.textDim
 					onReleased: Hypr.toggleSpecial("activity", bar.screenName)
 					onRightClicked: Hypr.closeSpecial("activity")
 					hoverHint: Prefs.findSpecial("activity")?.title ?? "Activity Monitor"
