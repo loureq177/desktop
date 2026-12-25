@@ -357,7 +357,8 @@ Singleton {
 		return root.monitors.reduce((list, m) => {
 			var output = M.displayOutput(m);
 			var validScales = M.scales(m);
-			var snapScale = v => validScales.find(s => Math.abs(s - v) < 0.001) ?? v;
+			// 0.005 absorbs Hyprland's 2-decimal IPC JSON rounding (e.g. 1.33 for 160/120) without colliding neighbors.
+			var snapScale = v => validScales.find(s => Math.abs(s - v) < 0.005) ?? v;
 			var modeNow = M.currentMode(m);
 			var modes = (m.availableModes ?? []).map(s => s.replace(/Hz$/, ""));
 			if (!modes.includes(modeNow))
@@ -381,7 +382,7 @@ Singleton {
 				item({
 					id: "display:" + m.name + ":scale", name: m.name + " scale", label: "Scale",
 					value: m.scale, icon: "sliders-horizontal", stepless: false, slider: true,
-					choices: validScales.map(v => Math.abs(v - m.scale) < 0.001 ? m.scale : v).concat([m.scale]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
+					choices: validScales.map(v => Math.abs(v - m.scale) < 0.005 ? m.scale : v).concat([m.scale]).filter((v, i, all) => all.indexOf(v) === i).sort((a, b) => a - b).map(v => ({ label: Math.round(v * 100) + "%", value: v })),
 					customLabel: v => Math.round(v * 100) + "%",
 					customHint: "or type one: 80%, 125%",
 					custom: t => {

@@ -1,5 +1,6 @@
 import ".."
 import "../widgets"
+import Quickshell
 import QtQuick
 
 // A countdown in the middle of the bar, calm out of the corner of an eye: whole minutes in
@@ -47,10 +48,15 @@ Rectangle {
 
 	Row {
 		id: row
+		readonly property real ratio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
 		anchors.centerIn: parent
 		height: parent.height
 		spacing: 10
 		layer.enabled: true
+		layer.smooth: true
+		layer.textureSize: width > 0 && height > 0
+			? Qt.size(Math.ceil(width * ratio), Math.ceil(height * ratio))
+			: Qt.size(0, 0)
 		layer.effect: Halo {}
 
 		LineIcon {

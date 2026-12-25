@@ -34,9 +34,10 @@ M.apps = {
 	specials = type(raw_apps.specials) == "table" and raw_apps.specials or {},
 }
 
--- Logical size of monitor `m`, accounting for 90°/270° rotation.
+-- Logical size of monitor `m`, accounting for 90°/270° rotation (matches Hyprland's rounded m_size).
 function M.logical_size(m)
-	local w, h = m.width / m.scale, m.height / m.scale
+	local w = math.floor(m.width / m.scale + 0.5)
+	local h = math.floor(m.height / m.scale + 0.5)
 	if (m.transform or 0) % 2 == 1 then
 		return h, w
 	end

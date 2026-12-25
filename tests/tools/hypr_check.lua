@@ -170,8 +170,12 @@ end
 -- Check hyprland.util helpers under rotated monitor and nil API returns.
 local util = require("hyprland.util")
 local rw, rh = util.logical_size({ width = 1920, height = 1080, scale = 1.5, transform = 1 })
-if math.abs(rw - 720) > 0.01 or math.abs(rh - 1280) > 0.01 then
+if rw ~= 720 or rh ~= 1280 then
 	die(string.format("util.logical_size rotated mismatch: got %s x %s", tostring(rw), tostring(rh)))
+end
+local fw, fh = util.logical_size({ width = 2560, height = 1440, scale = 1.5, transform = 0 })
+if fw ~= 1707 or fh ~= 960 then
+	die(string.format("util.logical_size fractional rounding mismatch: got %s x %s", tostring(fw), tostring(fh)))
 end
 _G.hl.get_cursor_pos = function() return nil end
 util.refresh_pointer()

@@ -164,6 +164,10 @@ PanelWindow {
 		property real level: lit ? 1 : 0
 		default property alias content: holder.data
 		readonly property bool dim: Qt.colorEqual(rest, Theme.textDim)
+		readonly property real ratio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
+		readonly property size textureSize: width > 0 && height > 0
+			? Qt.size(Math.ceil(width * ratio), Math.ceil(height * ratio))
+			: Qt.size(0, 0)
 		width: holder.childrenRect.width + 4
 		height: holder.childrenRect.height + 4
 		Behavior on level { NumberAnimation { duration: Theme.animFast; easing.type: Easing.OutCubic } }
@@ -175,12 +179,16 @@ PanelWindow {
 			height: childrenRect.height
 		}
 		layer.enabled: true
+		layer.smooth: true
+		layer.textureSize: litRoot.textureSize
 		layer.samplerName: "source"
 		layer.effect: ShaderEffect {
 			property real lift: litRoot.level * (litRoot.dim ? 1 : 0.35)
 			property color towards: litRoot.dim ? litRoot.towards : Theme.textStrong
 			fragmentShader: Qt.resolvedUrl("../shaders/lit.frag.qsb")
 			layer.enabled: litRoot.halo
+			layer.smooth: true
+			layer.textureSize: litRoot.textureSize
 			layer.effect: Halo {}
 		}
 	}
@@ -198,7 +206,9 @@ PanelWindow {
 		width: 34
 		height: 16
 		fillMode: Image.PreserveAspectFit
-		sourceSize: Qt.size(width * ratio, height * ratio)
+		smooth: true
+		mipmap: true
+		sourceSize: Qt.size(Math.ceil(width * ratio), Math.ceil(height * ratio))
 		source: {
 			var c = String(batRoot.color);
 			var fillW = (24.2 * Math.max(0, Math.min(100, Battery.percent)) / 100).toFixed(2);
@@ -270,15 +280,26 @@ PanelWindow {
 	}
 
 	component MonoIcon: IconImage {
+		id: monoRoot
 		property bool colored: false
 		property color tint: Theme.textMain
+		readonly property real ratio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
 		anchors.verticalCenter: parent.verticalCenter
 		implicitSize: 16
+		mipmap: true
+		backer.smooth: true
+		backer.sourceSize: actualSize > 0
+			? Qt.size(Math.ceil(actualSize * ratio), Math.ceil(actualSize * ratio))
+			: Qt.size(0, 0)
 		layer.enabled: !colored
+		layer.smooth: true
+		layer.textureSize: width > 0 && height > 0
+			? Qt.size(Math.ceil(width * ratio), Math.ceil(height * ratio))
+			: Qt.size(0, 0)
 		layer.effect: MultiEffect {
 			saturation: -1.0
 			colorization: 1.0
-			colorizationColor: tint
+			colorizationColor: monoRoot.tint
 		}
 	}
 
@@ -597,6 +618,10 @@ PanelWindow {
 
 	Item {
 		id: strip
+		readonly property real ratio: QsWindow.window?.devicePixelRatio ?? Screen.devicePixelRatio
+		function layerTexSize(w: real, h: real): size {
+			return w > 0 && h > 0 ? Qt.size(Math.ceil(w * ratio), Math.ceil(h * ratio)) : Qt.size(0, 0);
+		}
 		x: Theme.barMarginX
 		y: bar.bottom
 			? parent.height - Theme.barHeight - Theme.barMarginY + (1 - bar.shown) * bar.bandHeight
@@ -625,6 +650,8 @@ PanelWindow {
 				Layout.alignment: Qt.AlignVCenter
 				Layout.preferredHeight: Theme.barHeight
 				layer.enabled: true
+				layer.smooth: true
+				layer.textureSize: strip.layerTexSize(width, height)
 				layer.effect: Halo {}
 
 				Repeater {
@@ -763,6 +790,8 @@ PanelWindow {
 				elide: Text.ElideRight
 				opacity: bar.specialHint !== "" ? 1 : 0
 				layer.enabled: true
+				layer.smooth: true
+				layer.textureSize: strip.layerTexSize(width, height)
 				layer.effect: Halo {}
 				transform: Translate {
 					x: (hintText.opacity - 1) * 6
@@ -1121,6 +1150,11 @@ PanelWindow {
 									anchors.centerIn: parent
 									visible: srcBadge.modelData.icon !== ""
 									implicitSize: 15
+									mipmap: true
+									backer.smooth: true
+									backer.sourceSize: actualSize > 0
+										? Qt.size(Math.ceil(actualSize * strip.ratio), Math.ceil(actualSize * strip.ratio))
+										: Qt.size(0, 0)
 									source: srcBadge.modelData.icon
 									asynchronous: true
 								}

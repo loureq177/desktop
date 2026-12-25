@@ -202,6 +202,10 @@ hl.config({
 		workspace_swipe_touch = true,
 		workspace_swipe_cancel_ratio = 0.02,
 	},
+	debug = {
+		-- Allow all wp_fractional_scale_v1 (N/120) scales without Hyprland snapping them away.
+		disable_scale_checks = true,
+	},
 })
 hl.gesture({ fingers = 3, direction = "horizontal", action = "workspace" })
 
