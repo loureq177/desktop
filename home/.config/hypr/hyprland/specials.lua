@@ -59,12 +59,16 @@ local function pcre_to_lua(pat)
 	return table.concat(out)
 end
 
-local function matches_app(w, app)
-	if w == nil or not w.mapped or app == nil or type(app.class) ~= "string" or app.class == "" then
+local function class_matches(w, app)
+	if w == nil or app == nil or type(app.class) ~= "string" or app.class == "" then
 		return false
 	end
 	local wclass = type(w.class) == "string" and w.class or ""
-	if wclass == "" or wclass:find(pcre_to_lua(app.class)) == nil then
+	return wclass ~= "" and wclass:find(pcre_to_lua(app.class)) ~= nil
+end
+
+local function matches_app(w, app)
+	if w == nil or not w.mapped or not class_matches(w, app) then
 		return false
 	end
 	if type(app.title) == "string" and app.title ~= "" then
@@ -74,6 +78,15 @@ local function matches_app(w, app)
 		end
 	end
 	return true
+end
+
+local function regular_workspace_id(ws, w)
+	local m = (ws ~= nil and ws.monitor) or (w ~= nil and w.monitor) or nil
+	local target = (m ~= nil and m.active_workspace) or hl.get_active_workspace()
+	if target ~= nil and not target.special and target.id ~= nil then
+		return target.id
+	end
+	return nil
 end
 
 local function has_special_window(name)
@@ -197,10 +210,16 @@ hl.on("workspace.active", function(ws)
 	end
 end)
 
+local LAUNCH_GRACE_MS = 3000
+local launching = {}
+
 -- Hyprland opens it there in the background: the special goes and the window takes the
 -- focus, once the opening is done (that hands the focus back first). The rule's tag is
 -- only there this early.
 hl.on("window.open_early", function(w)
+	if w == nil then
+		return
+	end
 	local m = w.monitor
 	local showing = m and m.active_special_workspace
 	if w.workspace == nil or w.workspace.special or showing == nil then
@@ -214,7 +233,7 @@ hl.on("window.open_early", function(w)
 		return
 	end
 	local showing_name = name_of(showing)
-	if showing_name == "" then
+	if showing_name == "" or launching[showing_name] ~= nil then
 		return
 	end
 	hl.timer(function()
@@ -225,14 +244,58 @@ hl.on("window.open_early", function(w)
 	end, { timeout = 1, type = "oneshot" })
 end)
 
+-- Cold-starting a Chromium/Ardia webapp on an empty special workspace (w[0]) can
+-- restore main browser windows before new-windows-under-specials (w[1-9999]) applies.
+-- Route any non-matching tiled window silently to the regular workspace underneath;
+-- match class only (not title) so Firefox webapps stay while their page title loads,
+-- and leave empty initial classes and floating dialogs alone.
+local evicting = false
+hl.on("window.open", function(w)
+	if evicting or w == nil or w.floating or w.address == nil then
+		return
+	end
+	local ws = w.workspace
+	if ws == nil or not ws.special then
+		return
+	end
+	local app = specials[name_of(ws)]
+	if app == nil or type(app.class) ~= "string" or app.class == "" then
+		return
+	end
+	local wclass = type(w.class) == "string" and w.class or ""
+	if wclass == "" or class_matches(w, app) then
+		return
+	end
+	local target_id = regular_workspace_id(ws, w)
+	if target_id == nil then
+		return
+	end
+	evicting = true
+	hl.dispatch(hl.dsp.window.move({ workspace = target_id, window = w, follow = false }))
+	evicting = false
+end)
+
 -- A special workspace opened empty starts its app. The event comes once the
 -- workspace is set up, so one that a window was sent to is not empty.
 hl.on("workspace.created", function(ws)
-	local name = ws.special and ws.is_empty and name_of(ws) or nil
-	local app = name and specials[name]
-	if app and find_regular_window(name) == nil then
-		hl.exec_cmd(app.exe)
+	if ws == nil or not ws.special or not ws.is_empty then
+		return
 	end
+	local name = name_of(ws)
+	local app = name ~= "" and specials[name] or nil
+	if app == nil or find_regular_window(name) ~= nil then
+		return
+	end
+	if type(app.class) == "string" and app.class ~= "" then
+		local token = (launching[name] or 0) + 1
+		launching[name] = token
+		hl.timer(function()
+			if launching[name] == token then
+				launching[name] = nil
+			end
+		end, { timeout = LAUNCH_GRACE_MS, type = "oneshot" })
+	end
+	hl.exec_cmd(app.exe)
 end)
 
 local function last_special()
