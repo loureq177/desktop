@@ -410,6 +410,36 @@ class TestApplyUi(unittest.TestCase):
         self.assertEqual(ui_json["derived"]["gaps_out"], 20)
         self.assertIn("gaps_out = 20,", (self.cfg / "hypr/ui.lua").read_text(encoding="utf-8"))
 
+    def test_apply_gtk_hides_hidden_files_in_gtk3_and_gtk4(self):
+        apply_ui = load_module("apply_ui_unit", BIN_DIR / "apply-ui")
+        with (self.cfg / "ui/ui.toml").open("rb") as f:
+            cfg = tomllib.load(f)
+        calls: list[tuple[list[str], str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append((cmd, kwargs.get("input", "")))
+            return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch.object(apply_ui, "THEMES_DIR", self.cfg / "ui/themes"), mock.patch.object(
+            apply_ui.subprocess, "run", side_effect=fake_run
+        ):
+            apply_ui.apply_gtk(cfg)
+
+        self.assertEqual(len(calls), 1)
+        cmd, blob = calls[0]
+        self.assertEqual(cmd, ["dconf", "load", "/"])
+        sections: dict[str, dict[str, str]] = {}
+        current = None
+        for line in blob.splitlines():
+            if line.startswith("[") and line.endswith("]"):
+                current = line[1:-1]
+                sections[current] = {}
+            elif "=" in line and current is not None:
+                k, v = line.split("=", 1)
+                sections[current][k] = v
+        for schema in ("org/gtk/settings/file-chooser", "org/gtk/gtk4/settings/file-chooser"):
+            self.assertEqual(sections[schema]["show-hidden"], "false")
+
 
 class TestApplyApps(unittest.TestCase):
     def setUp(self):
