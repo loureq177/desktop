@@ -1,1 +1,1 @@
-<!-- Write in plain English without section headers: explain why the change exists, what changed and how it works so the reviewer reads the diff with the mental model already in mind, and how you verified it live. -->
+<!-- Plain English, no section headers, as few words as possible: explain why the change exists, how it works (mental model for reviewing the diff), how you verified it live, and copy-pasteable commands for any contributor to run and try to break it live. Omit test-suite/CI boilerplate. -->
