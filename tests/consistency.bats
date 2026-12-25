@@ -286,15 +286,13 @@ listed_packages() {
 @test "packages built here are not in the official repositories" {
     need pacman
     pacman -Si pacman >/dev/null 2>&1 || skip "no pacman sync database"
-    local dir pkg bad=0
+    local pkgs=() dir
     for dir in "$REPO"/home/.local/share/pkgbuilds/*/; do
-        pkg=$(basename "$dir")
-        if pacman -Si "$pkg" >/dev/null 2>&1; then
-            echo "$pkg is in the official repos now: move it from home/.local/share/pkgbuilds to packages.txt" >&2
-            bad=1
-        fi
+        pkgs+=("$(basename "$dir")")
     done
-    [[ "$bad" -eq 0 ]]
+    local official
+    official="$(pacman -Si "${pkgs[@]}" 2>/dev/null | awk '/^Name[[:space:]]*:/ { print $3 }')"
+    [[ -z "$official" ]] || fail "now in official repos (move from home/.local/share/pkgbuilds to packages.txt):" "$official"
 }
 
 @test "every PKGBUILD says where its newest release is" {

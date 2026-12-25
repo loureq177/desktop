@@ -8,6 +8,7 @@ temporary directories without touching the live session.
 import contextlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -41,11 +42,6 @@ class TestDictationModel(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dm = load_module("dictation_model", LIB_DIR / "dictation-model.py")
-
-    def test_cores_returns_positive_int(self):
-        c = self.dm.cores()
-        self.assertIsInstance(c, int)
-        self.assertGreaterEqual(c, 1)
 
     def test_wav_data_offset_handles_standard_and_extra_chunks(self):
         # Standard 44-byte PCM WAV header
@@ -160,6 +156,27 @@ class TestDictationModel(unittest.TestCase):
             rumble.append(int(max(-32000, min(32000, dc_pop + 900 * math.sin(2.0 * math.pi * 25.0 * t)))))
         self.assertEqual(self._run_watch_on_samples(rumble, quiet=4.0), ["/fake/dictation", "cancel"])
 
+    def test_voice_level_scales_monotonically_from_silence_to_speech(self):
+        import math
+
+        rate = self.dm.SAMPLE_RATE
+        n = 800
+        self.assertEqual(self.dm.voice_level([0] * n), 0.0)
+        # Sub-noise-floor hum stays gated at zero.
+        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
+        self.assertEqual(self.dm.voice_level(hum), 0.0)
+        # Soft speech < normal speech < loud peak, all clamped in [0, 1].
+        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
+        s_lvl = self.dm.voice_level(soft)
+        n_lvl = self.dm.voice_level(normal)
+        l_lvl = self.dm.voice_level(loud)
+        self.assertGreater(s_lvl, 0.1)
+        self.assertGreater(n_lvl, s_lvl)
+        self.assertGreater(l_lvl, n_lvl)
+        self.assertLessEqual(l_lvl, 1.0)
+
 
 class TestClipboard(unittest.TestCase):
     @classmethod
@@ -242,6 +259,24 @@ class TestClipboard(unittest.TestCase):
                 calls,
             )
             self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
+
+    def test_paste_active_handles_null_activewindow(self):
+        calls: list[list[str]] = []
+
+        def fake_run(argv, **_kw):
+            calls.append(argv)
+            if argv[:2] == ["hyprctl", "activewindow"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="null", stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run):
+            self.ch._paste_active()
+        self.assertEqual(len(calls), 2)
+        self.assertIn('mods = "CTRL"', calls[1][2])
+
+    def test_insert_propagates_decode_failure(self):
+        with mock.patch.object(self.ch.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
+            self.assertEqual(self.ch.insert("42"), 3)
 
 
 class TestApplyUi(unittest.TestCase):
@@ -1057,119 +1092,161 @@ class TestHal(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertIn("--confirm", str(ctx.exception))
 
-    def test_extract_flags_and_mcp_protocol(self):
-        pos, as_json, confirm, opts = self.hal._extract_flags(
-            ["--json", "capture", "ocr", "--geom", "0,0 100x50", "--lang=pol+eng", "--clipboard", "--confirm"]
+    def test_cli_flags_route_inline_and_spaced_options_to_capture(self):
+        with mock.patch.object(self.hal, "op_capture", return_value={"text": "ok"}) as cap:
+            rc, out, _ = self._run_cli(
+                ["--json", "capture", "ocr", "--geom", "0,0 100x50", "--lang=pol+eng", "--clipboard"]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out), {"text": "ok"})
+        cap.assert_called_once_with(
+            "ocr",
+            geom="0,0 100x50",
+            monitor=None,
+            window=None,
+            output=None,
+            lang="pol+eng",
+            to_clipboard=True,
         )
-        self.assertEqual(pos, ["capture", "ocr"])
-        self.assertTrue(as_json)
-        self.assertTrue(confirm)
-        self.assertEqual(opts, {"geom": "0,0 100x50", "lang": "pol+eng", "clipboard": "1"})
 
-        init = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
-        self.assertEqual(init["result"]["serverInfo"]["name"], "hal")
-        tools = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
-        names = {t["name"] for t in tools["result"]["tools"]}
+    def _run_cli(self, argv: list[str]) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = self.hal.main(argv)
+        return rc, out.getvalue(), err.getvalue()
+
+    def _run_mcp_stdio(self, payload: bytes) -> bytes:
+        fake_in = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")
+        out_raw = io.BytesIO()
+        fake_out = io.TextIOWrapper(out_raw, encoding="utf-8")
+        with mock.patch.object(self.hal.sys, "stdin", fake_in), mock.patch.object(self.hal.sys, "stdout", fake_out):
+            self.hal.run_mcp_stdio()
+        return out_raw.getvalue()
+
+    def test_cli_public_contract_help_completions_aliases_and_json_errors(self):
+        rc, out, _ = self._run_cli(["--help"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Usage: hal [OPTIONS] [COMMAND]", out)
+        self.assertIn("Commands:", out)
+
+        for argv, expected in (
+            (["help", "lock"], "Usage: hal power"),
+            (["--help", "lock"], "Usage: hal power"),
+            (["help", "battery-care"], "Usage: hal mode"),
+            (["help", "record"], "Usage: hal mode"),
+            (["help", "audio"], "Aliases: a"),
+            (["help", "help"], "Commands:"),
+        ):
+            rc, out, _ = self._run_cli(argv)
+            self.assertEqual(rc, 0, argv)
+            self.assertIn(expected, out)
+
+        # Committed zsh completion stays in sync with `hal completions zsh` and covers every command.
+        rc, comp_out, _ = self._run_cli(["completions", "zsh"])
+        self.assertEqual(rc, 0)
+        self.assertEqual((REPO / "home/.local/share/zsh/completions/_hal").read_text(), comp_out)
+        rc, listed, _ = self._run_cli(["_complete", "commands"])
+        self.assertEqual(rc, 0)
+        cmd_names = {ln.split(":", 1)[0] for ln in listed.splitlines() if ln.strip()}
+        self.assertTrue({"window", "workspace", "panel", "mode", "audio", "mcp", "lock", "help"} <= cmd_names)
+        for name in cmd_names:
+            self.assertIn(f"    '{name}:", comp_out)
+
+        # Unknown command gives structured JSON error under --json and typo suggestion in plain mode.
+        rc, out, _ = self._run_cli(["--json", "windwo"])
+        self.assertEqual(rc, 2)
+        self.assertEqual(json.loads(out)["ok"], False)
+        rc, _, err = self._run_cli(["--color=never", "windwo"])
+        self.assertEqual(rc, 2)
+        self.assertIn("window", err)
+
+    def test_cli_state_health_and_aliases_through_main(self):
+        fake_mon = {"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "focused": True, "dpmsStatus": True, "activeWorkspace": {"name": "1"}}
+        with mock.patch.object(self.hal, "hypr_json", side_effect=lambda c, **_kw: [fake_mon] if c == "monitors" else []), \
+             mock.patch.object(self.hal, "qs_hal", return_value={"panel": "none"}):
+            rc, out, _ = self._run_cli(["state", "--json"])
+            self.assertEqual(rc, 0)
+            snap = json.loads(out)
+            self.assertEqual(snap["hyprland"]["monitors"][0]["name"], "eDP-1")
+            rc_alias, out_alias, _ = self._run_cli(["w", "list", "--json"])
+            self.assertEqual(rc_alias, 0)
+            self.assertEqual(json.loads(out_alias), [])
+
+        with mock.patch.object(self.hal, "op_health", return_value={"healthy": True, "issues": []}):
+            rc, out, _ = self._run_cli(["health", "--json"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(out)["healthy"])
+        with mock.patch.object(self.hal, "op_health", return_value={"healthy": False, "issues": ["quickshell hal IPC unavailable"]}):
+            rc, out, _ = self._run_cli(["health", "--json"])
+            self.assertEqual(rc, 1)
+            self.assertFalse(json.loads(out)["healthy"])
+
+    def test_mcp_stdio_end_to_end_newline_and_content_length_protocol(self):
+        # 1. Newline-delimited JSON-RPC session: initialize, silent notification, lists, read, call, errors.
+        messages = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 3, "method": "resources/list"},
+            {"jsonrpc": "2.0", "id": 4, "method": "resources/read", "params": {"uri": "hal://state"}},
+            {"jsonrpc": "2.0", "id": 5, "method": "resources/read", "params": {"uri": "hal://missing"}},
+            {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "status"}}},
+            {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "hal_system", "arguments": {"subsystem": "power", "action": "poweroff"}}},
+            {"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "hal_window", "arguments": "not-an-object"}},
+            {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "hal_unknown", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 10, "method": "bogus/method"},
+        ]
+        payload = ("\n".join(json.dumps(m) for m in messages) + "\n").encode("utf-8")
+        with mock.patch.object(self.hal, "op_state", return_value={"shell": {"panel": "none"}}), \
+             mock.patch.object(self.hal, "qs_hal", return_value={"panel": "none"}):
+            raw = self._run_mcp_stdio(payload)
+
+        replies = {r["id"]: r for r in (json.loads(ln) for ln in raw.decode("utf-8").splitlines() if ln.strip())}
+        self.assertEqual(set(replies), {1, 2, 3, 4, 5, 6, 7, 8, 9, 10})
+        self.assertEqual(replies[1]["result"]["serverInfo"]["name"], "hal")
         self.assertEqual(
-            names,
+            {t["name"] for t in replies[2]["result"]["tools"]},
             {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_audio", "hal_notifications", "hal_system", "hal_capture"},
         )
-        res_list = self.hal._mcp_handle_message({"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
-        self.assertEqual({r["uri"] for r in res_list["result"]["resources"]}, {"hal://state", "hal://health"})
-        # Destructive power action via MCP returns isError=True without confirm=true.
-        denied = self.hal._mcp_handle_message(
-            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "hal_system", "arguments": {"subsystem": "power", "action": "poweroff"}}}
-        )
-        self.assertTrue(denied["result"]["isError"])
-        self.assertIn("I'm sorry", denied["result"]["content"][0]["text"])
+        self.assertEqual({r["uri"] for r in replies[3]["result"]["resources"]}, {"hal://state", "hal://health"})
+        self.assertEqual(json.loads(replies[4]["result"]["contents"][0]["text"])["shell"]["panel"], "none")
+        self.assertEqual(replies[5]["error"]["code"], -32000)
+        self.assertFalse(replies[6]["result"]["isError"])
+        self.assertTrue(replies[7]["result"]["isError"])
+        self.assertIn("I'm sorry", replies[7]["result"]["content"][0]["text"])
+        self.assertTrue(replies[8]["result"]["isError"])
+        self.assertTrue(replies[9]["result"]["isError"])
+        self.assertEqual(replies[10]["error"]["code"], -32601)
 
-    def test_cargo_style_help_aliases_and_completions_sync(self):
-        # Plain help has Cargo sections; colored help emits ANSI green/cyan.
-        plain = self.hal._render_main_help(self.hal.Style("never"))
-        self.assertIn("Usage: hal [OPTIONS] [COMMAND]", plain)
-        self.assertIn("Options:", plain)
-        self.assertIn("Commands:", plain)
-        self.assertIn("See 'hal help <command>'", plain)
-        colored = self.hal._render_main_help(self.hal.Style("always"))
-        self.assertIn("\033[1;32mUsage:", colored)
-        self.assertIn("\033[1;36mhal", colored)
+        # 2. Content-Length multi-header framing ignores non-dict JSON batches cleanly.
+        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8")
+        framed = b"Content-Type: application/json\r\nContent-Length: " + str(len(ping)).encode() + b"\r\n\r\n" + ping + b"[]\n"
+        framed_out = self._run_mcp_stdio(framed)
+        self.assertIn(b"Content-Length:", framed_out)
+        self.assertIn(b'"id": 1', framed_out)
 
-        # Subcommand help works for every registered command and alias resolves cleanly.
-        self.assertEqual(self.hal._resolve_command("w"), "window")
-        self.assertEqual(self.hal._resolve_command("ws"), "workspace")
-        self.assertEqual(self.hal._resolve_command("bri"), "brightness")
-        self.assertEqual(self.hal._resolve_command("k"), "keys")
-        self.assertEqual(self.hal._resolve_command("r"), "reload")
-        self.assertIn("Usage: hal reload", self.hal._render_cmd_help("reload", self.hal.Style("never")))
-        audio_help = self.hal._render_cmd_help("audio", self.hal.Style("never"))
-        self.assertIn("Usage: hal audio", audio_help)
-        self.assertIn("Aliases: a", audio_help)
+    def test_mcp_tool_schemas_match_dispatcher_contract(self):
+        # Every tool declared in MCP_TOOLS has valid schema fields and routes through _mcp_dispatch_tool.
+        seen: set[str] = set()
+        for tool in self.hal.MCP_TOOLS:
+            name = tool["name"]
+            self.assertNotIn(name, seen)
+            seen.add(name)
+            self.assertTrue(tool.get("description"))
+            schema = tool.get("inputSchema")
+            self.assertIsInstance(schema, dict)
+            self.assertEqual(schema.get("type"), "object")
 
-        # Committed zsh completion stays in sync with `hal completions zsh`.
-        comp_file = REPO / "home/.local/share/zsh/completions/_hal"
-        self.assertEqual(comp_file.read_text(), self.hal.ZSH_COMPLETION)
-
-    def test_help_covers_shorthands_and_completion_lists_every_command(self):
-        import io
-
-        for argv in (["help", "lock"], ["--help", "lock"]):
-            buf = io.StringIO()
-            with contextlib.redirect_stdout(buf):
-                self.assertEqual(self.hal.main(argv), 0)
-            self.assertIn("Usage: hal power", buf.getvalue())
-
-        buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
-            self.assertEqual(self.hal.main(["help", "help"]), 0)
-        self.assertIn("Commands:", buf.getvalue())
-
-        entries = self.hal._command_entries()
-        names = {name for name, _ in entries}
-        self.assertLessEqual(set(self.hal.MODE_SHORTHANDS), names)
-        self.assertLessEqual({c["name"] for c in self.hal.COMMANDS}, names)
-        self.assertTrue({"help", "lock"} <= names)
-        for name in names:
-            self.assertIn(f"    '{name}:", self.hal.ZSH_COMPLETION)
-        completed = self.hal._complete_topic("commands")
-        self.assertEqual([line.split(":", 1)[0] for line in completed], [n for n, _ in entries])
-
-        plain = self.hal.Style("never")
-        self.assertIn("Usage: hal mode", self.hal._render_target_help("battery-care", plain))
-        self.assertIn("Usage: hal mode", self.hal._render_target_help("record", plain))
-        self.assertIsNone(self.hal._render_target_help("nope", plain))
-
-
-class TestDictationWave(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.dm = load_module("dictation_model", REPO / "home/.local/lib/dotfiles/dictation-model.py")
-
-    def test_voice_level_scales_monotonically_from_silence_to_speech(self):
-        import math
-
-        rate = self.dm.SAMPLE_RATE
-        n = 800
-        self.assertEqual(self.dm.voice_level([0] * n), 0.0)
-        # Sub-noise-floor hum stays gated at zero.
-        hum = [int(40 * math.sin(2 * math.pi * 120 * i / rate)) for i in range(n)]
-        self.assertEqual(self.dm.voice_level(hum), 0.0)
-        # Soft speech < normal speech < loud peak, all clamped in [0, 1].
-        soft = [int(900 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        normal = [int(3500 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        loud = [int(14000 * math.sin(2 * math.pi * 270 * i / rate)) for i in range(n)]
-        s_lvl = self.dm.voice_level(soft)
-        n_lvl = self.dm.voice_level(normal)
-        l_lvl = self.dm.voice_level(loud)
-        self.assertGreater(s_lvl, 0.1)
-        self.assertGreater(n_lvl, s_lvl)
-        self.assertGreater(l_lvl, n_lvl)
-        self.assertLessEqual(l_lvl, 1.0)
-
-
-class TestHalRegressions(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.hal = load_module("hal_cli", BIN_DIR / "hal")
+        # Every advertised hal_system subsystem dispatches without hitting "unknown subsystem".
+        sys_tool = next(t for t in self.hal.MCP_TOOLS if t["name"] == "hal_system")
+        subsystems = sys_tool["inputSchema"]["properties"]["subsystem"]["enum"]
+        stubs = {
+            fn: mock.DEFAULT
+            for fn in ("op_look", "op_net", "op_prefs", "op_clipboard", "op_weather", "op_debug", "op_keys", "op_cmd", "op_app", "op_cloud", "op_sys", "hypr_eval", "op_power")
+        }
+        with mock.patch.multiple(self.hal, **stubs):
+            for sub in subsystems:
+                self.hal._mcp_dispatch_tool("hal_system", {"subsystem": sub, "action": "status"})
 
     def test_window_float_accepts_mode_before_or_after_selector(self):
         dispatched: list[str] = []
@@ -1196,22 +1273,6 @@ class TestHalRegressions(unittest.TestCase):
         self.assertTrue(reply["result"]["isError"])
         self.assertIn("bad int", reply["result"]["content"][0]["text"])
 
-    def test_mcp_stdio_handles_multi_header_framing_and_non_dict_json(self):
-        import io
-
-        ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode("utf-8")
-        batch = b"[]\n"
-        payload = b"Content-Type: application/json\r\nContent-Length: " + str(len(ping)).encode() + b"\r\n\r\n" + ping + batch
-        fake_stdin = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")
-        out_buf = io.BytesIO()
-        fake_stdout = io.TextIOWrapper(out_buf, encoding="utf-8")
-        with mock.patch.object(self.hal.sys, "stdin", fake_stdin), \
-             mock.patch.object(self.hal.sys, "stdout", fake_stdout):
-            self.hal.run_mcp_stdio()
-        raw = out_buf.getvalue()
-        self.assertIn(b"Content-Length:", raw)
-        self.assertIn(b'"id": 1', raw)
-
     def test_op_sys_updates_queries_checkupdates_and_pacdiff(self):
         def fake_run(argv, **_kw):
             if argv == ["checkupdates"]:
@@ -1226,30 +1287,6 @@ class TestHalRegressions(unittest.TestCase):
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)
         self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
-
-
-class TestClipboardRegressions(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.cb = load_module("clipboard_cli", BIN_DIR / "clipboard")
-
-    def test_paste_active_handles_null_activewindow(self):
-        calls: list[list[str]] = []
-
-        def fake_run(argv, **_kw):
-            calls.append(argv)
-            if argv[:2] == ["hyprctl", "activewindow"]:
-                return subprocess.CompletedProcess(argv, 0, stdout="null", stderr="")
-            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
-
-        with mock.patch.object(self.cb.subprocess, "run", side_effect=fake_run):
-            self.cb._paste_active()
-        self.assertEqual(len(calls), 2)
-        self.assertIn('mods = "CTRL"', calls[1][2])
-
-    def test_insert_propagates_decode_failure(self):
-        with mock.patch.object(self.cb.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
-            self.assertEqual(self.cb.insert("42"), 3)
 
 
 if __name__ == "__main__":

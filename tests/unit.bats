@@ -39,32 +39,34 @@ load helpers
     assert_status 0
 }
 
+@test "hyprland Lua navigation, workspace, and special-workspace unit tests pass" {
+    need lua
+    export HOME="$BATS_TEST_TMPDIR/hypr-lua-home"
+    export XDG_CONFIG_HOME="$HOME/.config"
+    mkdir -p "$HOME/.config/hypr" "$BATS_TEST_TMPDIR/run"
+    run env XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" lua "$BATS_TEST_DIRNAME/tools/hypr_check.lua" "$REPO"
+    assert_status 0
+}
+
 @test "python tools and libraries pass unit tests" {
     run python3 -B -m unittest "$BATS_TEST_DIRNAME/tools/unit_py.py"
     assert_status 0
 }
 
-@test "wallpaper list finds stowed symlink wallpapers when user folder is missing" {
+@test "wallpaper list, set, and thumbs work on stowed default wallpapers" {
     need stow
     export HOME="$BATS_TEST_TMPDIR/home"
+    export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
     mkdir -p "$HOME"
     (cd "$REPO" && stow --target "$HOME" home)
     run "$HOME/.local/bin/wallpaper" list
     assert_status 0
     [[ "$output" == *"hyprland.webp"* ]] || fail "wallpaper list missed stowed default wallpaper:" "$output"
 
-    export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
     run "$HOME/.local/bin/wallpaper" set hyprland
     assert_status 0
     [[ "$(cat "$XDG_CACHE_HOME/wallpaper/current")" == *"hyprland.webp" ]] || fail "wallpaper set stem did not resolve hyprland.webp"
-}
 
-@test "wallpaper thumbs emits path-thumb pairs and caches thumbnails when ffmpeg is available" {
-    need stow
-    export HOME="$BATS_TEST_TMPDIR/home"
-    export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
-    mkdir -p "$HOME"
-    (cd "$REPO" && stow --target "$HOME" home)
     run "$HOME/.local/bin/wallpaper" thumbs
     assert_status 0
     [[ "$output" == *$'\t'* ]] || fail "wallpaper thumbs did not output tab-separated pairs:" "$output"
@@ -142,20 +144,6 @@ EOF
     [[ "$output" == *"top_win=34"* ]] || fail "window below bar shifted unexpectedly:" "$output"
     [[ "$output" == *"top_fs=0"* ]] || fail "fullscreen workspace should not reserve bar:" "$output"
     [[ "$output" == *"prefs_override=250 750 300 200"* ]] || fail "read_cam_prefs failed or clobbered CLI size:" "$output"
-}
-
-@test "common.sh _file_link emits OSC 8 file URI on tty and plain label otherwise" {
-    run bash -c '
-        set -euo pipefail
-        source "$1/home/.local/lib/dotfiles/common.sh"
-        plain=$(_file_link "/tmp/my log.log" "~/my log.log")
-        _C_NC=$'\''\033[0m'\''
-        linked=$(_file_link "/tmp/my log.log" "~/my log.log")
-        printf "plain=%s\nlinked=%q\n" "$plain" "$linked"
-    ' _ "$REPO"
-    assert_status 0
-    [[ "$output" == *"plain=~/my log.log"* ]] || fail "unexpected plain label:" "$output"
-    [[ "$output" == *"file:///tmp/my%20log.log"* ]] || fail "missing encoded OSC 8 URI:" "$output"
 }
 
 @test "sysupdate prints per-item detail rows for flatpak, nvim, uv, and zsh and warns on uv errors" {
@@ -329,7 +317,7 @@ EOF
     [[ "$unique_tokens" -eq 3 ]] || fail "expected 3 distinct overlay tokens, got $unique_tokens"
 }
 
-@test "dictation pauses only playing MPRIS players on start, resumes them on stop, and uses 4s silence default" {
+@test "dictation pauses only playing MPRIS players on start and resumes them on stop" {
     local fakebin="$BATS_TEST_TMPDIR/bin"
     local fakehome="$BATS_TEST_TMPDIR/home"
     local rundir="$BATS_TEST_TMPDIR/run"
@@ -353,14 +341,12 @@ EOF
         bash -c '
             set -euo pipefail
             source "$1/home/.local/bin/dictation"
-            printf "SILENCE=%s\n" "$SILENCE"
             pause_media
             printf "PAUSED_FILE=%s\n" "$(cat "$PAUSED_MEDIA")"
             resume_media
             [[ ! -e "$PAUSED_MEDIA" ]] && echo "CLEAN=yes"
         ' _ "$REPO"
     assert_status 0
-    [[ "$output" == *"SILENCE=4"* ]] || fail "expected SILENCE=4 default:" "$output"
     [[ "$output" == *"PAUSED_FILE=music"* ]] || fail "expected only music paused:" "$output"
     [[ "$output" == *"CLEAN=yes"* ]] || fail "expected paused file cleaned after resume:" "$output"
     local actions

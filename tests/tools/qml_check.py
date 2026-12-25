@@ -4,6 +4,7 @@
 Usage: qml_check.py <lint|refs|seam|dead|apps> REPO
 """
 
+import collections
 import importlib.machinery
 import importlib.util
 import json
@@ -409,9 +410,15 @@ def check_dead(repo: Path) -> list[str]:
     qs_all = {**qml, **js}
     problems: list[str] = []
 
+    # Precompute per-file identifier/dot-reference token sets once so dead-code scans stay O(1) per symbol.
+    qs_words = {p: set(re.findall(r"\b\w+\b", t)) for p, t in qs_all.items()}
+    qs_word_counts = collections.Counter(w for ws in qs_words.values() for w in ws)
+    qs_dot_refs = {p: set(re.findall(r"\b([A-Z]\w*)\.(\w+)\b", t)) for p, t in qs_all.items()}
+    qs_dot_counts = collections.Counter(ref for refs in qs_dot_refs.values() for ref in refs)
+
     # 1. Unused QML components and JS modules
     for p in qml:
-        if p.stem != "shell" and not any(re.search(rf"\b{re.escape(p.stem)}\b", t) for op, t in qs_all.items() if op != p):
+        if p.stem != "shell" and qs_word_counts[p.stem] <= (1 if p.stem in qs_words[p] else 0):
             problems.append(f"{p.relative_to(repo)}: unused QML component '{p.stem}'")
     for p in js:
         if not any(p.name in t for op, t in qs_all.items() if op != p):
@@ -422,7 +429,7 @@ def check_dead(repo: Path) -> list[str]:
         if not SINGLETON_RE.search(txt):
             continue
         sname, rel = p.stem, p.relative_to(repo).as_posix()
-        other_qs = "\n".join(ot for op, ot in qs_all.items() if op != p)
+        local_counts = collections.Counter(re.findall(r"\b\w+\b", txt))
         in_conn, depth = False, 0
         lines = txt.splitlines()
         for lineno, line in enumerate(lines, 1):
@@ -441,11 +448,17 @@ def check_dead(repo: Path) -> list[str]:
             if member.startswith(("_", "on")):
                 continue
             cap = member[0].upper() + member[1:]
-            ext_pat = rf"\b{re.escape(sname)}\.{re.escape(member)}\b|\bon{cap}(?:Changed)?\b|\b{re.escape(member)}Changed\b"
-            if re.search(ext_pat, other_qs):
+            ext_used = (
+                qs_dot_counts[(sname, member)] > (1 if (sname, member) in qs_dot_refs[p] else 0)
+                or any(
+                    qs_word_counts[tok] > (1 if tok in qs_words[p] else 0)
+                    for tok in (f"on{cap}", f"on{cap}Changed", f"{member}Changed")
+                )
+            )
+            if ext_used:
                 continue
-            other_lines = "\n".join(ln for idx, ln in enumerate(lines, 1) if idx != lineno)
-            if not re.search(rf"\b{re.escape(member)}\b", other_lines):
+            line_hits = len(re.findall(rf"\b{re.escape(member)}\b", line))
+            if local_counts[member] <= line_hits:
                 problems.append(f"{rel}:{lineno}: unused singleton member '{sname}.{member}'")
 
     # 3. Unused LineIcons.js entries (scoped to Quickshell + catalog.toml) and icons/ files
@@ -469,22 +482,27 @@ def check_dead(repo: Path) -> list[str]:
             problems.append(f"{bf.relative_to(repo)}: unreferenced script")
 
     # 6. Unused shell library functions and color variables
+    non_test_words = {op: set(re.findall(r"\b\w+\b", t)) for op, t in non_test.items()}
+    non_test_word_counts = collections.Counter(w for ws in non_test_words.values() for w in ws)
+    non_test_dollar_vars = {op: set(re.findall(r"\$\{?(_C_[A-Z0-9_]+)\b", t)) for op, t in non_test.items()}
+    non_test_var_counts = collections.Counter(v for vs in non_test_dollar_vars.values() for v in vs)
     for lf in sorted((repo / "home/.local/lib/dotfiles").glob("*.sh")):
         txt = lf.read_text(encoding="utf-8")
         rel = lf.relative_to(repo).as_posix()
-        other = "\n".join(ot for op, ot in non_test.items() if op != lf)
+        local_word_counts = collections.Counter(re.findall(r"\b\w+\b", txt))
         seen_vars: set[str] = set()
         for lineno, line in enumerate(txt.splitlines(), 1):
             m_fn = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*\(\)\s*\{", line)
             if m_fn:
                 fn = m_fn.group(1)
-                if not re.search(rf"\b{re.escape(fn)}\b", other) and len(re.findall(rf"\b{re.escape(fn)}\b", txt)) <= 1:
+                in_other = non_test_word_counts[fn] > (1 if fn in non_test_words.get(lf, ()) else 0)
+                if not in_other and local_word_counts[fn] <= 1:
                     problems.append(f"{rel}:{lineno}: unused library function '{fn}'")
             m_var = re.match(r"^\s*(_C_[A-Z0-9_]+)=", line)
             if m_var and m_var.group(1) not in seen_vars:
                 var = m_var.group(1)
                 seen_vars.add(var)
-                if not re.search(rf"\$\{{?{re.escape(var)}\b", other) and not re.search(rf"\$\{{?{re.escape(var)}\b", txt):
+                if non_test_var_counts[var] == 0:
                     problems.append(f"{rel}:{lineno}: unused library variable '{var}'")
 
     # 7. Unused rendered UI shell variables

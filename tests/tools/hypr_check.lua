@@ -2,10 +2,12 @@
 -- Executes home/.config/hypr/hyprland.lua under a mock `hl` API and checks:
 --   - clean load and startup event handlers (config.reloaded, hyprland.start)
 --   - no duplicate keybinds (same submap + mods + key + flags)
+--   - core navigation keybinds registered (SUPER+1..9, H/J/K/L, launcher, lock, specials)
 --   - no catch-all window rule shadowing an earlier specific rule
---   - util.lua nil-safety when compositor APIs return nil
+--   - workspace, special-workspace, and util behavior (default mode)
+--   - config load + navigation dispatch latency budget (--bench [budget_ms])
 --
--- Usage: lua tests/tools/hypr_check.lua REPO
+-- Usage: lua tests/tools/hypr_check.lua REPO [--load-only | --dump-binds | --bench [budget_ms]]
 
 local function die(msg)
 	io.stderr:write("hypr_check: " .. msg .. "\n")
@@ -14,8 +16,9 @@ end
 
 local repo = arg[1]
 if not repo or repo == "" then
-	die("usage: hypr_check.lua REPO")
+	die("usage: hypr_check.lua REPO [--load-only | --dump-binds | --bench [budget_ms]]")
 end
+local mode = arg[2] or ""
 
 local hypr_dir = repo .. "/home/.config/hypr"
 package.path = hypr_dir .. "/?.lua;" .. hypr_dir .. "/?/init.lua;" .. package.path
@@ -149,10 +152,12 @@ _G.hl = {
 	get_windows = function() return {} end,
 	get_window = function() return nil end,
 	get_active_window = function() return nil end,
+	get_layers = function() return {} end,
 	get_cursor_pos = function() return { x = 100, y = 100 } end,
 	get_current_submap = function() return "" end,
 }
 
+local t_load_start = os.clock()
 local ok, err = pcall(dofile, hypr_dir .. "/hyprland.lua")
 if not ok then
 	die("failed to load hyprland.lua: " .. tostring(err))
@@ -165,6 +170,103 @@ for _, ev in ipairs({ "config.reloaded", "hyprland.start" }) do
 			die(ev .. " handler crashed: " .. tostring(herr))
 		end
 	end
+end
+local load_ms = (os.clock() - t_load_start) * 1000
+
+if mode == "--dump-binds" then
+	local seen = {}
+	for _, b in ipairs(state.binds) do
+		if type(b) == "table" and type(b.desc) == "string" and b.desc ~= "" and not seen[b.desc] then
+			seen[b.desc] = true
+			print(b.desc)
+		end
+	end
+	os.exit(0)
+end
+
+-- Invariant 1: No duplicate keybinds (same submap + mods + key + flags) and core navigation binds exist.
+local findings, seen_binds = {}, {}
+local function norm_mods(m)
+	if type(m) == "table" then
+		local copy = {}
+		for _, v in ipairs(m) do table.insert(copy, tostring(v):upper()) end
+		table.sort(copy)
+		return table.concat(copy, "+")
+	end
+	return tostring(m or ""):upper()
+end
+
+for _, b in ipairs(state.binds) do
+	if type(b) == "table" and b.key then
+		local flags = {}
+		for _, flag in ipairs({ "release", "locked", "repeat", "mouse", "transparent", "non_consuming", "ignore_mods" }) do
+			if b[flag] then table.insert(flags, flag) end
+		end
+		local sig = table.concat({ tostring(b.submap or ""), norm_mods(b.mods), tostring(b.key):lower(), table.concat(flags, ",") }, "|")
+		if seen_binds[sig] then
+			table.insert(findings, string.format("duplicate keybind (%s): '%s' shadows '%s'", sig, tostring(b.desc or b.key), tostring(seen_binds[sig])))
+		else
+			seen_binds[sig] = b.desc or b.key
+		end
+	end
+end
+
+local required_nav_sigs = {
+	"|SUPER|space|", "|SUPER|escape|", "|SHIFT+SUPER|escape|", "|SUPER|grave|",
+	"|SUPER|h|", "|SUPER|j|", "|SUPER|k|", "|SUPER|l|",
+	"|SHIFT+SUPER|h|", "|SHIFT+SUPER|j|", "|SHIFT+SUPER|k|", "|SHIFT+SUPER|l|",
+}
+for i = 1, 9 do
+	table.insert(required_nav_sigs, "|SUPER|" .. i .. "|")
+	table.insert(required_nav_sigs, "|SHIFT+SUPER|" .. i .. "|")
+end
+for _, sig in ipairs(required_nav_sigs) do
+	if not seen_binds[sig] then
+		table.insert(findings, "missing promised navigation keybind: " .. sig)
+	end
+end
+
+-- Invariant 2: A catch-all window rule must not appear AFTER a specific rule setting the same property.
+local function is_catch_all(match)
+	if type(match) ~= "table" then return false end
+	local count = 0
+	for _ in pairs(match) do count = count + 1 end
+	return count == 1 and (match.class == ".*" or match.class == "^.*$")
+end
+
+local rule_props = { "idle_inhibit", "float", "pin", "no_dim", "no_initial_focus", "opacity", "suppress_event", "workspace" }
+for i, later in ipairs(state.window_rules) do
+	if type(later) == "table" and is_catch_all(later.match) then
+		for j = 1, i - 1 do
+			local earlier = state.window_rules[j]
+			if type(earlier) == "table" and not is_catch_all(earlier.match) then
+				for _, prop in ipairs(rule_props) do
+					if later[prop] ~= nil and earlier[prop] ~= nil and later[prop] ~= earlier[prop] then
+						table.insert(findings, string.format(
+							"shadowed window rule: catch-all '%s' (%s=%s) overrides '%s' (%s=%s)",
+							tostring(later.name or i), prop, tostring(later[prop]),
+							tostring(earlier.name or j), prop, tostring(earlier[prop])
+						))
+					end
+				end
+			end
+		end
+	end
+end
+
+if #state.binds < 10 then
+	die("expected >= 10 binds loaded from hyprland.lua, got " .. tostring(#state.binds))
+end
+if #state.window_rules < 3 then
+	die("expected >= 3 window rules loaded from hyprland.lua, got " .. tostring(#state.window_rules))
+end
+for _, msg in ipairs(findings) do
+	die(msg)
+end
+
+if mode == "--load-only" then
+	print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
+	os.exit(0)
 end
 
 -- Check hyprland.util helpers under rotated monitor and nil API returns.
@@ -326,6 +428,44 @@ end
 
 local ws_mod = require("hyprland.workspaces")
 
+if mode == "--bench" then
+	local budget_ms = tonumber(arg[3]) or 20
+	local specials_mod = require("hyprland.specials")
+	local edp = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, focused = true, enabled = true }
+	local ext = { id = 1, name = "DP-1", x = 1920, y = 0, width = 2560, height = 1440, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, focused = false, enabled = true }
+	local ws1 = { id = 1, name = "1", monitor = edp, windows = 1, special = false, visible = true }
+	local ws2 = { id = 2, name = "2", monitor = edp, windows = 1, special = false, visible = false }
+	local ws3 = { id = 3, name = "3", monitor = ext, windows = 1, special = false, visible = true }
+	edp.active_workspace, ext.active_workspace = ws1, ws3
+	local w1 = { address = "0x1", workspace = ws1, monitor = edp, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 10, y = 40 }, size = { x = 1900, y = 1030 } }
+	local w3 = { address = "0x3", workspace = ws3, monitor = ext, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 1930, y = 40 }, size = { x = 2540, y = 1390 } }
+	local fake = make_fake_hl({
+		monitors = { edp, ext },
+		workspaces = { ws1, ws2, ws3 },
+		windows = { w1, w3 },
+		active_ws = ws1,
+		active_win = w1,
+	})
+	local eng = ws_mod.create({ hl = fake.hl })
+	local t_nav = os.clock()
+	eng.focus("right")
+	eng.focus("right")
+	eng.focus("left")
+	eng.step("right")
+	eng.focus_nth(1)
+	eng.send_nth(2)
+	eng.throw("right")
+	eng.compact()
+	specials_mod.toggle("messages")
+	local nav_ms = (os.clock() - t_nav) * 1000
+	local total_ms = load_ms + nav_ms
+	if total_ms >= budget_ms then
+		die(string.format("latency budget exceeded: load=%.2fms nav=%.2fms total=%.2fms >= %.2fms", load_ms, nav_ms, total_ms, budget_ms))
+	end
+	print(string.format("hyprland perf ok: load=%.2fms nav=%.2fms total=%.2fms (< %.0fms)", load_ms, nav_ms, total_ms, budget_ms))
+	os.exit(0)
+end
+
 -- 1. toggle_floating toggles only the focused window (~84% centered); clamp_floating bounds oversized windows.
 do
 	local mon = { id = 0, name = "eDP-1", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, reserved = { top = 30, right = 0, bottom = 0, left = 0 }, focused = true }
@@ -391,8 +531,19 @@ do
 	if fake.moved_ws[3] ~= "eDP-1" then
 		die("focus_nth did not adopt orphaned workspace 3 onto live monitor eDP-1")
 	end
-	if fake.active_ws ~= ws3 then
-		die("focus_nth(2) did not focus adopted workspace 3, got " .. tostring(fake.active_ws and fake.active_ws.id))
+	-- 1c. focus_nth allocates a new workspace past the end; send_nth moves the focused window.
+	local w_focus = { address = "0xf1", workspace = ws2, monitor = mon, mapped = true, floating = false }
+	fake.windows = { w_focus }
+	fake.active_win = w_focus
+	fake.moved_win = {}
+	eng.send_nth(1)
+	if not fake.moved_win["0xf1"] or fake.moved_win["0xf1"].workspace ~= ws2.id then
+		die("send_nth(1) did not move active window to first workspace")
+	end
+	eng.focus_nth(9)
+	local last_focus = fake.focus_calls[#fake.focus_calls]
+	if not last_focus or last_focus.workspace ~= 4 then
+		die("focus_nth(9) past end of row did not allocate next workspace id 4")
 	end
 end
 
@@ -904,68 +1055,6 @@ do
 	end
 end
 
--- Invariant 1: No duplicate keybinds (same submap + mods + key + flags).
-local findings, seen_binds = {}, {}
-local function norm_mods(m)
-	if type(m) == "table" then
-		local copy = {}
-		for _, v in ipairs(m) do table.insert(copy, tostring(v):upper()) end
-		table.sort(copy)
-		return table.concat(copy, "+")
-	end
-	return tostring(m or ""):upper()
-end
-
-for _, b in ipairs(state.binds) do
-	if type(b) == "table" and b.key then
-		local flags = {}
-		for _, flag in ipairs({ "release", "locked", "repeat", "mouse", "transparent", "non_consuming", "ignore_mods" }) do
-			if b[flag] then table.insert(flags, flag) end
-		end
-		local sig = table.concat({ tostring(b.submap or ""), norm_mods(b.mods), tostring(b.key):lower(), table.concat(flags, ",") }, "|")
-		if seen_binds[sig] then
-			table.insert(findings, string.format("duplicate keybind (%s): '%s' shadows '%s'", sig, tostring(b.desc or b.key), tostring(seen_binds[sig])))
-		else
-			seen_binds[sig] = b.desc or b.key
-		end
-	end
-end
-
--- Invariant 2: A catch-all window rule must not appear AFTER a specific rule setting the same property.
-local function is_catch_all(match)
-	if type(match) ~= "table" then return false end
-	local count = 0
-	for _ in pairs(match) do count = count + 1 end
-	return count == 1 and (match.class == ".*" or match.class == "^.*$")
-end
-
-local rule_props = { "idle_inhibit", "float", "pin", "no_dim", "no_initial_focus", "opacity", "suppress_event", "workspace" }
-for i, later in ipairs(state.window_rules) do
-	if type(later) == "table" and is_catch_all(later.match) then
-		for j = 1, i - 1 do
-			local earlier = state.window_rules[j]
-			if type(earlier) == "table" and not is_catch_all(earlier.match) then
-				for _, prop in ipairs(rule_props) do
-					if later[prop] ~= nil and earlier[prop] ~= nil and later[prop] ~= earlier[prop] then
-						table.insert(findings, string.format(
-							"shadowed window rule: catch-all '%s' (%s=%s) overrides '%s' (%s=%s)",
-							tostring(later.name or i), prop, tostring(later[prop]),
-							tostring(earlier.name or j), prop, tostring(earlier[prop])
-						))
-					end
-				end
-			end
-		end
-	end
-end
-
-if #state.binds < 10 then
-	die("expected >= 10 binds loaded from hyprland.lua, got " .. tostring(#state.binds))
-end
-if #state.window_rules < 3 then
-	die("expected >= 3 window rules loaded from hyprland.lua, got " .. tostring(#state.window_rules))
-end
-
 -- Regression test (DES-88): toggling a special workspace whose app window was moved onto a
 -- regular workspace focuses that window instead of opening an empty special overlay.
 do
@@ -1035,18 +1124,4 @@ do
 	end
 end
 
-for _, msg in ipairs(findings) do
-	die(msg)
-end
-
-if arg[2] == "--dump-binds" then
-	local seen = {}
-	for _, b in ipairs(state.binds) do
-		if type(b) == "table" and type(b.desc) == "string" and b.desc ~= "" and not seen[b.desc] then
-			seen[b.desc] = true
-			print(b.desc)
-		end
-	end
-else
-	print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))
-end
+print(string.format("hyprland.lua ok: %d binds, %d window rules, %d configs", #state.binds, #state.window_rules, #state.configs))

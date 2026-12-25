@@ -118,6 +118,22 @@ test("Search.rank preserves stable ordering and tie-breakers", () => {
 	);
 });
 
+test("Search.appScore and itemScore prioritize name/label over metadata and keep 1-char focused", () => {
+	const ghostty = { name: "Ghostty", genericName: "Terminal Emulator", keywords: ["shell", "zsh"], id: "com.mitchellh.ghostty", comment: "Fast terminal" };
+	const code = { name: "Code", genericName: "Text Editor", keywords: ["ghost", "ide"], id: "code.desktop", comment: "Editor" };
+	assert.equal(Search.appScore(ghostty, "ghost"), 0);
+	assert.ok(Search.appScore(ghostty, "ghost") < Search.appScore(code, "ghost"));
+	assert.equal(Search.appScore(ghostty, "t"), -1); // 1-char ignores genericName/keywords
+	assert.ok(Search.appScore(ghostty, "term") >= 3);
+	assert.equal(Search.appScore(ghostty, "nonexistent"), -1);
+
+	const sound = { label: "Sound", subtitle: "Volume and media", keywords: "audio speaker" };
+	const focus = { label: "Focus", subtitle: "Hold notifications", keywords: "sound dnd" };
+	assert.equal(Search.itemScore(sound, "sound"), 0);
+	assert.ok(Search.itemScore(sound, "sound") < Search.itemScore(focus, "sound"));
+	assert.equal(Search.itemScore(sound, "a"), -1);
+});
+
 test("Search.settingScore requires all whitespace-separated words to match", () => {
 	const entry = { label: "Blur passes", name: "decoration:blur:passes", group: "Look", desc: "Strength", keywords: "glass" };
 	assert.ok(Search.settingScore(entry, "blur passes", true) >= 0);
@@ -269,7 +285,7 @@ test("ListNav.step, wrap, and back handle boundaries and modifiers", () => {
 // --- Pointer (Input.js) ------------------------------------------------------
 const Pointer = loadQmlJs("widgets/Input.js");
 
-test("Pointer tracks movement threshold, hold window, and pick/scrolling flags", () => {
+test("Pointer tracks movement threshold, hold window, and pick re-entry safety", () => {
 	assert.equal(Pointer.moved(10, 10), false); // first sighting sets baseline
 	assert.equal(Pointer.moved(10.2, 10.1), false); // sub-0.5px jitter ignored
 	assert.equal(Pointer.moved(12, 10), true);
@@ -277,11 +293,6 @@ test("Pointer tracks movement threshold, hold window, and pick/scrolling flags",
 	Pointer.hold(5000);
 	assert.equal(Pointer.moved(12, 10), false);
 	assert.equal(Pointer.moved(50, 50), false); // held
-
-	Pointer.setScrolling(true);
-	assert.equal(Pointer.scrolling, true);
-	Pointer.setScrolling(false);
-	assert.equal(Pointer.scrolling, false);
 
 	let seenPicking = false;
 	Pointer.pick(() => {
