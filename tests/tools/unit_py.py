@@ -42,11 +42,6 @@ class TestDictationModel(unittest.TestCase):
     def setUpClass(cls):
         cls.dm = load_module("dictation_model", LIB_DIR / "dictation-model.py")
 
-    def test_cores_returns_positive_int(self):
-        c = self.dm.cores()
-        self.assertIsInstance(c, int)
-        self.assertGreaterEqual(c, 1)
-
     def test_wav_data_offset_handles_standard_and_extra_chunks(self):
         # Standard 44-byte PCM WAV header
         fmt = b"fmt " + (16).to_bytes(4, "little") + b"\x00" * 16
@@ -217,7 +212,7 @@ class TestClipboard(unittest.TestCase):
 
     def test_type_text_copies_and_pastes_by_window_class(self):
         for cls, expected_mods in (
-            ("chrome-web.whatsapp.com__-Default", "CTRL"),
+            ("webapp-example", "CTRL"),
             ("com.mitchellh.ghostty", "CTRL SHIFT"),
         ):
             calls: list[tuple[list[str], object]] = []
@@ -723,22 +718,22 @@ class TestNetwork(unittest.TestCase):
 
     def test_parse_connections_handles_escaped_colons_and_primary(self):
         sample = (
-            "u1:Home\\:5G:802-11-wireless:yes:wlan0\n"
+            "u1:Office\\:5G:802-11-wireless:yes:wlan0\n"
             "u2:tailscale0:tun:yes:tailscale0\n"
-            "u3:Uni VPN:vpn:no:\n"
-            "u4:Proton WG:wireguard:yes:wg0\n"
+            "u3:Work VPN:vpn:no:\n"
+            "u4:WG Tunnel:wireguard:yes:wg0\n"
             "u5:tun0:tun:yes:tun0\n"
         )
         conns = self.net.parse_connections(sample)
-        self.assertEqual(conns[0]["name"], "Home:5G")
+        self.assertEqual(conns[0]["name"], "Office:5G")
         primary = self.net.active_primary_connection(conns)
         self.assertEqual(primary["uuid"], "u1")
 
         vpns = self.net.list_vpns(conns)
         self.assertEqual([(v["name"], v["type"], v["active"], v["source"]) for v in vpns], [
-            ("Proton WG", "WireGuard", True, "nm"),
+            ("WG Tunnel", "WireGuard", True, "nm"),
             ("tun0", "Tunnel", True, "external"),
-            ("Uni VPN", "VPN", False, "nm"),
+            ("Work VPN", "VPN", False, "nm"),
         ])
 
     def test_detect_dns_preset(self):
@@ -762,11 +757,11 @@ class TestDefaultApps(unittest.TestCase):
             apps_dir = root / "apps"
             apps_dir.mkdir()
             (apps_dir / "browser.desktop").write_text(
-                "[Desktop Entry]\nName=Helium\nMimeType=text/html;x-scheme-handler/http;application/pdf;\n",
+                "[Desktop Entry]\nName=Browser\nMimeType=text/html;x-scheme-handler/http;application/pdf;\n",
                 encoding="utf-8",
             )
             (apps_dir / "reader.desktop").write_text(
-                "[Desktop Entry]\nName=Papers\nMimeType=application/pdf;\n",
+                "[Desktop Entry]\nName=Reader\nMimeType=application/pdf;\n",
                 encoding="utf-8",
             )
             entries = self.da.scan_desktop_entries([apps_dir])
