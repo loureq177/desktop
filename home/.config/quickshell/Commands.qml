@@ -5,7 +5,7 @@ import "widgets"
 
 // What the desktop does: { id, name, icon, run } and maybe desc (only what the name does not
 // say), active, confirm, alert, tint, group, keywords (synonyms), bind (its key, by description),
-// query (the launcher types it instead of running) with argument and hint (what to type after it);
+// query (the launcher types it instead of running), argument and hint (what to type after it);
 // run returning false keeps the launcher.
 Singleton {
 	id: root
@@ -184,7 +184,7 @@ Singleton {
 		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => afterClose(["hyprpicker", "-a", "--notify"]) },
 		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([bin + "ocr"]) },
 
-		{ id: "dnd", group: "modes", name: "Focus", desc: "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", run: () => { Modes.focus = !Modes.focus; } },
+		{ id: "dnd", group: "modes", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
 		{ id: "nightlight", group: "modes", name: "Warm light", desc: "Turns on at " + Modes.nightStart, icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "night light blue light warmth redshift", run: () => Modes.toggleNightLight() },
 		Modes.timerActive
 			? { id: "timer", group: "modes", name: "Stop timer", desc: () => Modes.timerText(Modes.timerLeft) + " left", icon: "timer", keywords: "countdown alarm", run: () => script("timer stop") }

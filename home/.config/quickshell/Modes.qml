@@ -37,17 +37,19 @@ Singleton {
 		Hypr.dispatch("function() require(\"hyprland.util\").focus_dim(" + (on ? "true" : "false") + ") end");
 	}
 
-	// On for `minutes`, or until turned off with 0; `until` a time of its own instead.
-	function focusFor(minutes: int, until: double): void {
+	// On for `minutes` (fractional allowed), or until turned off with 0; `until` a time of its own instead.
+	function focusFor(minutes: real, until: double): void {
 		focusFrom = Date.now();
-		focusUntil = until > 0 ? until : minutes > 0 ? focusFrom + minutes * 60000 : 0;
+		focusUntil = until > 0 ? until : minutes > 0 ? focusFrom + Math.max(1000, Math.round(minutes * 60000)) : 0;
 		focus = true;
 		tickFocus();
 	}
 
 	function tickFocus(): void {
-		if (focusUntil <= 0)
+		if (focusUntil <= 0) {
+			focusLeft = 0;
 			return;
+		}
 		var left = Math.ceil((focusUntil - Date.now()) / 1000);
 		if (left <= 0)
 			focus = false;

@@ -281,21 +281,56 @@ function calculate(raw) {
 	return null;
 }
 
+var DURATION_UNITS = {
+	h: 3600, hr: 3600, hrs: 3600, hour: 3600, hours: 3600,
+	m: 60, min: 60, mins: 60, minute: 60, minutes: 60,
+	s: 1, sec: 1, secs: 1, second: 1, seconds: 1
+};
+var DURATION_TOKEN_RE = /(\d+)\s*([a-z]*)/g;
+
+// "25", "15 min", "1h 30", "2m30", "90 sec": seconds, or 0.
+// Trailing bare number after minutes is seconds; otherwise minutes.
+function parseDurationSeconds(text) {
+	var spec = (text || "").trim().toLowerCase();
+	if (spec === "")
+		return 0;
+	var secs = 0;
+	var prevUnit = 0;
+	var consumed = 0;
+	DURATION_TOKEN_RE.lastIndex = 0;
+	var part;
+	while ((part = DURATION_TOKEN_RE.exec(spec)) !== null) {
+		if (spec.slice(consumed, part.index).trim() !== "")
+			return 0;
+		consumed = DURATION_TOKEN_RE.lastIndex;
+		var n = parseInt(part[1], 10);
+		var rawUnit = part[2];
+		var mult;
+		if (rawUnit !== "") {
+			mult = DURATION_UNITS[rawUnit];
+			if (!mult)
+				return 0;
+		} else {
+			if (spec.slice(consumed).trim() !== "" || prevUnit === 1)
+				return 0;
+			mult = prevUnit === 60 ? 1 : 60;
+		}
+		secs += n * mult;
+		prevUnit = mult;
+	}
+	return consumed === spec.length ? secs : 0;
+}
+
 // "timer 25", "/timer 1h 30", "timer 2m30", "timer 90s": seconds, or 0.
-// Matches home/.local/bin/timer: trailing number after m/min is seconds; otherwise minutes.
 function timerSeconds(raw) {
 	var m = /^\/?timer\s+(.+)$/i.exec((raw || "").trim());
-	var spec = m ? m[1].toLowerCase().replace(/\s+/g, "") : "";
-	if (/^\d+(m|min)\d+$/.test(spec))
-		spec += "s";
-	else if (/\d$/.test(spec))
-		spec += "m";
-	if (!/^(\d+(h|min|m|s))+$/.test(spec))
-		return 0;
-	var secs = 0, unit = { h: 3600, min: 60, m: 60, s: 1 }, re = /(\d+)(h|min|m|s)/g, part;
-	while ((part = re.exec(spec)) !== null)
-		secs += parseInt(part[1]) * unit[part[2]];
-	return secs;
+	return m ? parseDurationSeconds(m[1]) : 0;
+}
+
+// "focus 15 min", "/focus 1h 30", "focus 25", "focus 90s": seconds, or 0.
+function focusSeconds(raw) {
+	var m = /^\/?focus\s+(.+)$/i.exec((raw || "").trim());
+	return m ? parseDurationSeconds(m[1]) : 0;
 }
 
 function spokenDuration(secs) {

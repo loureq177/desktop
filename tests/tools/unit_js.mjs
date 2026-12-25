@@ -145,14 +145,36 @@ test("Search.calculate evaluates arithmetic, units, functions, and rejects inval
 	assert.equal(Search.calculate("1,2,3"), null);
 });
 
-test("Search.timerSeconds and spokenDuration match home/.local/bin/timer", () => {
+test("Search.timerSeconds, focusSeconds, and spokenDuration parse durations consistently", () => {
 	assert.equal(Search.timerSeconds("timer 25"), 1500);
+	assert.equal(Search.timerSeconds("timer 15 min"), 900);
 	assert.equal(Search.timerSeconds("/timer 1h 30"), 5400);
 	assert.equal(Search.timerSeconds("timer 90s"), 90);
 	assert.equal(Search.timerSeconds("timer 2m30"), 150);
 	assert.equal(Search.timerSeconds("timer 2min30"), 150);
 	assert.equal(Search.timerSeconds("timer 0"), 0);
 	assert.equal(Search.timerSeconds("timer abc"), 0);
+
+	assert.equal(Search.focusSeconds("focus 15 min"), 900);
+	assert.equal(Search.focusSeconds("focus 15 mins"), 900);
+	assert.equal(Search.focusSeconds("focus 15 minute"), 900);
+	assert.equal(Search.focusSeconds("focus 15 minutes"), 900);
+	assert.equal(Search.focusSeconds("/focus 1h 30m"), 5400);
+	assert.equal(Search.focusSeconds("focus 1h 30"), 5400);
+	assert.equal(Search.focusSeconds("focus 1 hour"), 3600);
+	assert.equal(Search.focusSeconds("focus 2 hours"), 7200);
+	assert.equal(Search.focusSeconds("focus 90s"), 90);
+	assert.equal(Search.focusSeconds("focus 90 sec"), 90);
+	assert.equal(Search.focusSeconds("focus 25"), 1500);
+	assert.equal(Search.focusSeconds("focus 2 min 30"), 150);
+	assert.equal(Search.focusSeconds("focus 0"), 0);
+	assert.equal(Search.focusSeconds("focus"), 0);
+	assert.equal(Search.focusSeconds("focus abc"), 0);
+	assert.equal(Search.focusSeconds("focus 15 30"), 0);
+	assert.equal(Search.focusSeconds("focus 15 foo"), 0);
+	assert.equal(Search.focusSeconds("focus 30s 15"), 0);
+	assert.equal(Search.focusSeconds("timer 15 min"), 0);
+
 	assert.equal(Search.spokenDuration(150), "2 min 30 s");
 	assert.equal(Search.spokenDuration(5400), "1 h 30 min");
 });
