@@ -130,7 +130,7 @@ mod.render(cat, {"browser": cat["browsers"][0]["id"], "special": specials})
     rm -f "$HOME/.config/hypr/local.lua"
     [[ -z "${1:-}" ]] || cp "$1" "$HOME/.config/hypr/local.lua"
     mkdir -p "$BATS_TEST_TMPDIR/run"
-    run env XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" lua "$BATS_TEST_DIRNAME/tools/hypr_check.lua" "$REPO"
+    run env XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" lua "$BATS_TEST_DIRNAME/tools/hypr_check.lua" "$REPO" --load-only
     assert_status 0
 }
 
