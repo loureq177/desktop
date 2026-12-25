@@ -272,6 +272,8 @@ StandbyWindow {
 									if (!held) root.pane.resetValue();
 								} else if (ctrl && key === Qt.Key_E) {
 									if (!held) root.pane.editValue();
+								} else if (ctrl && key === Qt.Key_P) {
+									if (!held) root.pane.copyPath();
 								} else if (key === Qt.Key_Delete && input.cursorPosition === input.text.length) {
 									if (!held) root.pane.removeValue();
 								} else

@@ -1251,6 +1251,62 @@ class TestClipboardRegressions(unittest.TestCase):
         with mock.patch.object(self.cb.subprocess, "run", return_value=subprocess.CompletedProcess([], 3, stdout=b"")):
             self.assertEqual(self.cb.insert("42"), 3)
 
+    def test_copy_path_decodes_to_retained_dir_and_copies_without_newline(self):
+        with tempfile.TemporaryDirectory(prefix="test-clip-path-") as td:
+            calls: list[tuple[list[str], object]] = []
+            payloads = {
+                "42": b"\x89PNG\r\n\x1a\npng-bytes",
+                "43": b"RIFF\x00\x00\x00\x00WEBPwebp-bytes",
+                "44": b"\xff\xd8\xff\xe0jpeg-bytes",
+            }
+
+            def fake_run(cmd, **kwargs):
+                calls.append((cmd, kwargs.get("input")))
+                if cmd[:2] == ["cliphist", "decode"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=payloads[cmd[2]], stderr=b"")
+                return subprocess.CompletedProcess(cmd, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.cb.subprocess, "run", side_effect=fake_run
+            ):
+                self.assertEqual(self.cb.copy_path("42", "PNG"), 0)
+                self.assertEqual(self.cb.copy_path("43"), 0)
+                self.assertEqual(self.cb.copy_path("44"), 0)
+
+            out_dir = Path(td) / "hal-clipboard"
+            for entry_id, ext in (("42", "png"), ("43", "webp"), ("44", "jpg")):
+                expected = out_dir / f"{entry_id}.{ext}"
+                self.assertEqual(expected.read_bytes(), payloads[entry_id])
+                self.assertIn((["wl-copy"], str(expected).encode()), calls)
+
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}, clear=False):
+            self.assertEqual(self.cb._retained_dir(), Path("/tmp/hal-clipboard"))
+
+    def test_copy_path_rejects_bad_inputs_and_propagates_failures(self):
+        with mock.patch.object(self.cb.subprocess, "run") as run_mock:
+            self.assertNotEqual(self.cb.copy_path("../bad", "png"), 0)
+            self.assertNotEqual(self.cb.copy_path("42", "../png"), 0)
+            run_mock.assert_not_called()
+
+        with tempfile.TemporaryDirectory(prefix="test-clip-path-fail-") as td:
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.cb.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess(["cliphist", "decode", "42"], 3, stdout=b""),
+            ):
+                self.assertEqual(self.cb.copy_path("42", "png"), 3)
+                self.assertFalse((Path(td) / "hal-clipboard" / "42.png").exists())
+
+            def fail_copy(cmd, **_kwargs):
+                if cmd[:2] == ["cliphist", "decode"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout=b"\x89PNG\r\n\x1a\n", stderr=b"")
+                return subprocess.CompletedProcess(cmd, 5, stdout=b"", stderr=b"")
+
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": td}), mock.patch.object(
+                self.cb.subprocess, "run", side_effect=fail_copy
+            ):
+                self.assertEqual(self.cb.copy_path("42", "png"), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

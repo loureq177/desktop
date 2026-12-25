@@ -8,6 +8,7 @@ import QtQuick.Controls
 // Clipboard history (cliphist), newest first: multi-line text snippets or image
 // thumbnails. Tab opens the picked entry whole (image or text) in place of the list;
 // Ctrl+E or Edit edits an open text (Esc, Ctrl+S or leaving saves it in place of the old one);
+// Ctrl+P or Copy path decodes an image to disk and copies its path;
 // Enter pastes, Delete or X removes one entry, Clear all wipes history.
 LauncherPane {
 	id: pane
@@ -21,7 +22,7 @@ LauncherPane {
 	icon: "clipboard"
 	view: list
 	placeholder: editing ? "Ctrl+Enter: paste · Esc: save"
-		: expanded ? (whole.isImage ? "Enter: paste · Esc: back" : "Enter: paste · Ctrl+E: edit · Esc: back")
+		: expanded ? (whole.isImage ? "Enter: paste · Ctrl+P: copy path · Esc: back" : "Enter: paste · Ctrl+E: edit · Esc: back")
 		: "Search the clipboard…"
 	canGoBack: expanded
 	editable: !expanded
@@ -174,6 +175,19 @@ LauncherPane {
 		decodedText = wholeText.text;
 		Panels.close("launcher");
 		inserter.run([Commands.bin + "clipboard", "insert", "-"], { stdin: wholeText.text });
+	}
+
+	function copyPath(): void {
+		if (current)
+			copyImagePath(current);
+	}
+
+	function copyImagePath(entry: var): void {
+		var img = imageInfo(entry.preview);
+		if (!img)
+			return;
+		Panels.close("launcher");
+		Quickshell.execDetached([Commands.bin + "clipboard", "copy-path", entry.id, img[2].toLowerCase()]);
 	}
 
 	function removeValue(): void {
@@ -440,6 +454,24 @@ LauncherPane {
 				visible: opacity > 0
 
 				IconButton {
+					id: copyPathButton
+					visible: card.image !== null
+					icon: "copy"
+					iconSize: 14
+					outlined: false
+					implicitWidth: Theme.controlHeightSmall
+					implicitHeight: Theme.controlHeightSmall
+					onClicked: pane.copyImagePath(card.modelData)
+
+					Tip {
+						text: "Copy path · Ctrl+P"
+						visible: copyPathButton.hovered && !copyPathButton.wasClicked
+						x: Math.round((copyPathButton.width - width) / 2)
+						y: copyPathButton.height + 6
+					}
+				}
+
+				IconButton {
 					icon: "maximize-2"
 					iconSize: 14
 					outlined: false
@@ -554,6 +586,14 @@ LauncherPane {
 				icon: "pencil"
 				text: "Edit"
 				onClicked: pane.editValue()
+			}
+
+			TextButton {
+				visible: whole.isImage
+				implicitHeight: Theme.controlHeightSmall
+				icon: "copy"
+				text: "Copy path"
+				onClicked: pane.copyPath()
 			}
 
 			TextButton {
