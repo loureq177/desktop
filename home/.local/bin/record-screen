@@ -594,14 +594,13 @@ stop_recording() {
         rm -f "$STATUS_FILE"
         exit 0
     fi
-    cleanup_extras
-
     local file=""
     if [[ -f "$STATUS_FILE" ]]; then
         file=$(head -n 1 "$STATUS_FILE")
         rm -f "$STATUS_FILE"
     fi
 
+    # Wait for the recorder to flush EOS before tearing down the PipeWire mix/loopbacks.
     for _ in $(seq 1 50); do
         if ! pgrep -x wf-recorder >/dev/null && [[ -z "$pid" || ! -d "/proc/$pid" ]]; then
             break
@@ -609,6 +608,7 @@ stop_recording() {
         sleep 0.1
     done
 
+    cleanup_extras
     exec 200>&-
 
     if [[ -n "$file" && -f "$file" ]]; then
@@ -646,8 +646,8 @@ set | toggle)
     exit 0
     ;;
 stop)
-    single_instance record_slurp
-mkdir -p "$OUT_DIR"
+    single_instance record_ctrl
+    mkdir -p "$OUT_DIR"
     stop_recording
     ;;
 esac

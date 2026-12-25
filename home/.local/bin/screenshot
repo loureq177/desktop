@@ -67,5 +67,6 @@ wl-copy -t image/png <"$FILE" || true
 ACTION=$(notify-send --app-name "Screenshot" "Captured" -i "$FILE" -A "default=Edit" -A "edit=Edit" "Saved and copied to the clipboard" 2>/dev/null || true)
 
 if [ "$ACTION" = "default" ] || [ "$ACTION" = "edit" ]; then
-    satty --filename "$FILE" --output-filename "$FILE"
+    satty --filename "$FILE" --output-filename "$FILE" --copy-command wl-copy
+    [[ -f "$FILE" ]] && wl-copy -t image/png <"$FILE" || true
 fi

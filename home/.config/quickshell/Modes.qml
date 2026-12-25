@@ -369,11 +369,11 @@ Singleton {
 			var dayPrefix = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":";
 			var nightAt = (root.secondsOfDay(root.nightStart) - root.nightLightRampSec + 86400) % 86400;
 			var dayAt = (root.secondsOfDay(root.dayStart) - root.nightLightRampSec + 86400) % 86400;
-			var inWindow = (s, target) => (s - target + 86400) % 86400 < 5;
-			if (inWindow(sec, nightAt) && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
+			var inNight = nightAt < dayAt ? (sec >= nightAt && sec < dayAt) : (sec >= nightAt || sec < dayAt);
+			if (inNight && !root.nightLight && root.lastScheduleTrigger !== dayPrefix + "night") {
 				root.lastScheduleTrigger = dayPrefix + "night";
 				root.startNightLightRamp(true, root.nightLightRampSec * 1000);
-			} else if (inWindow(sec, dayAt) && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
+			} else if (!inNight && root.nightLight && root.lastScheduleTrigger !== dayPrefix + "day") {
 				root.lastScheduleTrigger = dayPrefix + "day";
 				root.startNightLightRamp(false, root.nightLightRampSec * 1000);
 			}

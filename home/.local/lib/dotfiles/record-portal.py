@@ -282,7 +282,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Record a PipeWire portal stream (window, workspace, region, or monitor)")
     parser.add_argument("--output", required=True)
     parser.add_argument("--audio-source", default="")
-    parser.add_argument("--encoder", default="auto", choices=("auto", "nvenc", "x264"))
+    parser.add_argument("--encoder", default="auto", choices=("auto", "nvenc", "vaapi", "x264"))
     parser.add_argument("--ready-file", default="")
     parser.add_argument("--wait-go", action="store_true")
     args = parser.parse_args(argv[1:])
@@ -408,7 +408,6 @@ def main(argv: list[str]) -> int:
         close_session(bus, session_handle)
         with contextlib.suppress(OSError):
             os.close(pw_fd)
-        close_session(bus, session_handle)
 
 
 if __name__ == "__main__":

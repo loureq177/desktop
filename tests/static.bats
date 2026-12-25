@@ -7,7 +7,9 @@ shebang_files() {
     local f first
     repo_files | while IFS= read -r f; do
         IFS= read -r first <"$REPO/$f" || true
-        [[ "$first" =~ ^#!.*[/\ ]($1)($|\ ) ]] && printf '%s\n' "$f"
+        if [[ "$first" =~ ^#!.*[/\ ]($1)($|\ ) ]]; then
+            printf '%s\n' "$f"
+        fi
     done
     return 0
 }
