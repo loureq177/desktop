@@ -101,7 +101,13 @@ PanelWindow {
 			event.accepted = true;
 		}
 
+		Rectangle {
+			anchors.fill: parent
+			color: saverCanvas.failed ? Theme.bgMain : Theme.bgDeep
+		}
+
 		ScreensaverCanvas {
+			id: saverCanvas
 			anchors.fill: parent
 		}
 

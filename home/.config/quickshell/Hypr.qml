@@ -121,6 +121,15 @@ Singleton {
 		dispatch("function() require(\"hyprland.util\").close_special(" + quote(name) + ") end");
 	}
 
+	function dpmsOff(): void {
+		dispatch('hl.dsp.dpms({ action = "off" })');
+	}
+
+	// Wakes displays through workspaces.lua so a closed laptop lid stays off and docks wake one-by-one.
+	function wakeDisplays(): void {
+		dispatch('function() require("hyprland.workspaces").wake() end');
+	}
+
 	// Serialized Lua dispatch returning Hyprland's stdout ("ok" or error) to `done(said)`.
 	readonly property alias evalBusy: evalProc.busy
 

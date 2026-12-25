@@ -20,10 +20,6 @@
     "animation": {
         "duration": 360
     },
-    "lock": {
-        "brightness": 0.55,
-        "vibrancy": 0.2
-    },
     "font": {
         "family": "JetBrainsMono Nerd Font Propo",
         "size": 16,

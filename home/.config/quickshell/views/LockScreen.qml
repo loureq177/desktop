@@ -8,16 +8,14 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
 
-// Asymmetric monospace Wayland ext-session-lock-v1 lock screen:
-// bottom-left shared CornerClock (paired with Screensaver.qml), choreographed lock/unlock
-// depth transitions, and a freely expanding frosted Squircle blooming dead-center on typing.
+// Unified Wayland ext-session-lock-v1 lock screen backed by the generative ScreensaverCanvas
+// (with a plain dark surface fallback when screensavers are disabled or fail to load),
+// bottom-left shared CornerClock, battery DPMS power-off after 15 s idle, and a centered Squircle.
 Scope {
 	id: root
 
 	property bool lockActive: false
-	// True when the lock seamlessly took over an active screensaver.
-	property bool screensaverMode: false
-	// Choreographed transition channels: backdrop pull-back/dissolve and staggered UI glide.
+	// Choreographed transition channels: backdrop dissolve and staggered UI glide.
 	property real bgFade: 0
 	property real uiFade: 0
 	property bool unlocking: false
@@ -35,6 +33,9 @@ Scope {
 	property int commitBump: 0
 	property int resumeRefocusStep: 0
 	property bool inputRevealed: false
+	readonly property int batteryDpmsDelayMs: 15000
+	readonly property bool useScreensaver: Prefs.values.screensaverEnabled
+	readonly property bool batteryDpmsEligible: lockActive && !checking && !unlocking && Battery.present && Battery.onBattery
 	readonly property var resumeRefocusDelays: [150, 450, 1200]
 	readonly property bool inputOpen: inputRevealed || activeDots > 0 || checking || unlocking || errorText !== ""
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
@@ -84,6 +85,28 @@ Scope {
 		Panels.lockScreen(true);
 	}
 
+	function wakeLockDisplay(dispatchWake: bool): void {
+		if (!Panels.lockDisplayOff)
+			return;
+		Panels.lockDisplayOff = false;
+		if (dispatchWake)
+			Hypr.wakeDisplays();
+	}
+
+	function scheduleBatteryDpms(): void {
+		if (root.batteryDpmsEligible && !Panels.lockDisplayOff)
+			batteryDpmsTimer.restart();
+		else
+			batteryDpmsTimer.stop();
+	}
+
+	function noteLockActivity(): void {
+		if (!root.lockActive || root.unlocking)
+			return;
+		root.wakeLockDisplay(true);
+		root.scheduleBatteryDpms();
+	}
+
 	function requestRefocus(fromResume: bool): void {
 		if (!root.lockActive)
 			return;
@@ -91,6 +114,9 @@ Scope {
 		root.refreshCapsLock();
 		root.refocusRequested();
 		if (fromResume) {
+			// after_sleep_cmd already runs workspaces.wake(true); only sync state and arm battery DPMS.
+			root.wakeLockDisplay(false);
+			root.scheduleBatteryDpms();
 			root.resumeRefocusStep = 0;
 			resumeRefocusTimer.interval = root.resumeRefocusDelays[0];
 			resumeRefocusTimer.restart();
@@ -167,11 +193,13 @@ Scope {
 		clearDots();
 		triggerShake();
 		errorClearTimer.restart();
+		root.scheduleBatteryDpms();
 	}
 
 	function submit(): void {
 		if (checking || unlocking || !lockActive || password === "")
 			return;
+		batteryDpmsTimer.stop();
 		inputIdleTimer.stop();
 		errorClearTimer.stop();
 		inputRevealed = false;
@@ -190,6 +218,8 @@ Scope {
 	}
 
 	function unlockSuccess(): void {
+		batteryDpmsTimer.stop();
+		root.wakeLockDisplay(true);
 		pamTimeout.stop();
 		inputIdleTimer.stop();
 		errorClearTimer.stop();
@@ -207,6 +237,8 @@ Scope {
 	}
 
 	function engageLock(instant: bool): void {
+		batteryDpmsTimer.stop();
+		Panels.lockDisplayOff = false;
 		unlockOutAnim.stop();
 		lockInAnim.stop();
 		pamTimeout.stop();
@@ -223,11 +255,11 @@ Scope {
 		root.shakeX = 0;
 		root.bgFade = instant ? 1 : 0;
 		root.uiFade = instant ? 1 : 0;
-		root.screensaverMode = Panels.lockFromScreensaver;
 		root.lockedAt = Date.now();
 		root.resetDotsNow();
 		root.lockActive = true;
 		root.refreshCapsLock();
+		root.scheduleBatteryDpms();
 		Quickshell.execDetached(["sh", "-c", 'printf "1\\n" > "$1"', "sh", root.runtimeDir + "/quickshell-locked"]);
 		if (!instant)
 			lockInAnim.restart();
@@ -253,7 +285,32 @@ Scope {
 		}
 	}
 
-	// Clean lock-in: frosted backdrop eases in smoothly, followed briefly by corner HUD.
+	Connections {
+		target: Battery
+		function onOnBatteryChanged() {
+			if (!root.lockActive)
+				return;
+			if (!Battery.present || !Battery.onBattery) {
+				batteryDpmsTimer.stop();
+				root.wakeLockDisplay(true);
+			} else {
+				root.scheduleBatteryDpms();
+			}
+		}
+	}
+
+	Timer {
+		id: batteryDpmsTimer
+		interval: root.batteryDpmsDelayMs
+		onTriggered: {
+			if (!root.batteryDpmsEligible || Panels.lockDisplayOff)
+				return;
+			Panels.lockDisplayOff = true;
+			Hypr.dpmsOff();
+		}
+	}
+
+	// Clean lock-in: screensaver backdrop eases in smoothly, followed briefly by corner HUD.
 	ParallelAnimation {
 		id: lockInAnim
 		onRunningChanged: System.boostGpu("lock-in", running)
@@ -276,7 +333,7 @@ Scope {
 		}
 	}
 
-	// Crisp unlock: HUD & pill dissolve smoothly as frosted glass releases straight into desktop.
+	// Crisp unlock: HUD & pill dissolve smoothly as the backdrop releases straight into desktop.
 	ParallelAnimation {
 		id: unlockOutAnim
 		onRunningChanged: System.boostGpu("lock-out", running)
@@ -297,10 +354,9 @@ Scope {
 		onFinished: {
 			if (root.bgFade <= 0.001) {
 				root.lockActive = false;
-				root.screensaverMode = false;
 				root.unlocking = false;
 				root.resetDotsNow();
-				Panels.lockFromScreensaver = false;
+				Panels.lockDisplayOff = false;
 				Panels.locked = false;
 			}
 		}
@@ -312,6 +368,8 @@ Scope {
 			root.lockImmediately(boot);
 	}
 	Component.onDestruction: {
+		batteryDpmsTimer.stop();
+		Panels.lockDisplayOff = false;
 		System.boostGpu("lock-in", false);
 		System.boostGpu("lock-out", false);
 	}
@@ -573,6 +631,7 @@ Scope {
 				focus: true
 
 				property real inputReveal: root.inputOpen ? 1 : 0
+				property bool shaderFailed: false
 				Behavior on inputReveal {
 					NumberAnimation {
 						duration: root.anim(0.60)
@@ -647,6 +706,7 @@ Scope {
 				}
 
 				Keys.onPressed: event => {
+					root.noteLockActivity();
 					var key = event.key;
 					if (key === Qt.Key_Return || key === Qt.Key_Enter) {
 						if (!event.isAutoRepeat) {
@@ -689,104 +749,64 @@ Scope {
 					onTriggered: root.refreshCapsLock()
 				}
 
-				// Frosted backdrop: pulls back (1.06 -> 1.0) on lock-in, zooms through (1.0 -> 1.05) on unlock.
-				// When handed off from an active screensaver, keep the generative shader live and
-				// phase-locked at scale 1.0 with zero jump, dimming softly behind the password pill.
+				Component {
+					id: saverComponent
+					ScreensaverCanvas {
+						onFailedChanged: stage.shaderFailed = failed
+						Component.onCompleted: stage.shaderFailed = failed
+						Component.onDestruction: stage.shaderFailed = false
+					}
+				}
+
+				// Unified generative screensaver backdrop: stays phase-locked at 1:1 native pixels
+				// across Screensaver -> LockScreen handoffs, falls back to Theme.bgMain when disabled
+				// or on shader load failure, and zooms through cleanly on unlock.
 				Item {
 					anchors.fill: parent
 					opacity: root.bgFade
-					scale: root.unlocking
-						? (1.0 + (1 - root.bgFade) * 0.05)
-						: root.screensaverMode
-							? 1.0
-							: (1.0 + (1 - root.bgFade) * 0.06 + 0.015 * stage.inputReveal)
+					scale: root.unlocking ? (1.0 + (1 - root.bgFade) * 0.05) : 1.0
 
 					Rectangle {
 						anchors.fill: parent
-						color: Theme.bgDeep
+						color: (!root.useScreensaver || stage.shaderFailed) ? Theme.bgMain : Theme.bgDeep
 					}
 
 					Loader {
 						anchors.fill: parent
-						active: root.screensaverMode && root.lockActive
-						sourceComponent: ScreensaverCanvas {}
+						active: root.useScreensaver && root.lockActive
+						sourceComponent: saverComponent
 					}
 
 					Rectangle {
 						anchors.fill: parent
-						visible: root.screensaverMode
+						visible: root.useScreensaver && !stage.shaderFailed
 						color: Theme.bgDeep
 						opacity: 0.44 * stage.inputReveal
-					}
-
-					Item {
-						anchors.fill: parent
-						visible: !root.screensaverMode
-
-						Image {
-							id: bgSource
-							anchors.fill: parent
-							source: Theme.wallpaperUrl
-							fillMode: Image.PreserveAspectCrop
-							sourceSize: Theme.wallpaperDecodeSize(surface.screen)
-							asynchronous: false
-							cache: true
-							visible: false
-							layer.enabled: !root.screensaverMode && status === Image.Ready
-							layer.smooth: true
-							layer.textureSize: Qt.size(Math.max(1, Math.round(width / 2)), Math.max(1, Math.round(height / 2)))
-						}
-
-						MultiEffect {
-							id: blurPass1
-							anchors.fill: parent
-							source: bgSource
-							visible: false
-							autoPaddingEnabled: false
-							blurEnabled: true
-							blur: 0.85
-							blurMax: 64
-							blurMultiplier: 1.0
-							layer.enabled: !root.screensaverMode && bgSource.status === Image.Ready
-							layer.smooth: true
-							layer.textureSize: Qt.size(Math.max(1, Math.round(width / 3)), Math.max(1, Math.round(height / 3)))
-						}
-
-						MultiEffect {
-							id: blurPass2
-							anchors.fill: parent
-							source: blurPass1
-							visible: !root.screensaverMode && bgSource.status === Image.Ready
-							opacity: Math.max(0.32, Math.min(1.0, (Theme.ui?.lock?.brightness ?? 0.55) * 1.38))
-							autoPaddingEnabled: false
-							blurEnabled: true
-							blur: 0.70
-							blurMax: 48
-							blurMultiplier: 1.0
-							saturation: Theme.ui?.lock?.vibrancy ?? 0.2
-						}
-
-						Rectangle {
-							anchors.fill: parent
-							gradient: Gradient {
-								GradientStop { position: 0.0; color: Theme.alpha(Theme.bgDeep, 0.24 + 0.14 * stage.inputReveal) }
-								GradientStop { position: 0.45; color: Theme.alpha(Theme.bgDeep, 0.04 + 0.16 * stage.inputReveal) }
-								GradientStop { position: 1.0; color: Theme.alpha(Theme.bgDeep, 0.46 + 0.12 * stage.inputReveal) }
-							}
-						}
 					}
 				}
 
 				MouseArea {
+					property real lastX: -1
+					property real lastY: -1
+
 					anchors.fill: parent
 					hoverEnabled: true
 					cursorShape: Qt.BlankCursor
 					onPressed: {
+						root.noteLockActivity();
 						surface.ensureFocus();
 						if (!root.inputOpen)
 							root.revealInput();
 					}
-					onPositionChanged: {
+					onPositionChanged: mouse => {
+						if (lastX < 0) {
+							lastX = mouse.x;
+							lastY = mouse.y;
+						} else if (Math.hypot(mouse.x - lastX, mouse.y - lastY) > 8) {
+							lastX = mouse.x;
+							lastY = mouse.y;
+							root.noteLockActivity();
+						}
 						if (!stage.activeFocus)
 							surface.ensureFocus();
 					}
@@ -795,7 +815,7 @@ Scope {
 				// Bottom-left monospace clock & date (shared with Screensaver.qml on the same pixel grid).
 				CornerClock {
 					id: cornerClock
-					visible: !root.screensaverMode || Prefs.values.screensaverClock
+					visible: (!root.useScreensaver || stage.shaderFailed) || Prefs.values.screensaverClock
 					opacity: root.uiFade * (1.0 - 0.18 * stage.inputReveal)
 					transform: Translate {
 						y: Math.round((1 - root.uiFade) * (root.unlocking ? 18 : 24))
@@ -903,7 +923,7 @@ Scope {
 						opacity: 0.78
 
 						SequentialAnimation on opacity {
-							running: readyCaret.shown && root.lockActive
+							running: readyCaret.shown && root.lockActive && !Panels.lockDisplayOff
 							loops: Animation.Infinite
 							NumberAnimation { to: 0.22; duration: 700; easing.type: Easing.InOutSine }
 							NumberAnimation { to: 0.82; duration: 700; easing.type: Easing.InOutSine }

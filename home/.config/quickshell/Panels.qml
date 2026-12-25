@@ -26,13 +26,13 @@ Singleton {
 	property string peekScreen: ""
 	// Fullscreen terminal-style screensaver overlay across all monitors.
 	property bool screensaver: false
-	// True while the active lock took over seamlessly from an active screensaver.
-	property bool lockFromScreensaver: false
 	// Shared generative shader clock so multi-monitor surfaces and screensaver->lock handoff stay phase-locked.
 	property real screensaverElapsed: 0
 	// Instant Wayland ext-session-lock-v1 screen (LockScreen.qml).
 	property bool locked: false
 	property bool instantLock: false
+	// True while LockScreen turned displays off to save battery (pauses shader vsync clock).
+	property bool lockDisplayOff: false
 	signal lockRefocus()
 	signal relock(bool instant)
 
@@ -48,9 +48,11 @@ Singleton {
 		interval: Theme.animFast + 50
 	}
 
-	// Single compositor vsync clock shared across all screensaver surfaces and screensaver-backed lock.
+	// Single compositor vsync clock shared across screensaver overlays and the lock screen.
 	FrameAnimation {
-		running: root.screensaver || root.lockFromScreensaver || screensaverFadeTail.running
+		running: root.screensaver
+			|| (root.locked && Prefs.values.screensaverEnabled && !root.lockDisplayOff)
+			|| screensaverFadeTail.running
 		onTriggered: root.screensaverElapsed += Math.min(frameTime, 0.05)
 	}
 
@@ -69,7 +71,6 @@ Singleton {
 			return;
 		}
 		var fromScreensaver = root.screensaver;
-		root.lockFromScreensaver = fromScreensaver && !instant;
 		root.instantLock = !!instant || fromScreensaver;
 		root.locked = true;
 		root.screensaver = false;
