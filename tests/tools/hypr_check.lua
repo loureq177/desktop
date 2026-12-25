@@ -1009,6 +1009,164 @@ do
 	end
 end
 
+-- Regression test (HAL-120): cold-starting a Chromium/Ardia webapp special must keep
+-- restored main browser windows off the special workspace (at w[0] and during the
+-- startup race), while leaving the matching webapp window, floating dialogs, and
+-- class-less terminal specials untouched.
+do
+	local specials_mod = require("hyprland.specials")
+	local orig_dispatch = _G.hl.dispatch
+	local orig_timer = _G.hl.timer
+	local orig_exec = _G.hl.exec_cmd
+	local orig_get_windows = _G.hl.get_windows
+	local orig_get_active_ws = _G.hl.get_active_workspace
+	local orig_tasks = specials_mod.list.tasks
+	local orig_activity = specials_mod.list.activity
+
+	specials_mod.list.tasks = {
+		id = "tasks",
+		key = "T",
+		desc = "Tasks",
+		exe = "webapp chromium ardia https://tasks.example.ts.net",
+		class = ".*-tasks\\.example\\.ts\\.net_.*",
+	}
+	specials_mod.list.activity = {
+		id = "activity",
+		key = "R",
+		desc = "Activity Monitor",
+		exe = "ghostty +new-window -e btop",
+	}
+
+	local regular_ws = { id = 3, name = "3", special = false, windows = 0 }
+	local mon = { id = 0, name = "eDP-1", active_workspace = regular_ws }
+	regular_ws.monitor = mon
+	local tasks_ws = { id = -98, name = "special:tasks", special = true, is_empty = true, monitor = mon }
+	local activity_ws = { id = -97, name = "special:activity", special = true, is_empty = true, monitor = mon }
+	mon.active_special_workspace = tasks_ws
+
+	local recorded, timers = {}, {}
+	_G.hl.dispatch = function(cmd) table.insert(recorded, cmd) end
+	_G.hl.exec_cmd = function() end
+	_G.hl.get_windows = function() return {} end
+	_G.hl.get_active_workspace = function() return regular_ws end
+	_G.hl.timer = function(fn, opts)
+		local t = orig_timer(fn, opts)
+		table.insert(timers, t)
+		return t
+	end
+
+	local function fire(ev, payload)
+		for _, fn in ipairs(state.events[ev] or {}) do
+			fn(payload)
+		end
+	end
+
+	-- (a) Restored main browser window landing on special:tasks at w[0] moves silently to workspace 3.
+	local restored_browser = {
+		address = "0x101",
+		class = "ardia",
+		title = "Ardia",
+		floating = false,
+		mapped = true,
+		workspace = tasks_ws,
+		monitor = mon,
+	}
+	fire("window.open", restored_browser)
+	if #recorded ~= 1 or recorded[1].kind ~= "window.move"
+		or recorded[1].args[1].workspace ~= 3
+		or recorded[1].args[1].window ~= restored_browser
+		or recorded[1].args[1].follow ~= false then
+		die("HAL-120: restored browser window on special:tasks was not moved silently to regular workspace 3")
+	end
+
+	-- (b) Matching webapp window stays on special:tasks.
+	recorded = {}
+	fire("window.open", {
+		address = "0x102",
+		class = "chrome-tasks.example.ts.net__-Default",
+		title = "Tasks",
+		floating = false,
+		mapped = true,
+		workspace = tasks_ws,
+		monitor = mon,
+	})
+	if #recorded ~= 0 then
+		die("HAL-120: matching webapp window was wrongly moved off special:tasks")
+	end
+
+	-- (c) Floating dialog on special:tasks stays untouched.
+	recorded = {}
+	fire("window.open", {
+		address = "0x103",
+		class = "ardia",
+		title = "Open File",
+		floating = true,
+		mapped = true,
+		workspace = tasks_ws,
+		monitor = mon,
+	})
+	if #recorded ~= 0 then
+		die("HAL-120: floating dialog on special:tasks was wrongly moved")
+	end
+
+	-- (d) Terminal special without app.class stays on special:activity at w[0].
+	recorded = {}
+	fire("window.open", {
+		address = "0x104",
+		class = "com.mitchellh.ghostty",
+		title = "btop",
+		floating = false,
+		mapped = true,
+		workspace = activity_ws,
+		monitor = mon,
+	})
+	if #recorded ~= 0 then
+		die("HAL-120: class-less terminal special window was wrongly moved off special:activity")
+	end
+
+	-- (e) Startup race: during cold-start launch of special:tasks, a +under-special window
+	--     must not dismiss special:tasks; once launch settles, +under-special dismisses as usual.
+	recorded, timers = {}, {}
+	fire("workspace.created", tasks_ws)
+	local launch_timer = timers[#timers]
+	local raced_browser = {
+		address = "0x105",
+		class = "ardia",
+		floating = false,
+		mapped = true,
+		workspace = regular_ws,
+		monitor = mon,
+		tags = { "under-special" },
+	}
+	local timers_before = #timers
+	fire("window.open_early", raced_browser)
+	if #timers ~= timers_before then
+		die("HAL-120: restored browser window during cold-start launch scheduled special dismissal")
+	end
+	if launch_timer then launch_timer.fn() end
+	fire("window.open_early", raced_browser)
+	if #timers ~= timers_before + 1 then
+		die("HAL-120: post-launch +under-special window did not schedule special dismissal")
+	end
+
+	-- (f) Nil/expired userdata and empty initial class do not crash or dispatch.
+	recorded = {}
+	fire("window.open", nil)
+	fire("window.open", { address = "0x106", class = "ardia", floating = false, workspace = nil })
+	fire("window.open", { address = "0x107", class = "", floating = false, workspace = tasks_ws, monitor = mon })
+	if #recorded ~= 0 then
+		die("HAL-120: nil/empty-class window.open unexpectedly dispatched")
+	end
+
+	specials_mod.list.tasks = orig_tasks
+	specials_mod.list.activity = orig_activity
+	_G.hl.dispatch = orig_dispatch
+	_G.hl.timer = orig_timer
+	_G.hl.exec_cmd = orig_exec
+	_G.hl.get_windows = orig_get_windows
+	_G.hl.get_active_workspace = orig_get_active_ws
+end
+
 -- Regression test: util.set_bar_position toggles bar_bottom and flips gaps_out edge cleanly;
 -- non-floating Bitwarden browser tabs must not warp the cursor.
 do
