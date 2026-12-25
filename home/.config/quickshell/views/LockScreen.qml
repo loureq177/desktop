@@ -35,6 +35,7 @@ Scope {
 	property int commitBump: 0
 	property int resumeRefocusStep: 0
 	property bool inputRevealed: false
+	property bool timedOut: false
 	readonly property var resumeRefocusDelays: [150, 450, 1200]
 	readonly property bool inputOpen: inputRevealed || activeDots > 0 || checking || unlocking || errorText !== ""
 	readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || ("/run/user/" + Quickshell.env("UID"))
@@ -414,9 +415,10 @@ Scope {
 		onTriggered: {
 			if (!root.checking)
 				return;
-			pam.abort();
+			root.timedOut = true;
 			root.checking = false;
 			root.pendingSecret = "";
+			pam.abort();
 			root.showError("Authentication timed out");
 		}
 	}
@@ -443,6 +445,10 @@ Scope {
 			pamTimeout.stop();
 			root.checking = false;
 			root.pendingSecret = "";
+			if (root.timedOut) {
+				root.timedOut = false;
+				return;
+			}
 			if (result === PamResult.Success) {
 				root.unlockSuccess();
 			} else {
@@ -454,6 +460,10 @@ Scope {
 			pamTimeout.stop();
 			root.checking = false;
 			root.pendingSecret = "";
+			if (root.timedOut) {
+				root.timedOut = false;
+				return;
+			}
 			root.showError("Authentication error");
 		}
 	}

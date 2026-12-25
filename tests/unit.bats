@@ -789,3 +789,77 @@ EOF
     assert_status 0
     grep -q "systemctl --user reset-failed awake-inhibit.service" "$log" || fail "missing reset-failed:" "$(cat "$log")"
 }
+
+@test "screenshot disables satty notifications and re-notifies with full-res file only when edited" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local satty_log="$BATS_TEST_TMPDIR/satty.log"
+    local notify_log="$BATS_TEST_TMPDIR/notify.log"
+    local clip_log="$BATS_TEST_TMPDIR/clip.log"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/canberra-gtk-play"
+    printf '#!/usr/bin/env bash\necho "[]"\n' >"$fakebin/hyprctl"
+    cat >"$fakebin/grim" <<'EOF'
+#!/usr/bin/env bash
+printf 'original-png' >"${@: -1}"
+EOF
+    cat >"$fakebin/wl-copy" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$(cat)" >>"$CLIP_LOG"
+EOF
+    cat >"$fakebin/notify-send" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$NOTIFY_LOG"
+[[ "$*" == *"Captured"* ]] && echo "edit"
+exit 0
+EOF
+    cat >"$fakebin/satty" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$SATTY_LOG"
+out=""
+while (($#)); do
+    if [[ "$1" == "--output-filename" ]]; then
+        out="$2"
+        shift
+    fi
+    shift
+done
+if [[ "${FAKE_EDIT:-0}" == "1" && -n "$out" ]]; then
+    printf 'edited-png' >"$out"
+fi
+EOF
+    chmod +x "$fakebin"/*
+
+    # 1. Edited in satty: disables satty notifications, re-copies edited PNG, sends full-res Edited notification.
+    : >"$satty_log"
+    : >"$notify_log"
+    : >"$clip_log"
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=1 \
+        "$REPO/home/.local/bin/screenshot" fullscreen
+    assert_status 0
+
+    local saved_file
+    saved_file=$(ls "$fakehome/Pictures/Screenshots/"*.png)
+    grep -q -- "--disable-notifications" "$satty_log" || fail "satty missing --disable-notifications:" "$(cat "$satty_log")"
+    grep -q -- "--copy-command wl-copy" "$satty_log" || fail "satty missing --copy-command wl-copy:" "$(cat "$satty_log")"
+    grep -q -- "--filename $saved_file --output-filename $saved_file" "$satty_log" || fail "unexpected satty args:" "$(cat "$satty_log")"
+    [[ "$(wc -l <"$notify_log")" -eq 2 ]] || fail "expected 2 notifications (Captured + Edited):" "$(cat "$notify_log")"
+    grep -q -- "--app-name Screenshot Edited -i $saved_file Saved and copied to the clipboard" "$notify_log" \
+        || fail "missing full-res Edited notification:" "$(cat "$notify_log")"
+    [[ "$(cat "$clip_log")" == $'original-png\nedited-png' ]] || fail "expected edited PNG re-copied to clipboard:" "$(cat "$clip_log")"
+
+    # 2. Cancelled / closed without saving: no Edited notification and no second clipboard copy.
+    : >"$satty_log"
+    : >"$notify_log"
+    : >"$clip_log"
+    run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
+        SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=0 \
+        "$REPO/home/.local/bin/screenshot" fullscreen
+    assert_status 0
+    [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "unexpected Edited notification on unchanged file:" "$(cat "$notify_log")"
+    [[ "$(cat "$clip_log")" == "original-png" ]] || fail "unexpected second wl-copy on unchanged file:" "$(cat "$clip_log")"
+}

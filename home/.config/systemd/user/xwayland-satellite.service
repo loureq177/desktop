@@ -1,8 +1,8 @@
 [Unit]
 Description=Xwayland on demand (xwayland-satellite)
 Requires=xwayland-satellite.socket
-After=xwayland-satellite.socket graphical-session.target
-PartOf=graphical-session.target
+After=xwayland-satellite.socket hyprland-session.target
+PartOf=hyprland-session.target
 
 [Service]
 Type=notify

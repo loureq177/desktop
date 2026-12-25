@@ -522,11 +522,15 @@ def op_window(action: str = "list", target: str = "", value: str = "", extra: st
     if act == "resize":
         if not target or not value:
             raise HalError("resize requires width and height")
+        try:
+            width, height = int(target), int(value)
+        except ValueError as err:
+            raise HalError("resize width and height must be integers", code=2) from err
         addr = _resolve_window_address(extra)
         hypr_dispatch(
-            f"hl.dsp.window.resize({{ x = {int(target)}, y = {int(value)}, relative = false, window = {_lua_quote(addr)} }})"
+            f"hl.dsp.window.resize({{ x = {width}, y = {height}, relative = false, window = {_lua_quote(addr)} }})"
         )
-        return {"window": addr, "width": int(target), "height": int(value)}
+        return {"window": addr, "width": width, "height": height}
     raise HalError(f"unknown window action: {action}")
 
 
@@ -1041,11 +1045,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "hal_system",
-        "description": "Control look (status/dump/themes/theme/accent/wallpapers/wallpaper/set/reset), network/Bluetooth (status/wifi/bt/dns/tailscale/vpn), shell prefs (list/get/set/reset/hidden-apps/hide-app/unhide-app), clipboard (list/get/copy/wipe), weather (status/refresh), debug (status/on/off/toggle/log/scan/clear), keys (filter), cmd (list/run), app (list/launch/defaults/default), cloud (list/add/remove), sys (info/battery/updates/reload), Hyprland Lua eval, and power (lock/screensaver; suspend/logout/reboot/poweroff require confirm=true).",
+        "description": "Control look (status/dump/themes/theme/accent/wallpapers/wallpaper/set/reset), network/Bluetooth (status/wifi/bt/dns/tailscale/vpn), shell prefs (list/get/set/reset/hidden-apps/hide-app/unhide-app), clipboard (list/get/copy/wipe), weather (status/refresh), debug (status/on/off/toggle/log/scan/clear), keys (filter), cmd (list/run), app (list/launch/defaults/default), cloud (list/add/remove), sys (info/battery/updates/reload), and power (lock/screensaver; suspend/logout/reboot/poweroff require confirm=true).",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "subsystem": {"type": "string", "enum": ["look", "net", "prefs", "clipboard", "weather", "debug", "keys", "cmd", "app", "cloud", "sys", "eval", "power"]},
+                "subsystem": {"type": "string", "enum": ["look", "net", "prefs", "clipboard", "weather", "debug", "keys", "cmd", "app", "cloud", "sys", "power"]},
                 "action": {"type": "string", "default": "status"},
                 "target": {"type": "string", "default": ""},
                 "value": {"type": "string", "default": ""},
@@ -1126,8 +1130,6 @@ def _mcp_dispatch_tool(name: str, args: dict[str, Any]) -> Any:
             return op_cloud("list" if act == "status" else act, tgt, val)
         if sub == "sys":
             return op_sys("info" if act == "status" else act, tgt)
-        if sub == "eval":
-            return {"output": hypr_eval(tgt or act)}
         if sub == "power":
             return op_power(act, confirm=bool(args.get("confirm", False)))
         raise HalError(f"unknown subsystem: {sub}")
@@ -1226,7 +1228,7 @@ def run_mcp_stdio() -> None:
         if not stripped:
             continue
         framed = False
-        if b":" in stripped and not stripped.startswith((b"{", b"[")):
+        if stripped.lower().startswith((b"content-length:", b"content-type:")):
             # LSP/MCP Content-Length header block (Content-Length may follow other headers).
             headers = [stripped]
             while True:
@@ -2800,7 +2802,11 @@ def main(argv: list[str]) -> int:
             print(ZSH_COMPLETION, end="")
             return 0
         if cmd == "events":
-            op_events(int(opts.get("count") or "0"))
+            try:
+                count = int(opts.get("count") or "0")
+            except ValueError as err:
+                raise HalError("--count must be an integer", code=2) from err
+            op_events(count)
             return 0
         if cmd == "state":
             res: Any = op_state()

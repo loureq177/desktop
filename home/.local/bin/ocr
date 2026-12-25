@@ -27,9 +27,14 @@ timeout 5 grim -l 1 -g "$GEOM" "$IMG" 2>/dev/null || grim_ok=false
 stop_picker
 
 OCR_LANG="${OCR_LANG:-eng}"
+OCR_ERR=""
 TEXT=""
 if $grim_ok; then
-    TEXT=$(tesseract "$IMG" stdout -l "$OCR_LANG" -c preserve_interword_spaces=1 2>/dev/null || true)
+    err_file=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/ocr-err.XXXXXX")
+    if ! TEXT=$(tesseract "$IMG" stdout -l "$OCR_LANG" -c preserve_interword_spaces=1 2>"$err_file"); then
+        OCR_ERR=$(head -n 1 "$err_file" 2>/dev/null || true)
+    fi
+    rm -f "$err_file"
 fi
 TRIMMED_TEXT="$(printf '%s' "$TEXT" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
@@ -40,6 +45,9 @@ if [[ -n "$TRIMMED_TEXT" ]]; then
     PREVIEW="${TRIMMED_TEXT:0:100}"
     (( ${#TRIMMED_TEXT} > 100 )) && PREVIEW="${PREVIEW}..."
     notify-send --app-name "OCR" -t 5000 "Text copied" -i "ocrfeeder" "$PREVIEW" 2>/dev/null || true
+elif [[ -n "$OCR_ERR" ]]; then
+    play_sound dialog-warning
+    notify-send --app-name "OCR" -t 5000 "OCR failed" -i "dialog-error" "$OCR_ERR" 2>/dev/null || true
 else
     play_sound dialog-warning
     notify-send --app-name "OCR" -t 5000 "No text found" -i "dialog-warning" 2>/dev/null || true

@@ -3,12 +3,24 @@
 
 import contextlib
 import json
+import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
 
 TERMINALS = ("ghostty", "kitty", "foot", "Alacritty", "wezterm")
+USAGE = "Usage: clipboard <snippets|decode|replace|delete|insert|copy-path|type> ..."
+SAFE_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
+SAFE_EXT_RE = re.compile(r"[a-z0-9]+")
+IMAGE_MAGIC = (
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"\xff\xd8\xff", "jpg"),
+    (b"GIF87a", "gif"),
+    (b"GIF89a", "gif"),
+    (b"BM", "bmp"),
+)
 
 
 def snippets(thumb_dir: Path, specs: list[str]) -> dict[str, dict]:
@@ -90,6 +102,39 @@ def insert(entry_id: str, mime: str = "") -> int:
     return 0
 
 
+def _retained_dir() -> Path:
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp") / "hal-clipboard"
+
+
+def _image_ext(data: bytes) -> str:
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    for prefix, ext in IMAGE_MAGIC:
+        if data.startswith(prefix):
+            return ext
+    return "png"
+
+
+def copy_path(entry_id: str, ext: str = "") -> int:
+    if not SAFE_ID_RE.fullmatch(entry_id):
+        print(f"clipboard: invalid entry id: {entry_id!r}", file=sys.stderr)
+        return 2
+    clean_ext = ext.lstrip(".").lower()
+    if clean_ext and not SAFE_EXT_RE.fullmatch(clean_ext):
+        print(f"clipboard: invalid extension: {ext!r}", file=sys.stderr)
+        return 2
+    res = subprocess.run(["cliphist", "decode", entry_id], capture_output=True)
+    if res.returncode != 0:
+        return res.returncode
+    resolved_ext = clean_ext or _image_ext(res.stdout)
+    dest_dir = _retained_dir()
+    dest_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dest = dest_dir / f"{entry_id}.{resolved_ext}"
+    dest.write_bytes(res.stdout)
+    copy_res = subprocess.run(["wl-copy"], input=str(dest).encode())
+    return copy_res.returncode
+
+
 def type_text(text: str) -> int:
     if not text:
         return 0
@@ -104,27 +149,28 @@ def type_text(text: str) -> int:
 
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
-        print("Usage: clipboard <snippets|decode|replace|delete|insert|type> ...")
+        print(USAGE)
         print("Clipboard and paste helper for Quickshell and dictation.")
+        print("  copy-path <id> [ext]  Decode image to retained dir and copy its path")
         return 0
     if len(sys.argv) < 2:
-        sys.exit("Usage: clipboard <snippets|decode|replace|delete|insert|type> ...")
+        sys.exit(USAGE)
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "snippets" and args:
         print(json.dumps(snippets(Path(args[0]), args[1:])))
-    elif cmd == "decode" and len(args) == 2:
-        return decode_to(args[0], Path(args[1]))
-    elif cmd == "replace" and len(args) == 1:
-        return replace_id(args[0], sys.stdin.buffer.read())
-    elif cmd == "delete" and len(args) == 1:
-        delete_id(args[0])
-    elif cmd == "insert" and len(args) in (1, 2):
-        return insert(args[0], args[1] if len(args) == 2 else "")
-    elif cmd == "type" and len(args) == 1:
-        return type_text(args[0])
-    else:
-        sys.exit(f"clipboard: invalid arguments: {sys.argv[1:]}")
-    return 0
+        return 0
+    handlers = {
+        "decode": (lambda a: decode_to(a[0], Path(a[1])), (2,)),
+        "replace": (lambda a: replace_id(a[0], sys.stdin.buffer.read()), (1,)),
+        "delete": (lambda a: delete_id(a[0]), (1,)),
+        "insert": (lambda a: insert(*a), (1, 2)),
+        "copy-path": (lambda a: copy_path(*a), (1, 2)),
+        "type": (lambda a: type_text(a[0]), (1,)),
+    }
+    entry = handlers.get(cmd)
+    if entry and len(args) in entry[1]:
+        return entry[0](args) or 0
+    sys.exit(f"clipboard: invalid arguments: {sys.argv[1:]}")
 
 
 if __name__ == "__main__":

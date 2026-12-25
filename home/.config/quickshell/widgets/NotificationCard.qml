@@ -48,9 +48,9 @@ Rectangle {
 	// Synced imperatively from picImg.sourceSize so switching fillMode never loops bigPicture.
 	property size picNatural: Qt.size(0, 0)
 	readonly property real picAspect: picNatural.height > 0 ? picNatural.width / picNatural.height : 1
-	// A screenshot, wide or tall, shows whole below the text; avatars stay a 44px square beside it.
+	// A screenshot, wide or tall, shows whole below the text; avatars stay a 56px square beside it.
 	readonly property bool bigPicture: hasPicture && picNatural.width > 0 && (picAspect >= 1.2 || Math.max(picNatural.width, picNatural.height) > 256)
-	readonly property int sidePicSize: hasPicture && picNatural.width > 0 && !bigPicture ? 44 : 0
+	readonly property int sidePicSize: hasPicture && picNatural.width > 0 && !bigPicture ? 56 : 0
 
 	readonly property bool hasHeader: isToast && appName !== ""
 	readonly property bool hasTitle: summary !== "" || !isToast
@@ -281,7 +281,7 @@ Rectangle {
 		}
 	}
 
-	// Single decoded Image: sits beside the text as a 44px avatar, or fills bigSlot for screenshots.
+	// Single decoded Image: sits beside the text as a 56px avatar, or fills bigSlot for screenshots.
 	ClippingRectangle {
 		visible: root.hasPicture && root.picNatural.width > 0
 		x: root.bigPicture ? cardCol.x + bigSlot.x : cardCol.x + contentRow.x + sideSlot.x
@@ -298,8 +298,8 @@ Rectangle {
 			// bigSlot matches picAspect exactly, so Crop fits screenshots whole too without switching fillMode.
 			fillMode: Image.PreserveAspectCrop
 			asynchronous: true
-			// Share decoded file-backed previews between toast and center; keep transient qsimage uncached.
-			cache: !root.picSource.startsWith("image://")
+			// Never cache by URL: satty overwrites the screenshot file in place, and qsimage URLs are transient.
+			cache: false
 			mipmap: true
 			function syncNatural(): void {
 				root.picNatural = status === Image.Ready ? sourceSize : Qt.size(0, 0);

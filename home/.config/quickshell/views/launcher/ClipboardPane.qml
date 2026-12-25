@@ -1,13 +1,13 @@
 import "../.."
 import "../../widgets"
 import Quickshell
-import Quickshell.Io
 import QtQuick
 import QtQuick.Controls
 
 // Clipboard history (cliphist), newest first: multi-line text snippets or image
 // thumbnails. Tab opens the picked entry whole (image or text) in place of the list;
 // Ctrl+E or Edit edits an open text (Esc, Ctrl+S or leaving saves it in place of the old one);
+// Ctrl+P or Copy path decodes an image to disk and copies its path;
 // Enter pastes, Delete or X removes one entry, Clear all wipes history.
 LauncherPane {
 	id: pane
@@ -21,7 +21,7 @@ LauncherPane {
 	icon: "clipboard"
 	view: list
 	placeholder: editing ? "Ctrl+Enter: paste · Esc: save"
-		: expanded ? (whole.isImage ? "Enter: paste · Esc: back" : "Enter: paste · Ctrl+E: edit · Esc: back")
+		: expanded ? (whole.isImage ? "Enter: paste · Ctrl+P: copy path · Esc: back" : "Enter: paste · Ctrl+E: edit · Esc: back")
 		: "Search the clipboard…"
 	canGoBack: expanded
 	editable: !expanded
@@ -97,8 +97,8 @@ LauncherPane {
 	function closed(): void {
 		saveEdited();
 		wipeConfirm.reset();
-		decoder.running = false;
-		snipper.running = false;
+		decoder.cancel();
+		snipper.cancel();
 		snipper.wanted = [];
 		snipper.batch = [];
 		snipper.then = null;
@@ -174,6 +174,19 @@ LauncherPane {
 		decodedText = wholeText.text;
 		Panels.close("launcher");
 		inserter.run([Commands.bin + "clipboard", "insert", "-"], { stdin: wholeText.text });
+	}
+
+	function copyPath(): void {
+		if (current)
+			copyImagePath(current);
+	}
+
+	function copyImagePath(entry: var): void {
+		var img = imageInfo(entry.preview);
+		if (!img)
+			return;
+		Panels.close("launcher");
+		Quickshell.execDetached([Commands.bin + "clipboard", "copy-path", entry.id, img[2].toLowerCase()]);
 	}
 
 	function removeValue(): void {
@@ -262,7 +275,7 @@ LauncherPane {
 				}
 			};
 			all.slice(0, 12).forEach(e => pane.want(e));
-			if (!snipper.running && snipper.wanted.length === 0) {
+			if (!snipper.busy && snipper.wanted.length === 0) {
 				const done = snipper.then;
 				snipper.then = null;
 				done();
@@ -270,69 +283,66 @@ LauncherPane {
 		}
 	}
 
-	Process {
+	CommandRunner {
 		id: snipper
+		mode: "latest"
 		property var wanted: []
 		property var batch: []
 		property var then: null
 
 		function next(): void {
-			if (running || wanted.length === 0)
+			if (busy || wanted.length === 0)
 				return;
 			batch = wanted.slice(0, 16);
 			wanted = wanted.slice(16);
-			command = [Commands.bin + "clipboard", "snippets", pane.thumbDir]
-				.concat(batch.map(e => (pane.imageInfo(e.preview) ? "i" : "") + e.id));
-			running = true;
+			var cur = batch;
+			var cmd = [Commands.bin + "clipboard", "snippets", pane.thumbDir]
+				.concat(cur.map(e => (pane.imageInfo(e.preview) ? "i" : "") + e.id));
+			run(cmd, {
+				done: (code, out) => {
+					var parsed = {};
+					try {
+						parsed = JSON.parse(out);
+					} catch (e) {}
+					var got = Object.assign({}, pane.snippets, parsed);
+					for (const e of cur)
+						if (got[e.id] === undefined)
+							got[e.id] = { text: "", lines: 0, chars: 0 };
+					pane.snippets = got;
+					batch = [];
+					if (then && wanted.length === 0) {
+						const cb = then;
+						then = null;
+						cb();
+					}
+					Qt.callLater(next);
+				}
+			});
 		}
-
-		onExited: {
-			var parsed = {};
-			try {
-				parsed = JSON.parse(snipOut.text);
-			} catch (e) {}
-			var got = Object.assign({}, pane.snippets, parsed);
-			for (const e of batch)
-				if (got[e.id] === undefined)
-					got[e.id] = { text: "", lines: 0, chars: 0 };
-			pane.snippets = got;
-			batch = [];
-			if (then && wanted.length === 0) {
-				const done = then;
-				then = null;
-				done();
-			}
-			Qt.callLater(next);
-		}
-
-		stdout: StdioCollector { id: snipOut }
 	}
 
 	// Single-flight full decode of the selected entry while expanded.
-	Process {
+	CommandRunner {
 		id: decoder
-		property string entryId: ""
-		property bool image: false
+		mode: "latest"
 
 		function decode(): void {
 			var e = pane.current;
-			if (running || !pane.visible || !pane.expanded || !e || e.id === pane.decodedId)
+			if (busy || !pane.visible || !pane.expanded || !e || e.id === pane.decodedId)
 				return;
-			entryId = e.id;
-			image = pane.imageInfo(e.preview) !== null;
-			command = image ? [Commands.bin + "clipboard", "decode", e.id, pane.previewPath] : ["cliphist", "decode", e.id];
-			running = true;
+			var eid = e.id;
+			var isImg = pane.imageInfo(e.preview) !== null;
+			var cmd = isImg ? [Commands.bin + "clipboard", "decode", eid, pane.previewPath] : ["cliphist", "decode", eid];
+			run(cmd, {
+				done: (code, out) => {
+					if (code === 0 && eid === pane.current?.id) {
+						pane.decodedText = isImg ? "" : out;
+						pane.decodedId = eid;
+					}
+					Qt.callLater(decode);
+				}
+			});
 		}
-
-		onExited: code => {
-			if (code === 0 && entryId === pane.current?.id) {
-				pane.decodedText = image ? "" : decodedOut.text;
-				pane.decodedId = entryId;
-			}
-			Qt.callLater(decode);
-		}
-
-		stdout: StdioCollector { id: decodedOut }
 	}
 
 	SelectList {
@@ -438,6 +448,24 @@ LauncherPane {
 				spacing: 2
 				opacity: card.hovered || card.selected ? 1 : 0
 				visible: opacity > 0
+
+				IconButton {
+					id: copyPathButton
+					visible: card.image !== null
+					icon: "copy"
+					iconSize: 14
+					outlined: false
+					implicitWidth: Theme.controlHeightSmall
+					implicitHeight: Theme.controlHeightSmall
+					onClicked: pane.copyImagePath(card.modelData)
+
+					Tip {
+						text: "Copy path · Ctrl+P"
+						visible: copyPathButton.hovered && !copyPathButton.wasClicked
+						x: Math.round((copyPathButton.width - width) / 2)
+						y: copyPathButton.height + 6
+					}
+				}
 
 				IconButton {
 					icon: "maximize-2"
@@ -554,6 +582,14 @@ LauncherPane {
 				icon: "pencil"
 				text: "Edit"
 				onClicked: pane.editValue()
+			}
+
+			TextButton {
+				visible: whole.isImage
+				implicitHeight: Theme.controlHeightSmall
+				icon: "copy"
+				text: "Copy path"
+				onClicked: pane.copyPath()
 			}
 
 			TextButton {

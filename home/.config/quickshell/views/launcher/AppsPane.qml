@@ -183,7 +183,7 @@ LauncherPane {
 		readonly property int limit: pane.allFiles ? 100000 : 6
 		readonly property string query: !pane.commandsOnly && pane.q.length >= 2 && Search.calculate(pane.q) === null ? pane.q : ""
 		readonly property string home: Quickshell.env("HOME")
-		readonly property var skipped: [".git", ".cache", "Cache", "Code Cache", ".venv", "node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".local/bin", ".local/share", ".local/lib", ".local/state", ".var", ".triton", ".sklauncher", ".claude", ".gemini", ".opencode", ".config/mozilla", ".config/chromium",
+		readonly property var skipped: [".git", ".cache", "Cache", "Code Cache", ".venv", "node_modules", "__pycache__", ".ruff_cache", ".pytest_cache", ".local/bin", ".local/share", ".local/lib", ".local/state", ".var", ".config/mozilla", ".config/chromium",
 			"*.aux", "*.bbl", "*.bcf", "*.blg", "*.fdb_latexmk", "*.fls", "*.lof", "*.lot", "*.toc", "*.out", "*.run.xml", "*.synctex.gz", "*.pyc", "*.o"]
 		readonly property var words: query.trim().toLowerCase().split(/\s+/).filter(w => w !== "")
 		property var paths: []
@@ -323,6 +323,8 @@ LauncherPane {
 	}
 
 	readonly property var rows: {
+		if (!pane.visible)
+			return [];
 		var secs = Search.timerSeconds(pane.q);
 		var timer = secs > 0 ? [{
 			label: "Timer " + Search.spokenDuration(secs),
