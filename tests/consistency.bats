@@ -140,8 +140,6 @@ EOF
         grep -q "enable $pkg.service" "$REPO/install/user.sh" || fail "install/user.sh does not enable $pkg.service"
         grep -qx "$pkg" "$REPO/packages.txt" || fail "packages.txt does not install $pkg"
     done
-    grep -q 'enable wayland-pipewire-idle-inhibit.service' "$REPO/install/user.sh"
-    [[ -f "$REPO/home/.local/share/pkgbuilds/wayland-pipewire-idle-inhibit/PKGBUILD" ]]
 }
 
 @test "every /etc config has its package in the lists" {

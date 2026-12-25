@@ -199,5 +199,3 @@ systemctl --user enable app-com.mitchellh.ghostty.service 2>/dev/null || _log_wa
 # Balanced stays balanced on battery: quicker starts, for some 0.6 W.
 powerprofilesctl configure-battery-aware --disable 2>/dev/null || true
 systemctl --user enable hyprsunset.service 2>/dev/null || _log_warn "Failed to enable hyprsunset.service."
-systemctl --user enable wayland-pipewire-idle-inhibit.service 2>/dev/null ||
-    _log_warn "Failed to enable wayland-pipewire-idle-inhibit.service."

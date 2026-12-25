@@ -24,6 +24,28 @@ PanelWindow {
 	WlrLayershell.layer: WlrLayer.Overlay
 	WlrLayershell.namespace: "quickshell"
 
+	// Hold a single Wayland idle inhibitor across screens while audible playback or mic capture
+	// runs; debounce release so brief silence gaps in non-MPRIS audio do not thrash the inhibitor.
+	readonly property bool mediaInhibiting: (!Audio.muted && Audio.playing) || Audio.micInUse
+	property bool idleInhibitHeld: mediaInhibiting
+	onMediaInhibitingChanged: {
+		if (mediaInhibiting) {
+			idleInhibitRelease.stop();
+			idleInhibitHeld = true;
+		} else {
+			idleInhibitRelease.restart();
+		}
+	}
+	Timer {
+		id: idleInhibitRelease
+		interval: 5000
+		onTriggered: bar.idleInhibitHeld = false
+	}
+	IdleInhibitor {
+		window: bar
+		enabled: Quickshell.screens[0] === bar.modelData && bar.idleInhibitHeld
+	}
+
 	// Quickshell's own id of the focused one is right, and at once.
 	readonly property int activeWorkspaceId: Hyprland.monitorFor(modelData)?.activeWorkspace?.id ?? -1
 	// Over a fullscreen window only while Panels.peekScreen brings it; it slides down from the edge.

@@ -17,7 +17,7 @@ source_aarch64=("$url/releases/download/v$pkgver/Ardia-$pkgver-linux-arm64.tar.x
 sha256sums_x86_64=('e0cd7236df2c0fb97c758a1a8fb88cbef0be6418cd801cb9b13492346a9b4414')
 sha256sums_aarch64=('e83c88092b63328663644018cdcba3995158f919de41d9908394c5fceb95ff13')
 
-# The newest release (sysupdate asks).
+# The newest release (install/user.sh asks).
 _latest() {
     curl -fsSI --max-time 15 -o /dev/null -w '%{redirect_url}' "$url/releases/latest" | sed -nE 's#.*/tag/v?##p'
 }

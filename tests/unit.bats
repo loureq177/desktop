@@ -221,9 +221,10 @@ EOF
 
     run env -u HYPRLAND_INSTANCE_SIGNATURE PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
         XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
-        PKGBUILDS_DIR="$BATS_TEST_TMPDIR/empty-pkgbuilds" PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
+        PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
         "$REPO/home/.local/libexec/hal/sysupdate"
     assert_status 0
+    [[ "$output" != *"Local builds"* ]] || fail "unexpected Local builds section:" "$output"
     [[ "$output" == *"org.mozilla.firefox"* ]] || fail "missing flatpak detail row:" "$output"
     [[ "$output" == *"catppuccin"* && "$output" == *"edefef7 → df22a70"* ]] || fail "missing nvim detail row:" "$output"
     [[ "$output" == *"tool-a"* && "$output" == *"v1.0.0 → v1.1.0"* ]] || fail "missing uv upgrade detail row:" "$output"

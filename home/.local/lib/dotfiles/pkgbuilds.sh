@@ -18,11 +18,6 @@ pkgbuild_latest() {
     (cd "$PKGBUILDS_DIR/$1" && source ./PKGBUILD && _latest)
 }
 
-# "pkgver-pkgrel" that VERSION would be built as.
-pkgbuild_full() {
-    printf '%s-%s\n' "$2" "$(sed -n 's/^pkgrel=//p' "$PKGBUILDS_DIR/$1/PKGBUILD")"
-}
-
 # NAME [VERSION]: built in a copy and installed; another version than the PKGBUILD's
 # takes its sources' sums at download.
 pkgbuild_install() {
