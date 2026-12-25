@@ -347,14 +347,32 @@ test("SettingsModel parses idle.conf, XKB layouts, and display 1/120 scales", ()
 		{ label: "Polish", value: "pl" },
 	]);
 
-	const scales1080 = SettingsModel.scales({ width: 1920, height: 1080 });
-	assert.ok(scales1080.includes(0.5));
-	assert.ok(scales1080.includes(0.75));
-	assert.ok(scales1080.includes(0.8));
-	assert.ok(scales1080.includes(1));
-	assert.ok(scales1080.includes(1.25));
-	assert.ok(scales1080.includes(1.5));
-	assert.ok(scales1080.every((s) => Number.isInteger(Math.round((1920 / s) * 1e6) / 1e6)));
+	const resolutions = [
+		{ width: 1920, height: 1080 },
+		{ width: 2560, height: 1440 },
+		{ width: 2560, height: 1600 },
+		{ width: 3440, height: 1440 },
+		{ width: 3840, height: 2160 },
+	];
+	const expectedPercents = [50, 75, 80, 100, 105, 110, 115, 120, 125, 133, 140, 150, 160, 167, 175, 180, 200, 250, 300];
+	for (const mon of resolutions) {
+		const list = SettingsModel.scales(mon);
+		assert.equal(list[0], 0.5);
+		assert.equal(list[list.length - 1], 3);
+		// Strictly ascending, exact N/120 wp_fractional_scale_v1 steps, and unique rounded % labels.
+		const seenPct = new Set();
+		for (let i = 0; i < list.length; i++) {
+			const s = list[i];
+			if (i > 0)
+				assert.ok(s > list[i - 1], `scales not strictly ascending at ${i}`);
+			assert.ok(Math.abs(s * 120 - Math.round(s * 120)) < 1e-9, `scale ${s} is not on the 1/120 grid`);
+			const pct = Math.round(s * 100);
+			assert.ok(!seenPct.has(pct), `duplicate scale label ${pct}%`);
+			seenPct.add(pct);
+		}
+		for (const pct of expectedPercents)
+			assert.ok(seenPct.has(pct), `${mon.width}x${mon.height} missing ${pct}% scale`);
+	}
 	assert.equal(SettingsModel.displayName({ name: "eDP-1", make: "BOE", model: "X" }), "Built-in display");
 	assert.equal(SettingsModel.displayName({ name: "DP-1", make: "LG", model: "UltraFine" }), "LG UltraFine");
 });
