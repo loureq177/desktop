@@ -48,6 +48,7 @@ if [ "${1:-region}" = "region" ]; then
 
     play_sound camera-shutter
     "${GRIM[@]}" -g "$GEOM" "$FILE"
+    stop_picker
 elif [ "${1:-}" = "fullscreen" ]; then
     play_sound camera-shutter
     grab_screen
