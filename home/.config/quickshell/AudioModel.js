@@ -32,6 +32,11 @@ var MIC_IGNORED_RE = /^pw-record$|^quickshell|^echo[-_]cancel|^effect_input\.|lo
 var AUDIBLE_PEAK_THRESHOLD = 0.05;
 var QUALIFY_MS = 2200;
 var SILENCE_GRACE_MS = 350;
+// Cooldown after pausing a player so slow/flickering MPRIS status updates cannot ping-pong back
+// and pause the newly-started media, and continuous silence before an active non-MPRIS stream
+// (e.g. a paused game keeping its PipeWire link Active) resets as stopped.
+var SINGLETON_PAUSE_COOLDOWN_MS = 1000;
+var EXTERNAL_SILENCE_MS = 2500;
 
 function streamProps(node) {
 	return (node && node.properties) ? node.properties : ({});
@@ -152,4 +157,171 @@ function pruneQualifiedIds(qualifiedIds, liveNodes) {
 			changed = true;
 	}
 	return changed ? next : null;
+}
+
+// Excludes playerctld proxies and system/accessibility utilities from MPRIS lists and
+// singleton playback enforcement.
+function isIgnoredMprisPlayer(player) {
+	if (!player)
+		return true;
+	var dbusName = String(player.dbusName || "").trim();
+	if (dbusName === "" || dbusName.endsWith(".playerctld"))
+		return true;
+	var identity = String(player.identity || "").trim();
+	var desktopEntry = String(player.desktopEntry || "").trim();
+	var service = dbusName.replace(/^org\.mpris\.MediaPlayer2\./i, "");
+	return (identity !== "" && IGNORED_NAME_RE.test(identity))
+		|| (desktopEntry !== "" && IGNORED_NAME_RE.test(desktopEntry))
+		|| IGNORED_NAME_RE.test(service);
+}
+
+function streamRawTitle(node) {
+	var props = streamProps(node);
+	return String(props["application.name"] || (node && (node.nickname || node.description || node.name)) || "").trim();
+}
+
+function streamMatchesPlayer(node, player) {
+	if (!node || !player)
+		return false;
+	var props = streamProps(node);
+	var pid = String(props["application.process.id"] || "").trim();
+	var dbusName = String(player.dbusName || "");
+	if (pid !== "" && dbusName.endsWith(".instance" + pid))
+		return true;
+	var title = streamRawTitle(node).toLowerCase();
+	var bin = String(props["application.process.binary"] || "").trim().toLowerCase();
+	var id = String(player.identity || "").trim().toLowerCase();
+	var de = String(player.desktopEntry || "").trim().toLowerCase().replace(/\.desktop$/, "");
+	if (title !== "" && id !== "" && (id === title || title.includes(id) || id.includes(title)))
+		return true;
+	if (bin !== "" && de !== "" && (de === bin || de.includes(bin) || bin.includes(de)))
+		return true;
+	var service = dbusName.replace(/^org\.mpris\.MediaPlayer2\./i, "").replace(/\.instance\d+$/i, "").toLowerCase();
+	return service !== "" && (service === bin || service === title);
+}
+
+// Matches a PipeWire playback node to its MPRIS player, prioritizing exact PID instance matches.
+function findMprisForStream(node, players) {
+	if (!node || !players || players.length === 0)
+		return null;
+	var props = streamProps(node);
+	var pid = String(props["application.process.id"] || "").trim();
+	if (pid !== "") {
+		for (var i = 0; i < players.length; i++) {
+			if (players[i] && String(players[i].dbusName || "").endsWith(".instance" + pid))
+				return players[i];
+		}
+	}
+	for (var j = 0; j < players.length; j++) {
+		if (streamMatchesPlayer(node, players[j]))
+			return players[j];
+	}
+	return null;
+}
+
+function createSingletonState() {
+	return {
+		initialized: false,
+		playingMpris: {},
+		playingExternalStreams: {},
+		pausedAt: {}
+	};
+}
+
+function prunePausedAt(pausedAt, nowMs) {
+	var next = {};
+	var keys = Object.keys(pausedAt || {});
+	for (var i = 0; i < keys.length; i++) {
+		var dbus = keys[i];
+		var ts = pausedAt[dbus];
+		if (nowMs >= ts && nowMs - ts < SINGLETON_PAUSE_COOLDOWN_MS)
+			next[dbus] = ts;
+	}
+	return next;
+}
+
+// Enforces singleton media playback across MPRIS players and qualified non-MPRIS PipeWire streams.
+// On first call (or while seedOnly is true during startup discovery), records active playback
+// without pausing anything. Thereafter, when a newcomer starts playing, returns the other
+// already-playing pausable MPRIS players to pause while guarding against duplicate pauses and
+// ping-pong loops from slow/flickering status transitions.
+function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seedOnly) {
+	var prev = state || createSingletonState();
+	var now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : 0;
+	var allPlayers = [];
+	var playingPlayers = [];
+	var nextPlayingMpris = {};
+
+	for (var i = 0; i < (players || []).length; i++) {
+		var player = players[i];
+		if (!player || isIgnoredMprisPlayer(player))
+			continue;
+		allPlayers.push(player);
+		if (player.isPlaying) {
+			playingPlayers.push(player);
+			nextPlayingMpris[player.dbusName] = true;
+		}
+	}
+
+	var nextPlayingExternal = {};
+	var newExternalIds = [];
+	for (var s = 0; s < (externalStreams || []).length; s++) {
+		var node = externalStreams[s];
+		if (!node || isHardIgnored(node) || findMprisForStream(node, allPlayers) !== null)
+			continue;
+		var key = String(node.id);
+		nextPlayingExternal[key] = true;
+		if (!prev.playingExternalStreams[key])
+			newExternalIds.push(key);
+	}
+
+	var nextPausedAt = prunePausedAt(prev.pausedAt, now);
+	if (!prev.initialized || seedOnly) {
+		return {
+			toPause: [],
+			nextState: {
+				initialized: true,
+				playingMpris: nextPlayingMpris,
+				playingExternalStreams: nextPlayingExternal,
+				pausedAt: nextPausedAt
+			}
+		};
+	}
+
+	var newMpris = [];
+	for (var m = 0; m < playingPlayers.length; m++) {
+		var candidate = playingPlayers[m];
+		if (!prev.playingMpris[candidate.dbusName] && nextPausedAt[candidate.dbusName] === undefined)
+			newMpris.push(candidate);
+	}
+
+	var toPause = [];
+	if (newMpris.length > 0) {
+		var winnerDbus = newMpris[0].dbusName;
+		for (var a = 0; a < playingPlayers.length; a++) {
+			var other = playingPlayers[a];
+			if (other.dbusName !== winnerDbus && other.canPause && nextPausedAt[other.dbusName] === undefined) {
+				toPause.push(other);
+				nextPausedAt[other.dbusName] = now;
+			}
+		}
+	} else if (newExternalIds.length > 0) {
+		for (var b = 0; b < playingPlayers.length; b++) {
+			var active = playingPlayers[b];
+			if (active.canPause && nextPausedAt[active.dbusName] === undefined) {
+				toPause.push(active);
+				nextPausedAt[active.dbusName] = now;
+			}
+		}
+	}
+
+	return {
+		toPause: toPause,
+		nextState: {
+			initialized: true,
+			playingMpris: nextPlayingMpris,
+			playingExternalStreams: nextPlayingExternal,
+			pausedAt: nextPausedAt
+		}
+	};
 }
