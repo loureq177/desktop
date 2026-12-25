@@ -752,7 +752,7 @@ def op_clipboard(action: str = "list", arg: str = "") -> Any:
     act = action.lower()
     if act == "list":
         limit = int(arg) if arg.isdigit() else 20
-        p = _run([_bin("cliphist"), "list"], check=True)
+        p = _run([_bin("cliphist"), "-preview-width", "500", "list"], check=True)
         items = []
         for ln in p.stdout.decode(errors="replace").splitlines()[:limit]:
             if "\t" in ln:

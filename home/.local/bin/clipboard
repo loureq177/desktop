@@ -3,6 +3,7 @@
 
 import contextlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -11,7 +12,10 @@ import time
 from pathlib import Path
 
 TERMINALS = ("ghostty", "kitty", "foot", "Alacritty", "wezterm")
-USAGE = "Usage: clipboard <snippets|decode|replace|delete|insert|copy-path|type> ..."
+MAX_ITEMS = 500
+DEFAULT_PRUNE_DAYS = 7
+SECONDS_PER_DAY = 86400
+USAGE = "Usage: clipboard <snippets|decode|replace|delete|insert|copy-path|type|prune> ..."
 SAFE_ID_RE = re.compile(r"[A-Za-z0-9_-]+")
 SAFE_EXT_RE = re.compile(r"[a-z0-9]+")
 IMAGE_MAGIC = (
@@ -59,7 +63,7 @@ def decode_to(entry_id: str, dest: Path) -> int:
 
 
 def replace_id(entry_id: str, data: bytes) -> int:
-    res = subprocess.run(["cliphist", "-max-items", "100", "store"], input=data)
+    res = subprocess.run(["cliphist", "-max-items", str(MAX_ITEMS), "store"], input=data)
     if res.returncode != 0:
         return res.returncode
     delete_id(entry_id)
@@ -147,6 +151,111 @@ def type_text(text: str) -> int:
     return 0
 
 
+def _seen_path() -> Path:
+    base = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    return base / "cliphist/seen.json"
+
+
+def _load_seen(path: Path) -> dict[str, int]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    return {k: int(v) for k, v in raw.items() if isinstance(k, str) and isinstance(v, (int, float))}
+
+
+def _save_seen(path: Path, seen: dict[str, int]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp.{os.getpid()}")
+    tmp.write_text(json.dumps(seen, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _list_entries() -> list[tuple[str, str]]:
+    res = subprocess.run(["cliphist", "list"], capture_output=True, text=True, errors="replace")
+    if res.returncode != 0:
+        if "store something first" in res.stderr:
+            return []
+        raise RuntimeError(res.stderr.strip() or f"cliphist list failed ({res.returncode})")
+    return [(line.split("\t", 1)[0], line) for line in res.stdout.splitlines() if "\t" in line]
+
+
+def prune(days: float = DEFAULT_PRUNE_DAYS, state_path: Path | None = None, now: float | None = None) -> int:
+    if days < 0:
+        raise ValueError("days must be non-negative")
+    path = state_path or _seen_path()
+    now_ts = int(time.time() if now is None else now)
+    cutoff = now_ts - days * SECONDS_PER_DAY
+    seen = _load_seen(path)
+    updated: dict[str, int] = {}
+    pruned = 0
+
+    for entry_id, line in _list_entries():
+        first_seen = seen.get(entry_id, now_ts)
+        if first_seen < cutoff:
+            res = subprocess.run(["cliphist", "delete"], input=f"{line}\n", text=True, capture_output=True)
+            if res.returncode == 0:
+                pruned += 1
+                continue
+        updated[entry_id] = first_seen
+
+    if updated or path.exists():
+        _save_seen(path, updated)
+    return pruned
+
+
+def _parse_prune_days(args: list[str]) -> float:
+    if not args:
+        return DEFAULT_PRUNE_DAYS
+    if args[0] == "--days" and len(args) == 2:
+        raw = args[1]
+    elif len(args) == 1 and args[0].startswith("--days="):
+        raw = args[0].removeprefix("--days=")
+    else:
+        sys.exit("Usage: clipboard prune [--days N]")
+    try:
+        days = float(raw)
+    except ValueError:
+        sys.exit(f"clipboard: invalid --days value: {raw}")
+    if not math.isfinite(days) or days < 0:
+        sys.exit(f"clipboard: --days must be a non-negative number: {raw}")
+    return days
+
+
+def _run_prune(args: list[str]) -> int:
+    days = _parse_prune_days(args)
+    try:
+        print(prune(days=days))
+    except RuntimeError as exc:
+        print(f"clipboard: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _dispatch(cmd: str, args: list[str]) -> int:
+    if cmd == "snippets" and args:
+        print(json.dumps(snippets(Path(args[0]), args[1:])))
+        return 0
+    if cmd == "decode" and len(args) == 2:
+        return decode_to(args[0], Path(args[1]))
+    if cmd == "replace" and len(args) == 1:
+        return replace_id(args[0], sys.stdin.buffer.read())
+    if cmd == "delete" and len(args) == 1:
+        delete_id(args[0])
+        return 0
+    if cmd == "insert" and len(args) in (1, 2):
+        return insert(args[0], *args[1:])
+    if cmd == "copy-path" and len(args) in (1, 2):
+        return copy_path(*args)
+    if cmd == "type" and len(args) == 1:
+        return type_text(args[0])
+    if cmd == "prune":
+        return _run_prune(args)
+    sys.exit(f"clipboard: invalid arguments: {[cmd, *args]}")
+
+
 def main() -> int:
     if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
         print(USAGE)
@@ -155,22 +264,7 @@ def main() -> int:
         return 0
     if len(sys.argv) < 2:
         sys.exit(USAGE)
-    cmd, args = sys.argv[1], sys.argv[2:]
-    if cmd == "snippets" and args:
-        print(json.dumps(snippets(Path(args[0]), args[1:])))
-        return 0
-    handlers = {
-        "decode": (lambda a: decode_to(a[0], Path(a[1])), (2,)),
-        "replace": (lambda a: replace_id(a[0], sys.stdin.buffer.read()), (1,)),
-        "delete": (lambda a: delete_id(a[0]), (1,)),
-        "insert": (lambda a: insert(*a), (1, 2)),
-        "copy-path": (lambda a: copy_path(*a), (1, 2)),
-        "type": (lambda a: type_text(a[0]), (1,)),
-    }
-    entry = handlers.get(cmd)
-    if entry and len(args) in entry[1]:
-        return entry[0](args) or 0
-    sys.exit(f"clipboard: invalid arguments: {sys.argv[1:]}")
+    return _dispatch(sys.argv[1], sys.argv[2:])
 
 
 if __name__ == "__main__":

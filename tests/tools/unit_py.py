@@ -201,7 +201,7 @@ class TestClipboard(unittest.TestCase):
                 self.assertEqual(dest.read_bytes(), b"hello world")
 
                 self.assertEqual(self.ch.replace_id("42", b"edited"), 0)
-                self.assertIn((["cliphist", "-max-items", "100", "store"], b"edited"), calls)
+                self.assertIn((["cliphist", "-max-items", "500", "store"], b"edited"), calls)
                 self.assertIn((["cliphist", "delete"], "42\n"), calls)
 
                 fake_stdin = mock.Mock()
@@ -237,6 +237,60 @@ class TestClipboard(unittest.TestCase):
                 calls,
             )
             self.assertFalse(any(cmd[0] == "wtype" for cmd, _ in calls))
+
+    def test_prune_stamps_new_preserves_recent_deletes_old_and_drops_stale(self):
+        day = 86400
+        t0 = 1_700_000_000
+        with tempfile.TemporaryDirectory(prefix="test-clip-prune-") as td:
+            state = Path(td) / "cliphist/seen.json"
+            deleted: list[str] = []
+            listed = ["10\tfirst item", "11\tsecond item"]
+
+            def fake_run(cmd, **kwargs):
+                if cmd == ["cliphist", "list"]:
+                    return subprocess.CompletedProcess(cmd, 0, stdout="\n".join(listed) + "\n", stderr="")
+                if cmd == ["cliphist", "delete"]:
+                    deleted.append(kwargs["input"])
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                raise AssertionError(f"unexpected call {cmd}")
+
+            with mock.patch.object(self.ch.subprocess, "run", side_effect=fake_run):
+                # First run: stamps unseen IDs without deleting anything.
+                self.assertEqual(self.ch.prune(days=7, state_path=state, now=t0), 0)
+                self.assertEqual(deleted, [])
+                self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"10": t0, "11": t0})
+
+                # 6 days later: preserves entries under 7 days, stamps new ID 12, drops stale ID 11.
+                listed = ["12\tnewest item", "10\tfirst item"]
+                self.assertEqual(self.ch.prune(days=7, state_path=state, now=t0 + 6 * day), 0)
+                self.assertEqual(deleted, [])
+                self.assertEqual(
+                    json.loads(state.read_text(encoding="utf-8")),
+                    {"10": t0, "12": t0 + 6 * day},
+                )
+
+                # 8 days after t0: ID 10 (> 7 days) is deleted; ID 12 (2 days old) is kept.
+                self.assertEqual(self.ch.prune(days=7, state_path=state, now=t0 + 8 * day), 1)
+                self.assertEqual(deleted, ["10\tfirst item\n"])
+                self.assertEqual(json.loads(state.read_text(encoding="utf-8")), {"12": t0 + 6 * day})
+
+    def test_prune_handles_empty_cliphist_db_and_cli_args(self):
+        with tempfile.TemporaryDirectory(prefix="test-clip-empty-") as td:
+            state = Path(td) / "cliphist/seen.json"
+            missing = subprocess.CompletedProcess(
+                ["cliphist", "list"], 1, stdout="", stderr="opening db: please store something first\n"
+            )
+            with mock.patch.object(self.ch.subprocess, "run", return_value=missing):
+                self.assertEqual(self.ch.prune(days=7, state_path=state, now=1_700_000_000), 0)
+            self.assertFalse(state.exists())
+
+            self.assertEqual(self.ch._parse_prune_days([]), 7)
+            self.assertEqual(self.ch._parse_prune_days(["--days", "14"]), 14.0)
+            self.assertEqual(self.ch._parse_prune_days(["--days=3"]), 3.0)
+            with self.assertRaises(SystemExit):
+                self.ch._parse_prune_days(["--days", "-1"])
+            with self.assertRaises(SystemExit):
+                self.ch._parse_prune_days(["--unknown"])
 
 
 class TestApplyUi(unittest.TestCase):
@@ -1387,6 +1441,20 @@ class TestHalRegressions(unittest.TestCase):
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)
         self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
+
+    def test_op_clipboard_list_widens_preview_before_subcommand(self):
+        long_text = "x" * 250
+        seen_argv: list[list[str]] = []
+
+        def fake_run(argv, **_kw):
+            seen_argv.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=f"7\t{long_text}\n".encode(), stderr=b"")
+
+        with mock.patch.object(self.hal.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
+             mock.patch.object(self.hal, "_run", side_effect=fake_run):
+            res = self.hal.op_clipboard("list", "5")
+        self.assertEqual(seen_argv, [["/usr/bin/cliphist", "-preview-width", "500", "list"]])
+        self.assertEqual(res["items"], [{"id": "7", "preview": long_text}])
 
 
 class TestClipboardRegressions(unittest.TestCase):
