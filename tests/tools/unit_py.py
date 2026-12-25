@@ -304,17 +304,43 @@ class TestApplyUi(unittest.TestCase):
             "XDG_CONFIG_HOME": str(self.cfg),
             "XDG_STATE_HOME": str(self.state),
         }
+        self.env.pop("ARDIA_CONFIG_HOME", None)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def run_apply_ui(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_apply_ui(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(BIN_DIR / "apply-ui"), *args],
-            env=self.env,
+            env=self.env if env is None else env,
             capture_output=True,
             text=True,
         )
+
+    def _make_stub_bin(self, *, with_ardia: bool = False) -> tuple[Path, Path]:
+        fakebin = self.tmp / f"bin-{'ardia' if with_ardia else 'no-ardia'}"
+        fakebin.mkdir(exist_ok=True)
+        log = self.tmp / "ardia.log"
+        # Stub out live desktop binaries so reload-path tests stay isolated from the host session.
+        for name, code in (("pgrep", 1), ("pkill", 1), ("dconf", 0), ("hyprctl", 0)):
+            stub = fakebin / name
+            stub.write_text(f"#!/bin/sh\nexit {code}\n", encoding="utf-8")
+            stub.chmod(0o755)
+        if with_ardia:
+            ardia = fakebin / "ardia"
+            ardia.write_text(
+                f"""#!{sys.executable}
+import json, pathlib, sys
+log = pathlib.Path({str(log)!r})
+with log.open("a", encoding="utf-8") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\\n")
+if sys.argv[1:3] == ["call", "profiles.list"]:
+    print(json.dumps([{{"id": "default", "name": "Personal"}}, {{"id": "work", "name": "Work"}}]))
+""",
+                encoding="utf-8",
+            )
+            ardia.chmod(0o755)
+        return fakebin, log
 
     def test_dump_returns_valid_json_with_expected_sections(self):
         r = self.run_apply_ui("--dump")
@@ -488,6 +514,73 @@ class TestApplyUi(unittest.TestCase):
                 sections[current][k] = v
         for schema in ("org/gtk/settings/file-chooser", "org/gtk/gtk4/settings/file-chooser"):
             self.assertEqual(sections[schema]["show-hidden"], "false")
+
+    def test_ardia_sync_writes_theme_preserves_config_and_updates_profiles(self):
+        fakebin, log = self._make_stub_bin(with_ardia=True)
+        ardia_cfg_dir = self.cfg / "ardia" / "config"
+        ardia_cfg_dir.mkdir(parents=True)
+        (ardia_cfg_dir / "config.json").write_text(
+            json.dumps({"sidebarSide": "right", "shortcuts": {"newTab": "ctrl+t"}}),
+            encoding="utf-8",
+        )
+        env = {**self.env, "PATH": str(fakebin)}
+
+        r = self.run_apply_ui("--set=theme.name=gruvbox", env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+        theme = json.loads((ardia_cfg_dir / "themes" / "hal.json").read_text(encoding="utf-8"))
+        self.assertEqual(theme["dark"]["surface"], "#282828")
+        self.assertEqual(theme["dark"]["popoverFill"], "#3c3836")
+        self.assertEqual(theme["dark"]["accent"], "#83a598")
+        self.assertEqual(theme["dark"]["ink"], "#ebdbb2")
+        self.assertEqual(theme["dark"]["destructive"], "#fb4934")
+
+        cfg = json.loads((ardia_cfg_dir / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg, {"sidebarSide": "right", "shortcuts": {"newTab": "ctrl+t"}, "theme": "hal"})
+
+        calls = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(calls[0][:3], ["call", "profiles.list", "--json"])
+        look_params = [json.loads(c[c.index("--params") + 1]) for c in calls[1:] if c[:2] == ["call", "profiles.setLook"]]
+        self.assertEqual(
+            look_params,
+            [{"profile": "default", "theme": "#83a598"}, {"profile": "work", "theme": "#83a598"}],
+        )
+
+    def test_ardia_preview_and_restore_sync_and_respect_no_reload(self):
+        fakebin, log = self._make_stub_bin(with_ardia=True)
+        env = {**self.env, "PATH": str(fakebin)}
+
+        r_skip = self.run_apply_ui("--no-reload", "--set=theme.name=gruvbox", env=env)
+        self.assertEqual(r_skip.returncode, 0, r_skip.stderr)
+        self.assertFalse(log.exists())
+        self.assertFalse((self.cfg / "ardia").exists())
+
+        r_prev = self.run_apply_ui("--preview=nord", env=env)
+        self.assertEqual(r_prev.returncode, 0, r_prev.stderr)
+        theme = json.loads((self.cfg / "ardia/config/themes/hal.json").read_text(encoding="utf-8"))
+        self.assertEqual(theme["dark"]["accent"], "#88c0d0")
+
+        r_rest = self.run_apply_ui("--preview-restore", env=env)
+        self.assertEqual(r_rest.returncode, 0, r_rest.stderr)
+        theme = json.loads((self.cfg / "ardia/config/themes/hal.json").read_text(encoding="utf-8"))
+        self.assertEqual(theme["dark"]["accent"], "#83a598")
+
+    def test_ardia_sync_noops_when_missing_and_preserves_malformed_config(self):
+        fakebin_missing, _ = self._make_stub_bin(with_ardia=False)
+        r_missing = self.run_apply_ui("--set=theme.name=nord", env={**self.env, "PATH": str(fakebin_missing)})
+        self.assertEqual(r_missing.returncode, 0, r_missing.stderr)
+        self.assertFalse((self.cfg / "ardia").exists())
+
+        fakebin_ardia, _ = self._make_stub_bin(with_ardia=True)
+        ardia_cfg_dir = self.cfg / "ardia" / "config"
+        ardia_cfg_dir.mkdir(parents=True)
+        (ardia_cfg_dir / "config.json").write_text("{broken json", encoding="utf-8")
+
+        r_bad = self.run_apply_ui("--set=theme.name=catppuccin", env={**self.env, "PATH": str(fakebin_ardia)})
+        self.assertEqual(r_bad.returncode, 0, r_bad.stderr)
+        self.assertEqual((ardia_cfg_dir / "config.json").read_text(encoding="utf-8"), "{broken json")
+        theme = json.loads((ardia_cfg_dir / "themes" / "hal.json").read_text(encoding="utf-8"))
+        self.assertEqual(theme["dark"]["surface"], "#1e1e2e")
 
 
 class TestApplyApps(unittest.TestCase):
