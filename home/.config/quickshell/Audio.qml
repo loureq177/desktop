@@ -103,9 +103,14 @@ Singleton {
 			source.audio.muted = !source.audio.muted;
 	}
 
+	function setCallMute(on: bool): void {
+		mutedForCall = on;
+		if (inputMuted !== on)
+			toggleInputMute();
+	}
+
 	function toggleCallMute(): void {
-		mutedForCall = !inputMuted;
-		toggleInputMute();
+		setCallMute(!inputMuted);
 	}
 
 	onMicInUseChanged: {

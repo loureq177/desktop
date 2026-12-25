@@ -72,7 +72,7 @@ Rectangle {
 		StyledText {
 			id: time
 			anchors.verticalCenter: parent.verticalCenter
-			width: root.overrideText !== "" ? implicitWidth : Math.max(startRoom.width, lastRoom.width)
+			width: root.overrideText !== "" ? overrideRoom.width : Math.max(startRoom.width, lastRoom.width)
 			text: root.overrideText !== "" ? root.overrideText : root.text(root.secondsLeft)
 			tabular: root.overrideText === ""
 			font.bold: root.last || root.armed
@@ -80,17 +80,25 @@ Rectangle {
 			color: root.armed ? Theme.warning : root.last ? Theme.textMain : Theme.textDim
 
 			TextMetrics {
+				id: overrideRoom
+				font.family: Theme.fontFamily
+				font.pixelSize: Theme.fontSizeBar
+				font.bold: root.last || root.armed
+				text: root.overrideText
+			}
+
+			TextMetrics {
 				id: startRoom
-				font.family: time.font.family
-				font.pixelSize: time.font.pixelSize
+				font.family: Theme.fontFamily
+				font.pixelSize: Theme.fontSizeBar
 				font.bold: true
 				text: root.text(root.total)
 			}
 
 			TextMetrics {
 				id: lastRoom
-				font.family: time.font.family
-				font.pixelSize: time.font.pixelSize
+				font.family: Theme.fontFamily
+				font.pixelSize: Theme.fontSizeBar
 				font.bold: true
 				text: "0:00"
 			}

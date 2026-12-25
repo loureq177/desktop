@@ -74,6 +74,8 @@ PanelWindow {
 	onShownChanged: {
 		if (shown)
 			screen = Panels.screen;
+		else
+			overflowIds = ({});
 		slideIn.stop();
 		slideOut.stop();
 		if (shown)

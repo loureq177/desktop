@@ -1020,7 +1020,7 @@ PanelWindow {
 					color: Theme.critical
 
 					SequentialAnimation on opacity {
-						running: Modes.recording
+						running: Modes.recording && bar.shown > 0
 						loops: Animation.Infinite
 						NumberAnimation { from: 1.0; to: 0.35; duration: 750; easing.type: Easing.InOutSine }
 						NumberAnimation { from: 0.35; to: 1.0; duration: 750; easing.type: Easing.InOutSine }
@@ -1092,7 +1092,7 @@ PanelWindow {
 				onRightClicked: Audio.togglePrimaryPlayback()
 
 				NumberAnimation on idlePhase {
-					running: audioPill.shown && !Audio.muted
+					running: audioPill.shown && !Audio.muted && bar.shown > 0
 					from: 0
 					to: Math.PI * 2
 					duration: 1350
@@ -1226,7 +1226,9 @@ PanelWindow {
 
 			Pill {
 				id: system
-				readonly property bool actionsOpenHere: Panels.active === "actions" && bar.screenName === (Panels.screen?.name ?? "")
+				readonly property bool actionsOpenHere: Panels.active === "actions"
+					&& (Panels.mode === "" || Panels.mode === "main")
+					&& bar.screenName === (Panels.screen?.name ?? "")
 				readonly property bool showBatteryIcon: Battery.present && Prefs.values.batteryIcon
 				readonly property bool showBatteryPercent: Battery.present && (Prefs.values.batteryPercent || actionsOpenHere)
 				readonly property bool showBattery: showBatteryIcon || showBatteryPercent

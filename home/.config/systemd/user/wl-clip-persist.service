@@ -2,6 +2,7 @@
 Description=Keep clipboard contents after the source window closes
 PartOf=hyprland-session.target
 After=hyprland-session.target
+ConditionEnvironment=WAYLAND_DISPLAY
 
 [Service]
 ExecStart=/usr/bin/wl-clip-persist --clipboard regular
