@@ -46,7 +46,7 @@ Singleton {
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
 		{ key: "idle", label: "Idle & sleep", icon: "hourglass", keywords: "battery power profile suspend lock screensaver", desc: "Screensaver, lock, screen off, sleep timeouts, power profile and battery care", subs: ["Screensaver", "Timeouts", "Power", "Battery"] },
-		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors, lock screen and every Hyprland option" }
+		{ key: "advanced", label: "Advanced", icon: "code", keywords: "hyprland options", desc: "Theme colors and every Hyprland option" }
 	]
 
 	function page(key: string): var {
@@ -127,8 +127,6 @@ Singleton {
 		"theme.gtk": { section: "appearance", sub: "Apps", label: "App theme", icon: "app-window", desc: "How GTK apps look" },
 		"rounding.power": { sub: "Windows", label: "Corner shape", min: 1, max: 10, step: 0.5, desc: "2 is a circle's arc, higher is squarer, as on a phone" },
 		"opacity.active": { sub: "Windows", label: "Active window opacity", min: 0.5, max: 1, step: 0.05, unit: "%" },
-		"lock.brightness": { sub: "Lock screen", label: "Background brightness", min: 0, max: 1, step: 0.05, unit: "%", desc: "The blurred wallpaper behind the clock" },
-		"lock.vibrancy": { sub: "Lock screen", label: "Background vibrancy", min: 0, max: 1, step: 0.05, unit: "%" },
 		"colors.bg_main": { sub: "Theme colors", label: "Background" },
 		"colors.bg_card": { sub: "Theme colors", label: "Panels" },
 		"colors.bg_hover": { sub: "Theme colors", label: "Hover" },
@@ -207,7 +205,7 @@ Singleton {
 			customLabel: val => "Custom " + val,
 			customHint: meta.presets ? "or type one: #f0883e" : "",
 			presets: !!meta.presets,
-			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : meta.sub === "Lock screen" ? "lock" : "app-window"),
+			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : "app-window"),
 			isChanged: () => v.before !== undefined && v.before !== null,
 			reset: () => uiApply.run([Commands.bin + "apply-ui", "--reset=" + name], { key: name }),
 			apply: val => {
@@ -615,22 +613,22 @@ Singleton {
 		{
 			id: "pref:screensaverEnabled", source: "pref", key: "screensaverEnabled", name: "Screensaver",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Screensaver", desc: "Start the screensaver automatically when idle (plugged in by default)",
-			keywords: "screensaver idle topo animation", kind: "bool", value: Prefs.values.screensaverEnabled, icon: "terminal",
+			label: "Screensaver", desc: "Use the generative screensaver when idle and on the lock screen (plain dark lock screen when off)",
+			keywords: "screensaver idle lock topo animation", kind: "bool", value: Prefs.values.screensaverEnabled, icon: "terminal",
 			apply: v => Prefs.set("screensaverEnabled", v), isChanged: () => Prefs.changed("screensaverEnabled"), reset: () => Prefs.reset("screensaverEnabled")
 		}
 	].concat(Battery.present ? [{
 		id: "pref:screensaverOnBattery", source: "pref", key: "screensaverOnBattery", name: "Screensaver on battery",
 		section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-		label: "Run on battery", desc: "Also start the screensaver automatically while on battery",
+		label: "Run on battery", desc: "Also start the idle screensaver while on battery (locked screens turn off after 15 s on battery)",
 		keywords: "screensaver battery unplugged idle power", kind: "bool", value: Prefs.values.screensaverOnBattery, icon: "battery-medium",
 		apply: v => Prefs.set("screensaverOnBattery", v), isChanged: () => Prefs.changed("screensaverOnBattery"), reset: () => Prefs.reset("screensaverOnBattery")
 	}] : [], [
 		{
 			id: "pref:screensaverStyle", source: "pref", key: "screensaverStyle", name: "Screensaver style",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Screensaver style", desc: "Terminal scene rendered across all monitors",
-			keywords: "screensaver style theme topo constellation cascade ascii", kind: "enum", value: Prefs.values.screensaverStyle, icon: "sparkles",
+			label: "Screensaver style", desc: "Generative scene rendered on the screensaver and lock screen",
+			keywords: "screensaver style lock theme topo constellation cascade ascii", kind: "enum", value: Prefs.values.screensaverStyle, icon: "sparkles",
 			choices: [
 				{ label: "Topographic", value: "topo" },
 				{ label: "Orbital braille", value: "constellation" },
@@ -641,8 +639,8 @@ Singleton {
 		{
 			id: "pref:screensaverClock", source: "pref", key: "screensaverClock", name: "Screensaver clock",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Clock", desc: "Show a minimal clock in the bottom corner",
-			keywords: "screensaver clock time", kind: "bool", value: Prefs.values.screensaverClock, icon: "clock",
+			label: "Clock", desc: "Show a minimal clock in the bottom corner of the screensaver and lock screen",
+			keywords: "screensaver clock lock time", kind: "bool", value: Prefs.values.screensaverClock, icon: "clock",
 			apply: v => Prefs.set("screensaverClock", v), isChanged: () => Prefs.changed("screensaverClock"), reset: () => Prefs.reset("screensaverClock")
 		},
 		{

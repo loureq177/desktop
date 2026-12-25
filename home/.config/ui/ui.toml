@@ -25,11 +25,6 @@ dim_special = 0.55
 [animation]
 duration = 360
 
-# The blurred wallpaper behind the lock screen (LockScreen).
-[lock]
-brightness = 0.55
-vibrancy = 0.2
-
 [font]
 family = "JetBrainsMono Nerd Font Propo"
 size = 16

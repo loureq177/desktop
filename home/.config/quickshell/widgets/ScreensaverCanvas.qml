@@ -18,5 +18,8 @@ ShaderEffect {
 	readonly property color uTeal: Qt.color(Theme.activeColors?.teal ?? Theme.accentBlue)
 	readonly property color uBright: Qt.color(Theme.textStrong)
 
+	readonly property bool failed: status === ShaderEffect.Error
+
+	visible: !failed
 	fragmentShader: Qt.resolvedUrl("../shaders/screensaver.frag.qsb")
 }
