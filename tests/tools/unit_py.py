@@ -762,7 +762,7 @@ class TestDefaultApps(unittest.TestCase):
             apps_dir = root / "apps"
             apps_dir.mkdir()
             (apps_dir / "browser.desktop").write_text(
-                "[Desktop Entry]\nName=Helium\nMimeType=text/html;x-scheme-handler/http;application/pdf;\n",
+                "[Desktop Entry]\nName=Ardia\nMimeType=text/html;x-scheme-handler/http;application/pdf;\n",
                 encoding="utf-8",
             )
             (apps_dir / "reader.desktop").write_text(

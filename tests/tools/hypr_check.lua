@@ -862,16 +862,16 @@ do
 	local orig_dispatch = _G.hl.dispatch
 	local ws_norm = { id = 4, name = "4", special = false }
 	local ws_spec = { id = -99, name = "special:calendar", special = true }
-	local w_other = { address = "0x1", class = "helium", title = "Docs - Helium", workspace = ws_norm, focus_history_id = 0 }
-	local w_gemini = { address = "0x2", class = "helium", title = "Chat - Google Gemini - Helium", workspace = ws_norm, focus_history_id = 2 }
-	local w_spec = { address = "0x3", class = "helium", title = "Gemini Special", workspace = ws_spec, focus_history_id = 1 }
+	local w_other = { address = "0x1", class = "ardia", title = "Docs - Ardia", workspace = ws_norm, focus_history_id = 0 }
+	local w_gemini = { address = "0x2", class = "ardia", title = "Chat - Google Gemini - Ardia", workspace = ws_norm, focus_history_id = 2 }
+	local w_spec = { address = "0x3", class = "ardia", title = "Gemini Special", workspace = ws_spec, focus_history_id = 1 }
 	_G.hl.get_windows = function() return { w_other, w_gemini, w_spec } end
 	_G.hl.dispatch = function(cmd)
 		if type(cmd) == "table" and cmd.kind == "focus" and type(cmd.args[1]) == "table" then
 			focused = cmd.args[1].window
 		end
 	end
-	util.focus_app("helium", "Gemini")
+	util.focus_app("ardia", "Gemini")
 	_G.hl.get_windows = orig_get_windows
 	_G.hl.dispatch = orig_dispatch
 	if focused ~= w_gemini then

@@ -20,7 +20,6 @@ browsers = [
 	{ id = "firefox", name = "Firefox", exec = "firefox", desktop = "firefox.desktop", engine = "firefox", pacman = ["firefox"] },
 	{ id = "zen", name = "Zen", exec = "zen-browser", desktop = "zen.desktop", engine = "firefox", pkgbuild = ["zen-browser"] },
 	{ id = "chromium", name = "Chromium", exec = "chromium", desktop = "chromium.desktop", engine = "chromium", pacman = ["chromium"] },
-	{ id = "helium", name = "Helium", exec = "helium", desktop = "helium.desktop", engine = "chromium", pkgbuild = ["helium-browser"] },
 ]
 
 # `standard`: in the set the installer offers as a whole; `fixed`: always there, not
