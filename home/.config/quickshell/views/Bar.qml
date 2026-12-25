@@ -729,7 +729,7 @@ PanelWindow {
 						readonly property var player: special?.player ? bar.playerFor(special.player) : null
 
 						// An app of your own has no mark: its theme icon, in the bar's colour.
-						readonly property string themeIcon: icon === "" && special?.appIcon !== "web-browser" ? Quickshell.iconPath(special?.appIcon ?? "", true) : ""
+						readonly property string themeIcon: icon === "" && special?.appIcon !== "web-browser" ? Commands.iconSource(special?.appIcon ?? "") : ""
 
 						icon: special?.icon ?? ""
 						iconDay: Panels.now.getDate()

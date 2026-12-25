@@ -871,17 +871,32 @@ test("BatteryModel tracks unplug settling and suppresses low-battery alerts whil
 	assert.equal(BatteryModel.rearmWarnedAt(11, 5), 101);
 });
 
-test("SettingsModel manages quick app key choices and optimistic rebind/removal", () => {
-	same(SettingsModel.quickAppKeys("c", ["A", "D", "T"]), ["A", "C", "D", "T"]);
-	same(SettingsModel.quickAppKeys("C", ["A", "C", "T"]), ["A", "C", "T"]);
-
+test("SettingsModel validates press-to-bind quick app keys, disables stepping, and updates optimistically", () => {
 	const data = {
+		reserved: ["B", "H", "J", "K", "L", "Q", "R"],
 		freeKeys: ["A", "D", "T"],
 		specials: [
-			{ name: "calendar", key: "C", app: "Google Calendar" },
-			{ name: "mail", key: "E", app: "Gmail" },
+			{ name: "calendar", title: "Calendar", key: "C", app: "Google Calendar", fixed: false },
+			{ name: "mail", title: "Mail", key: "E", app: "Gmail", fixed: false },
+			{ name: "activity", title: "Activity Monitor", key: "R", app: "btop", fixed: true },
 		],
 	};
+
+	// Press-to-bind validation: free letter, own key, used by other/fixed quick app, reserved, fixed target, non-letter.
+	same(SettingsModel.validateQuickAppKey(data, "calendar", "t"), { ok: true, key: "T", unchanged: false, message: "" });
+	same(SettingsModel.validateQuickAppKey(data, "calendar", "c"), { ok: true, key: "C", unchanged: true, message: "" });
+	same(SettingsModel.validateQuickAppKey(data, "calendar", "e"), { ok: false, key: "E", reason: "used", owner: "Mail", message: "Used by Mail" });
+	same(SettingsModel.validateQuickAppKey(data, "calendar", "r"), { ok: false, key: "R", reason: "used", owner: "Activity Monitor", message: "Used by Activity Monitor" });
+	same(SettingsModel.validateQuickAppKey(data, "calendar", "b"), { ok: false, key: "B", reason: "reserved", message: "Reserved" });
+	same(SettingsModel.validateQuickAppKey(data, "activity", "t"), { ok: false, key: "T", reason: "fixed", message: "Fixed shortcut" });
+	same(SettingsModel.validateQuickAppKey(data, "calendar", "5"), { ok: false, key: "", reason: "invalid", message: "Press A–Z" });
+
+	// Keybind rows display SUPER+SHIFT+<KEY> and never step via Left/Right.
+	const kb = { kind: "keybind", value: "c" };
+	assert.equal(SettingsModel.display(kb), "SUPER+SHIFT+C");
+	assert.equal(SettingsModel.stepped(kb, 1), undefined);
+	assert.equal(SettingsModel.stepped(kb, -1), undefined);
+
 	const rebound = SettingsModel.quickAppWithKey(data, "calendar", "t");
 	same(rebound.specials.find((s) => s.name === "calendar").key, "T");
 	same(rebound.freeKeys, ["A", "C", "D"]);
@@ -889,7 +904,7 @@ test("SettingsModel manages quick app key choices and optimistic rebind/removal"
 	same(data.specials[0].key, "C");
 
 	const removed = SettingsModel.quickAppWithout(rebound, "mail");
-	same(removed.specials.map((s) => s.name), ["calendar"]);
+	same(removed.specials.map((s) => s.name), ["calendar", "activity"]);
 	same(removed.freeKeys, ["A", "C", "D", "E"]);
 });
 

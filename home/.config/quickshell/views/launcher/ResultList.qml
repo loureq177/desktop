@@ -198,8 +198,11 @@ SelectList {
 		id: svRoot
 		required property var setting
 		property bool selected: false
+		property bool removeArmed: false
 		signal stepRequested(int delta)
 		signal valueSet(var value)
+		signal badgeClicked()
+		signal removeClicked()
 
 		readonly property string kind: setting?.kind ?? ""
 		readonly property bool changed: !!setting?.changed
@@ -263,7 +266,7 @@ SelectList {
 
 		StepArrow { glyph: "‹"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(-1) }
 		StyledText {
-			visible: svRoot.kind !== "bool"
+			visible: svRoot.kind !== "bool" && svRoot.kind !== "keybind"
 			anchors.verticalCenter: parent.verticalCenter
 			width: Math.min(implicitWidth, 340)
 			elide: Text.ElideRight
@@ -274,6 +277,91 @@ SelectList {
 			color: svRoot.tint
 		}
 		StepArrow { id: nextWrap; glyph: "›"; show: svRoot.kind === "enum"; active: svRoot.selected && svRoot.steppable; onClicked: svRoot.stepRequested(1) }
+
+		Rectangle {
+			id: keybindBadge
+			visible: svRoot.kind === "keybind"
+			anchors.verticalCenter: parent.verticalCenter
+			readonly property bool capturing: !!svRoot.setting?.capturing
+			readonly property bool captureError: !!svRoot.setting?.captureError
+			readonly property bool clickable: !!svRoot.setting?.onBadgeClick
+			width: Math.min(keybindText.implicitWidth + 18, 220)
+			height: Theme.controlHeightSmall + 2
+			radius: Theme.roundingSubtle
+			color: captureError ? Theme.alpha(Theme.warning, 0.16)
+				: capturing ? Theme.alpha(Theme.accentBlue, 0.16)
+				: keybindArea.containsMouse && clickable ? Theme.raisedBg
+				: svRoot.selected ? Theme.raisedBg : Theme.hoverBg
+			border.color: captureError ? Theme.warning
+				: capturing ? Theme.accentBlue
+				: keybindArea.containsMouse && clickable ? Theme.tileBorderHover
+				: Theme.tileBorder
+			border.width: capturing ? 1 : Theme.hairline
+
+			StyledText {
+				id: keybindText
+				anchors.centerIn: parent
+				width: Math.min(implicitWidth, parent.width - 14)
+				elide: Text.ElideRight
+				horizontalAlignment: Text.AlignHCenter
+				font.pixelSize: Theme.fontSizeTiny
+				font.bold: true
+				textFormat: Text.PlainText
+				text: svRoot.setting?.display ?? ""
+				color: keybindBadge.captureError ? Theme.warning
+					: keybindBadge.capturing ? Theme.accentBlue
+					: svRoot.selected || keybindArea.containsMouse ? Theme.textMain : Theme.textDim
+			}
+
+			MouseArea {
+				id: keybindArea
+				anchors.fill: parent
+				enabled: keybindBadge.clickable
+				hoverEnabled: true
+				cursorShape: keybindBadge.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+				onClicked: svRoot.badgeClicked()
+			}
+		}
+
+		Item {
+			id: removeWrap
+			visible: svRoot.kind === "keybind" && !!svRoot.setting?.removable
+			anchors.verticalCenter: parent.verticalCenter
+			implicitWidth: Theme.controlHeightSmall + 2
+			implicitHeight: Theme.controlHeightSmall + 2
+
+			Rectangle {
+				anchors.fill: parent
+				radius: Theme.roundingSubtle
+				color: svRoot.removeArmed ? Theme.alpha(Theme.warning, 0.16)
+					: removeArea.containsMouse ? Theme.hoverBg : "transparent"
+				border.color: svRoot.removeArmed ? Theme.warning : "transparent"
+				border.width: svRoot.removeArmed ? 1 : 0
+			}
+
+			LineIcon {
+				anchors.centerIn: parent
+				name: "trash"
+				size: 14
+				color: svRoot.removeArmed ? Theme.warning
+					: removeArea.containsMouse ? Theme.textMain : Theme.textMuted
+			}
+
+			MouseArea {
+				id: removeArea
+				anchors.fill: parent
+				hoverEnabled: true
+				cursorShape: Qt.PointingHandCursor
+				onClicked: svRoot.removeClicked()
+			}
+		}
+
+		Item {
+			visible: svRoot.kind === "keybind" && !svRoot.setting?.removable
+			anchors.verticalCenter: parent.verticalCenter
+			width: Theme.controlHeightSmall + 2
+			height: 1
+		}
 
 		Item {
 			visible: svRoot.fraction >= 0
@@ -304,7 +392,7 @@ SelectList {
 			}
 		}
 		Item {
-			visible: svRoot.kind !== "enum"
+			visible: svRoot.kind !== "enum" && svRoot.kind !== "keybind"
 			width: nextWrap.implicitWidth
 			height: 1
 		}
@@ -433,8 +521,10 @@ SelectList {
 			spacing: 12
 
 			Item {
+				id: rowIconWrap
 				Layout.preferredWidth: Theme.rowIcon
 				Layout.preferredHeight: Theme.rowIcon
+				readonly property string iconSource: Commands.iconSource(row.modelData.icon ?? "")
 
 				Rectangle {
 					visible: !!row.modelData.swatch
@@ -448,17 +538,16 @@ SelectList {
 				}
 
 				IconImage {
-					readonly property string name: row.modelData.icon ?? ""
-					visible: name !== ""
+					visible: rowIconWrap.iconSource !== ""
 					anchors.fill: parent
 					implicitSize: Theme.rowIcon
-					source: Commands.iconSource(name)
+					source: rowIconWrap.iconSource
 					asynchronous: true
 				}
 
 				LineIcon {
 					anchors.centerIn: parent
-					name: row.modelData.icon ? "" : (row.modelData.lineIcon ?? "")
+					name: rowIconWrap.iconSource !== "" ? "" : (row.modelData.lineIcon ?? "")
 					size: 22
 					color: row.tint
 				}
@@ -511,6 +600,7 @@ SelectList {
 				visible: row.modelData.setting !== undefined
 				setting: row.modelData.setting ?? null
 				selected: row.selected
+				removeArmed: row.armedOutside
 				onStepRequested: delta => {
 					var s = row.modelData.setting;
 					if (s?.stepBy)
@@ -520,6 +610,20 @@ SelectList {
 					var s = row.modelData.setting;
 					if (s?.setValue)
 						list.keepIndex(() => s.setValue(val));
+				}
+				onBadgeClicked: {
+					var s = row.modelData.setting;
+					if (s?.onBadgeClick) {
+						list.currentIndex = row.index;
+						s.onBadgeClick();
+					}
+				}
+				onRemoveClicked: {
+					var s = row.modelData.setting;
+					if (s?.onRemove) {
+						list.currentIndex = row.index;
+						s.onRemove();
+					}
 				}
 			}
 

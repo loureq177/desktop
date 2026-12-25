@@ -9,6 +9,7 @@
 #   apply-apps --set-key NAME KEY      rebind a special workspace to an unused letter A-Z
 #   apply-apps --set-app NAME APP      switch a catalog special workspace to another app
 #   apply-apps --add-special ID        add a catalog preset (optional: --app APP --key KEY)
+#   apply-apps --add-desktop ID        add an installed .desktop app (optional: --key KEY)
 #   apply-apps --remove-special NAME   remove a non-fixed special workspace
 #   apply-apps --packages              what the choices need, as "pacman|flatpak|pkgbuild NAME" lines
 #   apply-apps --offered               the same of everything the catalog offers
@@ -214,6 +215,111 @@ def remove_special(catalog, choices, name):
     return {**choices, "special": kept}
 
 
+_FIELD_CODE_RE = re.compile(r"(?<!%)%[fFuUdDnNickvm]")
+
+
+def desktop_dirs():
+    data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
+    xdg_dirs = [Path(p) for p in os.environ.get("XDG_DATA_DIRS", "/usr/local/share:/usr/share").split(":") if p]
+    candidates = [
+        data / "applications",
+        data / "flatpak/exports/share/applications",
+        Path("/var/lib/flatpak/exports/share/applications"),
+        *[d / "applications" for d in xdg_dirs],
+    ]
+    return list(dict.fromkeys(candidates))
+
+
+def read_desktop_entry(desktop_id):
+    stem = str(desktop_id).strip().removesuffix(".desktop")
+    if not stem or "/" in stem or "\\" in stem or stem in (".", ".."):
+        raise ValueError(f"Invalid desktop entry {desktop_id!r}")
+    for folder in desktop_dirs():
+        path = folder / f"{stem}.desktop"
+        if not path.is_file():
+            continue
+        cp = configparser.RawConfigParser(interpolation=None, strict=False, comment_prefixes=("#",), delimiters=("=",))
+        cp.optionxform = str
+        try:
+            cp.read_string(path.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, configparser.Error) as exc:
+            raise ValueError(f"Could not read desktop entry {stem!r}: {exc}") from exc
+        if not cp.has_section("Desktop Entry"):
+            raise ValueError(f"Desktop entry {stem!r} is missing [Desktop Entry]")
+        return stem, cp["Desktop Entry"]
+    raise ValueError(f"Desktop entry {stem!r} not found")
+
+
+def clean_desktop_exec(raw_exec):
+    try:
+        tokens = shlex.split(raw_exec or "")
+    except ValueError as exc:
+        raise ValueError(f"Invalid Exec line in desktop entry: {exc}") from exc
+    cleaned = []
+    for tok in tokens:
+        if re.fullmatch(r"%[fFuUdDnNickvm]", tok):
+            continue
+        part = _FIELD_CODE_RE.sub("", tok).replace("%%", "%")
+        if part:
+            cleaned.append(part)
+    return shlex.join(cleaned)
+
+
+def slugify(text):
+    return re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+
+
+def pick_free_key(catalog, choices, title, fallback=""):
+    avail = free_keys(catalog, choices)
+    if not avail:
+        raise ValueError("No free shortcut keys available")
+    candidates = [word[0].upper() for word in re.findall(r"[A-Za-z]+", title)]
+    candidates.extend(ch for ch in f"{title}{fallback}".upper() if "A" <= ch <= "Z")
+    return next((ch for ch in candidates if ch in avail), avail[0])
+
+
+def add_desktop(catalog, choices, desktop_id, key=None):
+    stem, fields = read_desktop_entry(desktop_id)
+    specials = list(choices.get("special", []))
+    if any(s.get("desktop") == stem for s in specials):
+        raise ValueError(f"Quick app for {stem!r} is already configured")
+    cmd = clean_desktop_exec(fields.get("Exec", ""))
+    if not cmd:
+        raise ValueError(f"Desktop entry {stem!r} has no Exec command")
+
+    app_title = fields.get("Name", "").strip() or stem
+    base = slugify(app_title) or slugify(stem) or "app"
+    existing_names = {s["name"] for s in specials} | fixed_ids(catalog)
+    name = base
+    suffix = 2
+    while name in existing_names:
+        name = f"{base}-{suffix}"
+        suffix += 1
+
+    chosen_key = validate_key(catalog, choices, key) if key is not None else pick_free_key(catalog, choices, app_title, stem)
+    entry = {
+        "name": name,
+        "key": chosen_key,
+        "title": app_title,
+        "app": app_title,
+        "desktop": stem,
+    }
+    if fields.get("Terminal", "").strip().lower() == "true":
+        entry["term"] = cmd
+        work_dir = fields.get("Path", "").strip()
+        if work_dir:
+            entry["dir"] = work_dir
+    else:
+        entry["exec"] = cmd
+        wm_class = fields.get("StartupWMClass", "").strip() or stem
+        entry["class"] = regex_literal(wm_class)
+
+    icon = fields.get("Icon", "").strip()
+    if icon:
+        entry["app_icon"] = icon
+    return {**choices, "special": [*specials, entry]}
+
+
 def dump_state(catalog, choices):
     full = with_fixed(catalog, choices)
     fixed = fixed_ids(catalog)
@@ -230,6 +336,8 @@ def dump_state(catalog, choices):
                 "app": item["app"],
                 "key": str(item.get("key", "")).upper(),
                 "icon": item.get("icon") or (cat.get("icon", "") if cat else ""),
+                "appIcon": item.get("app_icon", ""),
+                "desktop": item.get("desktop", ""),
                 "fixed": item["name"] in fixed,
                 "apps": [a["name"] for a in cat["apps"]] if cat else [],
             }
@@ -284,13 +392,7 @@ def desktop_entry(command):
     if not words:
         return {}
     words[0] = words[0].rsplit("/", 1)[-1]
-    data = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
-    for folder in (
-        data / "applications",
-        data / "flatpak/exports/share/applications",
-        Path("/var/lib/flatpak/exports/share/applications"),
-        Path("/usr/share/applications"),
-    ):
+    for folder in desktop_dirs():
         for path in sorted(folder.glob("*.desktop")):
             cp = configparser.RawConfigParser(interpolation=None, strict=False, comment_prefixes=("#",), delimiters=("=",))
             cp.optionxform = str
@@ -380,7 +482,7 @@ def user_has_pdf_default():
 
 def render(catalog, choices):
     browser = by_id(catalog, choices["browser"])
-    specials = [{**desktop_entry(s["exec"]), **s} if "exec" in s else s for s in choices.get("special", [])]
+    specials = [{**desktop_entry(s["exec"]), **s} if "exec" in s and "desktop" not in s else s for s in choices.get("special", [])]
     hypr_specials = {s["name"]: hypr_special(s, browser) for s in specials}
 
     hypr = {"browser": {"exec": browser["exec"]}, "specials": hypr_specials}
@@ -479,12 +581,15 @@ def parse_args(argv):
     group.add_argument("--set-key", nargs=2, metavar=("NAME", "KEY"))
     group.add_argument("--set-app", nargs=2, metavar=("NAME", "APP"))
     group.add_argument("--add-special", metavar="ID")
+    group.add_argument("--add-desktop", metavar="DESKTOP_ID")
     group.add_argument("--remove-special", metavar="NAME")
     parser.add_argument("--app", dest="add_app")
     parser.add_argument("--key", dest="add_key")
     ns = parser.parse_args(argv)
-    if (ns.add_app is not None or ns.add_key is not None) and ns.add_special is None:
-        parser.error("--app and --key require --add-special")
+    if ns.add_app is not None and ns.add_special is None:
+        parser.error("--app requires --add-special")
+    if ns.add_key is not None and ns.add_special is None and ns.add_desktop is None:
+        parser.error("--key requires --add-special or --add-desktop")
     return ns
 
 
@@ -524,6 +629,9 @@ def main():
             mutated = True
         elif ns.add_special:
             choices = add_special(catalog, choices, ns.add_special, app_name=ns.add_app, key=ns.add_key)
+            mutated = True
+        elif ns.add_desktop:
+            choices = add_desktop(catalog, choices, ns.add_desktop, key=ns.add_key)
             mutated = True
         elif ns.remove_special:
             choices = remove_special(catalog, choices, ns.remove_special)

@@ -23,12 +23,14 @@ Singleton {
 		Hypr.exec(["ghostty", "+new-window", "-e", "sh", "-c", root.bin + name + '; exec "$SHELL"']);
 	}
 
-	// Resolves a data: URI, bundled shell icon ("icons/..."), or freedesktop theme icon name.
+	// Resolves a data:/file: URI, absolute path, bundled shell icon ("icons/..."), or freedesktop theme icon name.
 	function iconSource(name: string): string {
 		if (!name)
 			return "";
-		if (name.startsWith("data:"))
+		if (name.startsWith("data:") || name.startsWith("file://"))
 			return name;
+		if (name.startsWith("/"))
+			return "file://" + name;
 		return name.startsWith("icons/") ? "file://" + Quickshell.shellDir + "/" + name : Quickshell.iconPath(name, true);
 	}
 

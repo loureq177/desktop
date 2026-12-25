@@ -17,6 +17,10 @@ Item {
 	signal queryRequested(string text)
 	signal selectAllRequested()
 
+	function handleKey(event): bool {
+		return false;
+	}
+
 	function step(delta: int, repeat: bool): void {
 		view?.step(delta, repeat);
 	}

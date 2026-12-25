@@ -18,6 +18,11 @@ LauncherPane {
 	// Where browsing was, to come back to.
 	property string browseQuery: ""
 	property int browseIndex: 0
+	// Inline press-to-bind capture state for a Quick App row.
+	property string capturingId: ""
+	property string capturingName: ""
+	property string captureMessage: ""
+	readonly property bool capturing: capturingId !== ""
 
 	readonly property string q: query.trim()
 	readonly property var current: mode === "browse" ? (list.items[list.currentIndex]?.entry ?? null) : editing
@@ -31,8 +36,9 @@ LauncherPane {
 
 	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : "pencil"
 	grid: mode !== "type"
-	editable: mode !== "arrange"
-	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
+	editable: mode !== "arrange" && !capturing
+	placeholder: capturing ? "Press A–Z to bind · Esc to cancel"
+		: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
 		: mode === "choose" ? "Pick " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "A value for " + (editing?.label ?? "").toLowerCase() + (editing ? Settings.range(editing) : "")
 		: !Settings.loaded ? "Loading settings…"
@@ -40,7 +46,64 @@ LauncherPane {
 		: "Search settings…"
 	preferredHeight: mode === "arrange" ? 380 : list.preferredHeight
 	error: Settings.lastError
-	canGoBack: mode !== "browse" || section !== ""
+	canGoBack: capturing || mode !== "browse" || section !== ""
+
+	function startCapture(e: var): void {
+		if (!e || e.readOnly)
+			return;
+		removal.reset();
+		if (capturingId === e.id) {
+			cancelCapture();
+			return;
+		}
+		Settings.clearError();
+		capturingId = e.id;
+		capturingName = e.name;
+		captureMessage = "";
+	}
+
+	function cancelCapture(): void {
+		capturingId = "";
+		capturingName = "";
+		captureMessage = "";
+	}
+
+	function handleKey(event): bool {
+		if (!capturing)
+			return false;
+		if (event.isAutoRepeat)
+			return true;
+		if (event.key === Qt.Key_Escape) {
+			cancelCapture();
+			return true;
+		}
+		if (event.key === Qt.Key_Shift || event.key === Qt.Key_Control || event.key === Qt.Key_Alt
+				|| event.key === Qt.Key_Meta || event.key === Qt.Key_Super_L || event.key === Qt.Key_Super_R
+				|| event.key === Qt.Key_CapsLock || event.key === Qt.Key_AltGr)
+			return true;
+		var letter = event.key >= Qt.Key_A && event.key <= Qt.Key_Z ? String.fromCharCode(event.key) : "";
+		var check = Settings.validateQuickAppKey(capturingName, letter);
+		if (!check.ok) {
+			captureMessage = check.message;
+			return true;
+		}
+		var targetName = capturingName;
+		cancelCapture();
+		if (!check.unchanged)
+			list.keepIndex(() => Settings.setQuickAppKey(targetName, check.key));
+		return true;
+	}
+
+	Connections {
+		target: Settings
+		function onQuickAppsDataChanged() {
+			if (!pane.capturing)
+				return;
+			var specials = Settings.quickAppsData?.specials ?? [];
+			if (!specials.some(s => s.name === pane.capturingName))
+				pane.cancelCapture();
+		}
+	}
 
 	function score(e: var): int {
 		return Search.settingScore(e, q, true);
@@ -76,7 +139,7 @@ LauncherPane {
 		var row = list.items[list.currentIndex];
 		if (delta < 0)
 			back();
-		else if (row && !row.confirm)
+		else if (row && !row.confirm && e?.kind !== "keybind")
 			list.activate();
 	}
 
@@ -97,6 +160,10 @@ LauncherPane {
 	property string returnSection: ""
 
 	function back(): bool {
+		if (capturing) {
+			cancelCapture();
+			return true;
+		}
 		if (mode !== "browse") {
 			leave();
 		} else if (Panels.returnTo && section === returnSection) {
@@ -111,8 +178,9 @@ LauncherPane {
 	}
 
 	function home(): bool {
-		if (mode === "browse" && section === "" && q === "")
+		if (!capturing && mode === "browse" && section === "" && q === "")
 			return false;
+		cancelCapture();
 		mode = "browse";
 		editing = null;
 		openSection("");
@@ -124,6 +192,7 @@ LauncherPane {
 	// settings" may have come or gone meanwhile.
 	function openSection(key: string): void {
 		var from = section;
+		cancelCapture();
 		removal.reset();
 		section = key;
 		pane.queryRequested("");
@@ -147,13 +216,20 @@ LauncherPane {
 			list.keepIndex(() => Settings.reset(current));
 	}
 
-	function removeValue(): void {
-		if (mode !== "browse" || !current?.remove)
+	function removeEntry(e: var, pointer: bool): void {
+		if (!e?.remove)
 			return;
-		if (!removal.ask(current.id, false))
+		cancelCapture();
+		if (!removal.ask(e.id, pointer))
 			return;
-		var fn = current.remove;
+		var fn = e.remove;
 		list.keepIndex(() => fn());
+	}
+
+	function removeValue(): void {
+		if (mode !== "browse" || capturing || !current?.remove)
+			return;
+		removeEntry(current, false);
 	}
 
 	Confirm {
@@ -162,6 +238,7 @@ LauncherPane {
 
 	function opened(params): void {
 		active = true;
+		cancelCapture();
 		mode = "browse";
 		editing = null;
 		section = "";
@@ -181,6 +258,7 @@ LauncherPane {
 
 	function closed(): void {
 		active = false;
+		cancelCapture();
 		mode = "browse";
 		editing = null;
 		section = "";
@@ -196,6 +274,11 @@ LauncherPane {
 			leave();
 			return;
 		}
+		if (e.kind === "keybind") {
+			startCapture(e);
+			return;
+		}
+		cancelCapture();
 		if (e.readOnly)
 			return;
 		if (e.directAdd) {
@@ -306,6 +389,7 @@ LauncherPane {
 	}
 
 	onQueryChanged: {
+		cancelCapture();
 		removal.reset();
 		if (mode === "arrange" && query !== "")
 			pane.queryRequested("");
@@ -326,7 +410,7 @@ LauncherPane {
 		anchors.fill: parent
 		visible: pane.mode !== "arrange"
 		armedId: removal.armed
-		armedText: "Delete again to remove"
+		armedText: removal.byPointer ? "Click again to remove" : "Delete again to remove"
 		onCurrentIndexChanged: removal.reset()
 
 		// Displays and audio answer later than the keypress: a new model would go back to the top.
@@ -350,37 +434,18 @@ LauncherPane {
 				var typed = liveEditing.custom ? liveEditing.custom(pane.q) : undefined;
 				var made = v => ({ label: liveEditing.customLabel ? liveEditing.customLabel(v) : String(v), value: v, swatch: liveEditing.presets || liveEditing.custom && typeof v === "string" ? v : undefined });
 				var baseChoices = Array.isArray(liveEditing.choices) ? liveEditing.choices : [];
-				var extras = Array.isArray(liveEditing.extraChoices) ? liveEditing.extraChoices : [];
-				var hasExtras = extras.length > 0 || !!liveEditing.remove;
-				var primary = baseChoices.map(c => hasExtras ? Object.assign({ heading: "Shortcut" }, c) : c);
-				var removeChoice = liveEditing.remove ? [{
-					label: "Remove " + liveEditing.label,
-					value: "__remove__",
-					lineIcon: "trash",
-					heading: "Remove",
-					confirm: "remove " + liveEditing.label.toLowerCase(),
-					isRemove: true
-				}] : [];
-				var choices = primary.concat(typed !== undefined && !baseChoices.some(c => c.value === typed) ? [made(typed)] : [], extras, removeChoice);
+				var choices = baseChoices.concat(typed !== undefined && !baseChoices.some(c => c.value === typed) ? [made(typed)] : []);
 				var ranked = Search.rank(choices, c => typed !== undefined && c.value === typed ? -1000
-					: c.matchKey && pane.q.length === 1 && c.matchKey === pane.q.toUpperCase() ? -100
 					: Search.matchScore([[String(c.label), 0]], pane.q));
 				return ranked.map(c => {
-					var active = c.active !== undefined ? !!c.active : c.value === activeVal;
+					var active = c.value === activeVal;
 					return {
 						label: String(c.label),
 						subtitle: active && c.swatch ? "Now" : "",
-						heading: pane.q !== "" ? "" : (c.heading ?? ""),
-						lineIcon: c.lineIcon ? c.lineIcon : c.swatch ? "" : active ? "check" : "",
+						lineIcon: c.swatch ? "" : active ? "check" : "",
 						swatch: c.swatch,
-						confirm: c.confirm,
 						run: () => {
-							if (c.isRemove) {
-								liveEditing.remove();
-								pane.leave();
-							} else {
-								pane.pick(c.value);
-							}
+							pane.pick(c.value);
 							return false;
 						}
 					};
@@ -395,21 +460,37 @@ LauncherPane {
 			// On a page, with nothing typed, what it has besides its settings.
 			var pages = pane.mode === "browse" && pane.section !== "" && pane.q === "" ? pane.extraRows() : [];
 			var links = pane.mode === "browse" && pane.section === "" && pane.q !== "" ? Search.rank(pane.actionLinks, l => Search.itemScore(l, pane.q)) : [];
-			return links.concat(pages, shown.map(e => ({
-				label: e.label,
-				subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
-				desc: pane.mode === "browse" ? Settings.describe(e) : "",
-				alwaysDesc: pane.mode === "browse",
-				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
-				lineIcon: e.icon,
-				armId: e.id,
-				entry: e,
-				setting: Settings.rowValue(e),
-				run: () => {
-					pane.enter(e);
-					return false;
+			return links.concat(pages, shown.map(e => {
+				var isCapturing = pane.capturing && pane.capturingId === e.id;
+				var settingVal = Settings.rowValue(e);
+				if (e.kind === "keybind") {
+					settingVal = Object.assign({}, settingVal, {
+						capturing: isCapturing,
+						captureError: isCapturing && pane.captureMessage !== "",
+						display: isCapturing ? (pane.captureMessage !== "" ? pane.captureMessage : "Press key…") : settingVal.display,
+						readOnly: !!e.readOnly,
+						removable: !!e.remove,
+						onBadgeClick: e.readOnly ? null : () => pane.startCapture(e),
+						onRemove: e.remove ? () => pane.removeEntry(e, true) : null
+					});
 				}
-			})));
+				return {
+					label: e.label,
+					subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
+					desc: isCapturing ? "Press A–Z · Esc to cancel" : (pane.mode === "browse" ? Settings.describe(e) : ""),
+					alwaysDesc: pane.mode === "browse",
+					heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
+					icon: e.appIcon ?? "",
+					lineIcon: e.icon,
+					armId: e.id,
+					entry: e,
+					setting: settingVal,
+					run: () => {
+						pane.enter(e);
+						return false;
+					}
+				};
+			}));
 		}
 
 		emptyText: !Settings.loaded ? "Loading settings…" : pane.section === "changed" && pane.q === "" ? "Nothing changed" : "Nothing matches"

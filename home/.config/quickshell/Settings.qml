@@ -42,7 +42,7 @@ Singleton {
 		{ key: "appearance", label: "Appearance", icon: "droplet", keywords: "theme look colors wallpaper", desc: "Wallpaper, accents, window borders, gaps, blur and fonts", subs: ["Wallpaper", "Colors", "Windows", "Effects", "Text", "Pointer", "Apps"] },
 		{ key: "desktop", label: "Desktop", icon: "layout-grid", keywords: "bar position quick actions clock focus record debug", desc: "Bar layout and position, quick actions, clock, weather, warm light, focus, recording and debug mode", subs: ["Bar", "Quick actions", "Clock", "Weather", "Warm light", "Focus", "Recording", "Debug"] },
 		{ key: "apps", label: "Apps", icon: "package", keywords: "default apps browser editor pdf files image video audio hidden", desc: "Default apps for links and files, and hidden launcher entries", subs: ["Default apps", "Launcher"] },
-		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps", desc: "Special workspace apps and SUPER+SHIFT shortcuts", subs: ["Configured", "Add"] },
+		{ key: "quickapps", label: "Quick Apps", icon: "zap", keywords: "special workspaces scratchpad shortcuts hotkeys apps pwa", desc: "Special workspace apps and SUPER+SHIFT shortcuts", subs: ["Configured", "Presets", "Installed apps"] },
 		{ key: "windows", label: "Windows", icon: "app-window", desc: "Tiling layout, focus behavior and resizing" },
 		{ key: "keyboard", label: "Keyboard", icon: "keyboard", desc: "Shortcuts, keyboard layout and key repeat", subs: ["", "Typing"] },
 		{ key: "mouse", label: "Mouse & touchpad", icon: "mouse", desc: "Pointer speed, acceleration, scrolling and touchpad", subs: ["Mouse", "Touchpad", "Pointer"] },
@@ -60,7 +60,10 @@ Singleton {
 			var i = subs.indexOf(e.sub);
 			return i === -1 ? subs.length : i;
 		};
-		return entries.filter(e => e.section === key).map((e, i) => ({ e: e, i: i }))
+		var base = entries.filter(e => e.section === key);
+		if (key === "quickapps")
+			base = base.concat(installedQuickAppEntries);
+		return base.map((e, i) => ({ e: e, i: i }))
 			.sort((a, b) => rank(a.e) - rank(b.e) || a.i - b.i).map(x => x.e);
 	}
 
@@ -567,10 +570,14 @@ Singleton {
 		}
 	}))
 
-	property var quickAppsData: ({ specials: [], available: [], freeKeys: [] })
+	property var quickAppsData: ({ specials: [], available: [], freeKeys: [], reserved: [] })
 
 	function refreshQuickApps(): void {
 		quickAppsDump.run([Commands.bin + "apply-apps", "--dump"]);
+	}
+
+	function validateQuickAppKey(name: string, rawKey: string): var {
+		return M.validateQuickAppKey(root.quickAppsData, name, rawKey);
 	}
 
 	function setQuickAppKey(name: string, key: string): void {
@@ -578,21 +585,15 @@ Singleton {
 		quickAppsApply.run([Commands.bin + "apply-apps", "--set-key", name, key], { key: "key:" + name });
 	}
 
-	function setQuickAppApp(name: string, appName: string): void {
-		var cur = (root.quickAppsData.specials ?? []).find(s => s.name === name);
-		if (cur && cur.app === appName)
-			return;
-		root.quickAppsData = Object.assign({}, root.quickAppsData, {
-			specials: (root.quickAppsData.specials ?? []).map(s => s.name === name ? Object.assign({}, s, { app: appName }) : s)
-		});
-		quickAppsApply.run([Commands.bin + "apply-apps", "--set-app", name, appName], { key: "app:" + name });
-	}
-
 	function addQuickApp(catId: string, appName: string): void {
 		var argv = [Commands.bin + "apply-apps", "--add-special", catId];
 		if (appName)
 			argv.push("--app", appName);
 		quickAppsApply.run(argv, { key: "add:" + catId });
+	}
+
+	function addDesktopQuickApp(desktopId: string): void {
+		quickAppsApply.run([Commands.bin + "apply-apps", "--add-desktop", desktopId], { key: "add-desktop:" + desktopId });
 	}
 
 	function removeQuickApp(name: string): void {
@@ -603,13 +604,14 @@ Singleton {
 	readonly property var quickAppEntries: {
 		var specials = quickAppsData.specials ?? [];
 		var available = quickAppsData.available ?? [];
-		var freeKeys = quickAppsData.freeKeys ?? [];
 		var configured = specials.map(s => {
-			var keys = s.fixed ? [] : M.quickAppKeys(s.key, freeKeys);
-			var keyChoices = keys.map(k => ({ label: "SUPER+SHIFT+" + k, value: k, matchKey: k }));
-			var appChoices = !s.fixed && Array.isArray(s.apps) && s.apps.length > 1
-				? s.apps.map(a => ({ label: a, value: "app:" + a, active: a === s.app, heading: "App" }))
-				: [];
+			var resolvedIcon = (s.desktop ? DesktopEntries.byId(s.desktop)?.icon : "") || s.appIcon || "";
+			var appIcon = resolvedIcon !== "web-browser" ? resolvedIcon : "";
+			var appHint = s.app && s.app !== s.title ? s.app : "";
+			var descParts = [];
+			if (appHint)
+				descParts.push(appHint);
+			descParts.push(s.fixed ? "fixed" : "Enter to rebind");
 			return {
 				id: "quickapp:" + s.name,
 				source: "quickapp",
@@ -618,24 +620,16 @@ Singleton {
 				sub: "Configured",
 				group: "Quick Apps › Configured",
 				label: s.title,
-				desc: s.fixed ? s.app + " · fixed" : s.app + " · Delete to remove",
+				desc: descParts.join(" · "),
 				keywords: "quick app special workspace shortcut " + s.name + " " + s.app.toLowerCase() + " " + s.key.toLowerCase(),
 				icon: s.icon || "app-window",
-				kind: "enum",
-				stepless: !!s.fixed,
+				appIcon: appIcon,
+				kind: "keybind",
+				stepless: true,
 				readOnly: !!s.fixed,
 				value: s.key,
-				valueText: s.fixed ? "SUPER+SHIFT+" + s.key : undefined,
-				choices: s.fixed ? null : keyChoices,
-				extraChoices: appChoices,
 				remove: s.fixed ? null : () => root.removeQuickApp(s.name),
-				apply: v => {
-					var val = String(v);
-					if (val.startsWith("app:"))
-						root.setQuickAppApp(s.name, val.slice(4));
-					else
-						root.setQuickAppKey(s.name, val);
-				}
+				apply: v => root.setQuickAppKey(s.name, String(v))
 			};
 		});
 		var addable = available.map(c => {
@@ -646,9 +640,9 @@ Singleton {
 				source: "quickapp",
 				name: "add " + c.id,
 				section: "quickapps",
-				sub: "Add",
-				group: "Quick Apps › Add",
-				label: "Add " + c.title,
+				sub: "Presets",
+				group: "Quick Apps › Presets",
+				label: c.title,
 				desc: apps.join(", ") + (c.key ? " · SUPER+SHIFT+" + c.key : ""),
 				keywords: "add quick app special workspace preset catalog " + c.id + " " + apps.join(" ").toLowerCase(),
 				icon: c.icon || "app-window",
@@ -663,6 +657,39 @@ Singleton {
 			};
 		});
 		return configured.concat(addable);
+	}
+
+	// Exposed only inside Settings › Quick Apps so global launcher/settings search stays uncluttered.
+	readonly property var installedQuickAppEntries: {
+		var specials = quickAppsData.specials ?? [];
+		var configuredDesktops = new Set(specials.map(s => s.desktop).filter(d => d));
+		return (DesktopEntries.applications.values ?? [])
+			.filter(e => e && e.id && !configuredDesktops.has(e.id) && !Prefs.specialByDesktop(e.id) && !Prefs.hiddenAppIds.includes(e.id))
+			.map(e => {
+				var label = e.name || e.id;
+				var subDesc = e.genericName && e.genericName !== label ? e.genericName : "";
+				return {
+					id: "quickapp:desktop:" + e.id,
+					source: "quickapp",
+					name: "add " + label + " " + e.id,
+					section: "quickapps",
+					sub: "Installed apps",
+					group: "Quick Apps › Installed apps",
+					label: label,
+					desc: subDesc,
+					keywords: [e.id, (e.keywords || []).join(" "), e.comment || ""].join(" ").toLowerCase(),
+					icon: "app-window",
+					appIcon: e.icon || "",
+					kind: "enum",
+					stepless: true,
+					value: "",
+					valueText: "Add",
+					directAdd: true,
+					directValue: e.id,
+					apply: v => root.addDesktopQuickApp(String(v))
+				};
+			})
+			.sort((a, b) => a.label.localeCompare(b.label));
 	}
 
 	property bool powerProfilesAvailable: false
@@ -817,7 +844,7 @@ Singleton {
 	function rowValue(e: var): var {
 		return {
 			kind: e.kind, value: e.value, min: e.min, max: e.max, step: e.step, stepless: !!e.stepless,
-			slider: !!e.slider, choices: e.slider ? e.choices : null,
+			slider: !!e.slider, choices: e.slider ? e.choices : null, readOnly: !!e.readOnly,
 			changed: changed(e), swatch: M.swatch(e), display: M.display(e),
 			stepBy: delta => {
 				var next = M.stepped(e, delta);

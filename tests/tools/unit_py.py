@@ -716,10 +716,13 @@ class TestApplyApps(unittest.TestCase):
             else:
                 os.environ["XDG_DATA_HOME"] = old_data
 
-    def run_apply_apps(self, *args: str) -> subprocess.CompletedProcess[str]:
+    def run_apply_apps(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        run_env = {**os.environ, "XDG_CONFIG_HOME": str(self.cfg)}
+        if env:
+            run_env.update(env)
         return subprocess.run(
             [sys.executable, str(BIN_DIR / "apply-apps"), *args],
-            env={**os.environ, "XDG_CONFIG_HOME": str(self.cfg)},
+            env=run_env,
             capture_output=True,
             text=True,
         )
@@ -846,6 +849,89 @@ class TestApplyApps(unittest.TestCase):
         tasks_entry = next(s for s in parsed["special"] if s["name"] == "tasks")
         self.assertNotEqual(tasks_entry["key"], "T")
         self.assertRegex(tasks_entry["key"], r"^[A-Z]$")
+
+    def test_add_desktop_reads_pwa_and_native_entries_validates_keys_and_falls_back(self):
+        data_dir = self.tmp / "xdg-data"
+        apps_dir = data_dir / "applications"
+        apps_dir.mkdir(parents=True)
+        # Browser-installed PWA with StartupWMClass, Icon, and %U field code.
+        (apps_dir / "ardia-linear-pwa.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Linear\n"
+            "Exec=/usr/bin/ardia --profile-directory=Default --app-id=abc.123 %U\n"
+            "Icon=chrome-abc123-Default\n"
+            "StartupWMClass=crx_abc.123\n",
+            encoding="utf-8",
+        )
+        # Native desktop app without StartupWMClass (falls back to desktop basename).
+        (apps_dir / "org.example.Notes.desktop").write_text(
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Quick Pad\n"
+            "Exec=/usr/bin/quick-pad %F\n"
+            "Icon=quick-pad\n",
+            encoding="utf-8",
+        )
+        self.apps.save(
+            {
+                "browser": "ardia",
+                "special": [
+                    {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com"},
+                ],
+            }
+        )
+        env = {"XDG_DATA_HOME": str(data_dir), "XDG_DATA_DIRS": str(self.tmp / "empty-sys")}
+
+        # Duplicate / reserved explicit key is rejected without mutating apps.toml.
+        orig_toml = (self.cfg / "apps/apps.toml").read_text(encoding="utf-8")
+        for bad_key in ("C", "B", "1"):
+            r_bad = self.run_apply_apps("--no-reload", "--add-desktop", "ardia-linear-pwa", "--key", bad_key, env=env)
+            self.assertNotEqual(r_bad.returncode, 0)
+            self.assertEqual((self.cfg / "apps/apps.toml").read_text(encoding="utf-8"), orig_toml)
+
+        # Linear's initial 'L' is reserved, so it falls back to the next free letter in its name ('I').
+        r_pwa = self.run_apply_apps("--no-reload", "--add-desktop", "ardia-linear-pwa", env=env)
+        self.assertEqual(r_pwa.returncode, 0, r_pwa.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            parsed = tomllib.load(f)
+        pwa = next(s for s in parsed["special"] if s.get("desktop") == "ardia-linear-pwa")
+        self.assertEqual(pwa["name"], "linear")
+        self.assertEqual(pwa["title"], "Linear")
+        self.assertEqual(pwa["app"], "Linear")
+        self.assertEqual(pwa["key"], "I")
+        self.assertEqual(pwa["exec"], "/usr/bin/ardia --profile-directory=Default --app-id=abc.123")
+        self.assertEqual(pwa["class"], r"crx_abc\.123")
+        self.assertEqual(pwa["app_icon"], "chrome-abc123-Default")
+
+        # Duplicate desktop ID is rejected.
+        r_dup = self.run_apply_apps("--no-reload", "--add-desktop", "ardia-linear-pwa.desktop", env=env)
+        self.assertNotEqual(r_dup.returncode, 0)
+
+        # Native app with explicit --key and fallback class (escaped desktop basename).
+        r_native = self.run_apply_apps("--no-reload", "--add-desktop", "org.example.Notes.desktop", "--key", "p", env=env)
+        self.assertEqual(r_native.returncode, 0, r_native.stderr)
+        apps_json = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
+        by_name = {s["name"]: s for s in apps_json["specials"]}
+        self.assertEqual(by_name["quick-pad"]["key"], "P")
+        self.assertEqual(by_name["quick-pad"]["desktop"], "org.example.Notes")
+        self.assertEqual(by_name["quick-pad"]["appIcon"], "quick-pad")
+        apps_lua = (self.cfg / "apps/apps.lua").read_text(encoding="utf-8")
+        self.assertIn(r'class = "org\\.example\\.Notes"', apps_lua)
+        if shutil.which("luac"):
+            self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True).returncode, 0)
+
+        # --dump exposes desktop and appIcon for added apps.
+        r_dump = self.run_apply_apps("--dump", env=env)
+        self.assertEqual(r_dump.returncode, 0, r_dump.stderr)
+        dump = json.loads(r_dump.stdout)
+        dump_pwa = next(s for s in dump["specials"] if s["name"] == "linear")
+        self.assertEqual(dump_pwa["desktop"], "ardia-linear-pwa")
+        self.assertEqual(dump_pwa["appIcon"], "chrome-abc123-Default")
+
+        # Unknown desktop ID and --key without --add-special/--add-desktop fail cleanly.
+        self.assertNotEqual(self.run_apply_apps("--no-reload", "--add-desktop", "no-such-app", env=env).returncode, 0)
+        self.assertNotEqual(self.run_apply_apps("--no-reload", "--key", "Z", env=env).returncode, 0)
 
 
 class TestBtAgent(unittest.TestCase):

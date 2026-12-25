@@ -157,6 +157,8 @@ function hyprColorInput(reported) {
 function display(e) {
 	if (e.valueText !== undefined)
 		return e.valueText;
+	if (e.kind === "keybind")
+		return e.value ? "SUPER+SHIFT+" + String(e.value).toUpperCase() : "";
 	if (e.kind === "bool")
 		return e.value ? "On" : "Off";
 	if (e.kind === "enum")
@@ -412,12 +414,25 @@ function nextPowerProfile(current, order) {
 
 // --- Quick Apps (special workspaces) -----------------------------------------
 
-function quickAppKeys(currentKey, freeKeys) {
-	var cur = String(currentKey || "").toUpperCase();
-	var keys = Array.isArray(freeKeys) ? freeKeys.slice() : [];
-	if (cur && !keys.includes(cur))
-		keys.push(cur);
-	return keys.sort();
+function validateQuickAppKey(data, name, rawKey) {
+	var norm = String(rawKey || "").trim().toUpperCase();
+	if (!/^[A-Z]$/.test(norm))
+		return { ok: false, key: "", reason: "invalid", message: "Press A–Z" };
+	var specials = Array.isArray(data?.specials) ? data.specials : [];
+	var current = specials.find(s => s.name === name);
+	if (current?.fixed)
+		return { ok: false, key: norm, reason: "fixed", message: "Fixed shortcut" };
+	if (current && String(current.key || "").toUpperCase() === norm)
+		return { ok: true, key: norm, unchanged: true, message: "" };
+	var owner = specials.find(s => s.name !== name && String(s.key || "").toUpperCase() === norm);
+	if (owner) {
+		var label = owner.title || owner.name;
+		return { ok: false, key: norm, reason: "used", owner: label, message: "Used by " + label };
+	}
+	var reserved = Array.isArray(data?.reserved) ? data.reserved.map(k => String(k).toUpperCase()) : [];
+	if (reserved.includes(norm))
+		return { ok: false, key: norm, reason: "reserved", message: "Reserved" };
+	return { ok: true, key: norm, unchanged: false, message: "" };
 }
 
 function quickAppWithKey(data, name, nextKey) {
