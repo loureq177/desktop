@@ -133,7 +133,6 @@ def apply_gtk(cfg):
 def ardia_theme_payload(values):
     return {
         "dark": {
-            "surface": values["bg_main"],
             "panel": values["bg_main"],
             "popoverFill": values["bg_card"],
             "popoverTint": values["bg_card"],
@@ -143,14 +142,12 @@ def ardia_theme_payload(values):
             "tooltipRing": values["border"],
             "tooltipText": values["text_main"],
             "toastFill": values["bg_card"],
-            "ink": values["text_main"],
             "textPrimary": values["text_main"],
             "textTab": values["text_main"],
             "textSecondary": values["text_dim"],
             "textTertiary": values["text_muted"],
             "iconDisabled": values["text_muted"],
             "placeholder": values["text_muted"],
-            "border": values["border"],
             "divider": values["border"],
             "panelBorder": values["border"],
             "chipBorder": values["border"],
@@ -208,7 +205,7 @@ def _sync_ardia_config(values):
         atomic_write(config_path, json.dumps(config, indent=2) + "\n")
 
 
-def _sync_ardia_profiles(ardia_bin, accent_color):
+def _sync_ardia_profiles(ardia_bin, theme_color):
     try:
         listed = subprocess.run(
             [ardia_bin, "call", "profiles.list", "--json", "--timeout", str(ARDIA_RPC_TIMEOUT_S)],
@@ -232,7 +229,7 @@ def _sync_ardia_profiles(ardia_bin, accent_color):
         profile_id = profile.get("id") if isinstance(profile, dict) else None
         if not isinstance(profile_id, str) or not profile_id:
             continue
-        params = json.dumps({"profile": profile_id, "theme": accent_color})
+        params = json.dumps({"profile": profile_id, "theme": theme_color})
         try:
             res = subprocess.run(
                 [ardia_bin, "call", "profiles.setLook", "--timeout", str(ARDIA_RPC_TIMEOUT_S), "--params", params],
@@ -247,14 +244,14 @@ def _sync_ardia_profiles(ardia_bin, accent_color):
     return updated
 
 
-# Sync Ardia's dotfiles theme (watched live and read at launch) plus running profile tints.
+# Sync Ardia's dotfiles theme (watched live and read at launch) plus running profile backgrounds.
 # Gated on `ardia` being installed so machines without Ardia are untouched.
 def apply_ardia(values):
     ardia_bin = shutil.which("ardia")
     if not ardia_bin:
         return False
     _sync_ardia_config(values)
-    _sync_ardia_profiles(ardia_bin, values["accent_blue"])
+    _sync_ardia_profiles(ardia_bin, values["bg_main"])
     return True
 
 

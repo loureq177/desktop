@@ -569,10 +569,13 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         self.assertEqual(r.returncode, 0, r.stderr)
 
         theme = json.loads((ardia_cfg_dir / "themes" / "hal.json").read_text(encoding="utf-8"))
-        self.assertEqual(theme["dark"]["surface"], "#282828")
+        for invalid_role in ("surface", "ink", "border"):
+            self.assertNotIn(invalid_role, theme["dark"])
+        self.assertEqual(theme["dark"]["panel"], "#282828")
         self.assertEqual(theme["dark"]["popoverFill"], "#3c3836")
         self.assertEqual(theme["dark"]["accent"], "#83a598")
-        self.assertEqual(theme["dark"]["ink"], "#ebdbb2")
+        self.assertEqual(theme["dark"]["textPrimary"], "#ebdbb2")
+        self.assertEqual(theme["dark"]["panelBorder"], "#665c54")
         self.assertEqual(theme["dark"]["destructive"], "#fb4934")
 
         cfg = json.loads((ardia_cfg_dir / "config.json").read_text(encoding="utf-8"))
@@ -583,7 +586,7 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         look_params = [json.loads(c[c.index("--params") + 1]) for c in calls[1:] if c[:2] == ["call", "profiles.setLook"]]
         self.assertEqual(
             look_params,
-            [{"profile": "default", "theme": "#83a598"}, {"profile": "work", "theme": "#83a598"}],
+            [{"profile": "default", "theme": "#282828"}, {"profile": "work", "theme": "#282828"}],
         )
 
     def test_ardia_preview_and_restore_sync_and_respect_no_reload(self):
@@ -620,7 +623,7 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         self.assertEqual(r_bad.returncode, 0, r_bad.stderr)
         self.assertEqual((ardia_cfg_dir / "config.json").read_text(encoding="utf-8"), "{broken json")
         theme = json.loads((ardia_cfg_dir / "themes" / "hal.json").read_text(encoding="utf-8"))
-        self.assertEqual(theme["dark"]["surface"], "#1e1e2e")
+        self.assertEqual(theme["dark"]["panel"], "#1e1e2e")
 
 
 class TestApplyApps(unittest.TestCase):
