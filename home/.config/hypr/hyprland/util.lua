@@ -136,6 +136,30 @@ function M.focus_app(app_class, title_hint)
 	hl.dispatch(hl.dsp.focus({ window = "class:^(?i)" .. escaped .. "$" }))
 end
 
+-- Focuses a mapped window owned by `pid`, preferring non-special workspaces and `title_hint`.
+function M.focus_pid(pid, title_hint)
+	local target = tostring(pid or ""):match("^%d+$")
+	if target == nil then
+		return
+	end
+	local hint = type(title_hint) == "string" and title_hint:lower() or ""
+	local best, best_rank, best_age = nil, -1, math.huge
+	for _, w in ipairs(hl.get_windows({ mapped = true }) or {}) do
+		if tostring(w.pid or "") == target then
+			local special = w.workspace ~= nil and w.workspace.special
+			local title_hit = hint ~= "" and type(w.title) == "string" and w.title:lower():find(hint, 1, true) ~= nil
+			local rank = (special and 0 or 2) + (title_hit and 1 or 0)
+			local age = type(w.focus_history_id) == "number" and w.focus_history_id or math.huge
+			if rank > best_rank or (rank == best_rank and age < best_age) then
+				best, best_rank, best_age = w, rank, age
+			end
+		end
+	end
+	if best ~= nil and type(best.address) == "string" and best.address ~= "" then
+		M.focus_when_free(best.address)
+	end
+end
+
 -- Closes every window on special workspace `name`, removing it.
 function M.close_special(name)
 	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name })) do

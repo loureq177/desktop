@@ -96,6 +96,11 @@ Singleton {
 		dispatch("function() require(\"hyprland.util\").focus_app(" + quote(appClass) + ", " + quote(titleHint || "") + ") end");
 	}
 
+	// The window owned by `pid`, preferring one whose title matches `titleHint`.
+	function focusPid(pid: string, titleHint): void {
+		dispatch("function() require(\"hyprland.util\").focus_pid(" + quote(pid) + ", " + quote(titleHint || "") + ") end");
+	}
+
 	// Moving the cursor to where it already is hands the pointer to whatever lies under it.
 	// follow_mouse 2 for that moment: the keyboard stays, a pointer at rest has chosen nothing.
 	function refreshPointer(): void {
