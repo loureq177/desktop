@@ -17,10 +17,10 @@ LauncherPane {
 	placeholder: "Search…"
 	// Whole rows of tiles, as many as the launcher has room for: none cut at the bottom.
 	preferredHeight: q === "" ? Math.min(list.preferredHeight, tileRoom.rows * list.tileHeight) : list.preferredHeight
-	// What a command picked still needs typed ("/timer "): its hint after the text.
+	// What a command accepts after its name ("/timer ", "focus "): its hint after the text.
 	hint: {
 		var typed = pane.q.toLowerCase().replace(/^\//, "");
-		var c = Commands.all.find(c => c.query && c.query.trim().replace(/^\//, "") === typed);
+		var c = Commands.all.find(c => c.hint && (c.query ? c.query.trim().replace(/^\//, "") : c.name.toLowerCase()) === typed);
 		return c?.hint ?? "";
 	}
 
@@ -325,18 +325,27 @@ LauncherPane {
 	readonly property var rows: {
 		if (!pane.visible)
 			return [];
-		var secs = Search.timerSeconds(pane.q);
-		var timer = secs > 0 ? [{
-			label: "Timer " + Search.spokenDuration(secs),
+		var timerSecs = Search.timerSeconds(pane.q);
+		var timer = timerSecs > 0 ? [{
+			label: "Timer " + Search.spokenDuration(timerSecs),
 			subtitle: Modes.timerLeft > 0 ? "Replaces the " + Modes.timerText(Modes.timerLeft) + " left" : "",
 			lineIcon: "timer",
 			accent: true,
-			run: () => Commands.script("timer " + secs + "s")
+			run: () => Commands.script("timer " + timerSecs + "s")
 		}] : [];
+		var focusSecs = Search.focusSeconds(pane.q);
+		var focus = focusSecs > 0 ? [{
+			label: "Focus for " + Search.spokenDuration(focusSecs),
+			subtitle: Modes.focusLeft > 0 ? "Replaces the " + Modes.timerText(Modes.focusLeft) + " left" : "",
+			lineIcon: "bell-off",
+			accent: true,
+			run: () => Modes.focusFor(focusSecs / 60, 0)
+		}] : [];
+		var synthetic = timer.concat(focus);
 		if (pane.q === "/")
 			return pane.commands.map(c => Object.assign({ heading: c.group }, c));
 		if (pane.commandsOnly)
-			return timer.concat(Search.rank(pane.commands, it => Search.itemScore(it, pane.q.substring(1).trim())));
+			return synthetic.concat(Search.rank(pane.commands, it => Search.itemScore(it, pane.q.substring(1).trim())));
 		var calc = Search.calculate(pane.q);
 		var byName = (a, b) => a.label.localeCompare(b.label);
 		// With nothing typed, all apps in a fixed alphabetical grid.
@@ -372,7 +381,7 @@ LauncherPane {
 		groups.sort((a, b) => a.score - b.score || a.order - b.order);
 		var titled = groups.length > 1 || files.items.length > 0;
 		var matches = [].concat(...groups.map(g => g.rows.map(r => Object.assign({}, r, { heading: titled ? g.heading : "" }))));
-		return timer.concat(calc === null ? [] : [{
+		return synthetic.concat(calc === null ? [] : [{
 			label: "= " + calc,
 			lineIcon: "calculator",
 			accent: true,
