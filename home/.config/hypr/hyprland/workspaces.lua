@@ -185,6 +185,26 @@ function M.create(env)
 		})
 	end
 
+	local function planned_size(m, saved)
+		local out = monitor_output(m)
+		local spec = machine_spec(out)
+		local chosen = saved and saved[out] or {}
+		local mode = chosen.mode or spec.mode
+		local mw, mh = m.width, m.height
+		if type(mode) == "string" then
+			local pw, ph = mode:match("^(%d+)x(%d+)")
+			if pw ~= nil and ph ~= nil then
+				mw, mh = tonumber(pw), tonumber(ph)
+			end
+		end
+		return util.logical_size({
+			width = mw,
+			height = mh,
+			scale = chosen.scale or spec.scale or m.scale or 1,
+			transform = chosen.transform or spec.transform or m.transform or 0,
+		})
+	end
+
 	function S.init_rules()
 		local saved_at_start = load_displays()
 		local active_monitors, active_outputs = {}, {}
@@ -200,7 +220,7 @@ function M.create(env)
 			for _, m in ipairs(active_monitors) do
 				local x, y = parse_pos(layout[monitor_output(m)])
 				if x ~= nil and y ~= nil then
-					local w, h = util.logical_size(m)
+					local w, h = planned_size(m, saved_at_start)
 					table.insert(rects, { x = x, y = y, w = w, h = h })
 				end
 			end
@@ -659,7 +679,7 @@ function M.create(env)
 
 	-- Checks whether placing `target_mon` at `pos` alongside `peers` (using each peer's planned
 	-- `planned[output]` position when moving together, else live x/y) has zero overlaps and zero gaps.
-	local function layout_valid(target_mon, pos, peers, planned)
+	local function layout_valid(target_mon, pos, peers, planned, saved)
 		if target_mon == nil then
 			return true
 		end
@@ -667,7 +687,7 @@ function M.create(env)
 		if tx == nil then
 			return true
 		end
-		local tw, th = util.logical_size(target_mon)
+		local tw, th = planned_size(target_mon, saved)
 		local rects = { { x = tx, y = ty, w = tw, h = th } }
 		for _, m in ipairs(peers) do
 			if m.name ~= target_mon.name and m.name ~= "FALLBACK" and m.enabled ~= false then
@@ -676,7 +696,7 @@ function M.create(env)
 				local mx = px ~= nil and px or m.x
 				local my = py ~= nil and py or m.y
 				if mx ~= nil and my ~= nil and mx > -10000 then
-					local mw, mh = util.logical_size(m)
+					local mw, mh = planned_size(m, saved)
 					table.insert(rects, { x = mx, y = my, w = mw, h = mh })
 				end
 			end
@@ -717,10 +737,10 @@ function M.create(env)
 		else
 			local saved_pos = layout[b_out] or layout[b.output]
 			local default_pos = panel_position()
-			if saved_pos ~= nil and layout_valid(p, saved_pos, others, layout) then
+			if saved_pos ~= nil and layout_valid(p, saved_pos, others, layout, saved) then
 				position = saved_pos
 				apply_layout_peers = true
-			elseif layout_valid(p, default_pos, others, nil) then
+			elseif layout_valid(p, default_pos, others, nil, saved) then
 				position = default_pos
 			else
 				position = "auto"

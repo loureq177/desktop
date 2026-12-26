@@ -791,6 +791,30 @@ do
 		die(string.format("matching keyed layout not applied: panel=%s desk_a=%s", tostring(pos_by_out[panel]), tostring(pos_by_out[desk_a])))
 	end
 
+	-- B2: init_rules validates saved layouts using planned (saved) scale instead of pre-rule scale=1.0.
+	local ext_l = { id = 1, name = "DP-8", description = "Desk L", x = 0, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local ext_r = { id = 2, name = "DP-7", description = "Desk R", x = 1920, y = 0, width = 1920, height = 1080, scale = 1, transform = 0, enabled = true }
+	local fake_sc = make_fake_hl({ monitors = { ext_l, ext_r }, workspaces = {} })
+	local eng_sc = ws_mod.create({
+		hl = fake_sc.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return {
+				["desc:Desk L"] = { scale = 0.9 },
+				["desc:Desk R"] = { scale = 0.9 },
+				["layout:desc:Desk L|desc:Desk R"] = { ["desc:Desk L"] = "0x0", ["desc:Desk R"] = "2133x0" },
+			}
+		end,
+	})
+	eng_sc.init_rules()
+	local sc_pos = {}
+	for _, r in ipairs(fake_sc.monitor_rules) do
+		sc_pos[r.output] = r.position
+	end
+	if sc_pos["desc:Desk L"] ~= "0x0" or sc_pos["desc:Desk R"] ~= "2133x0" then
+		die(string.format("init_rules dropped scaled layout: L=%s R=%s", tostring(sc_pos["desc:Desk L"]), tostring(sc_pos["desc:Desk R"])))
+	end
+
 	-- C: Hard overlap guard rejects even a matching layout if it overlaps a peer monitor.
 	local fake_ov = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
 	local eng_ov = ws_mod.create({
