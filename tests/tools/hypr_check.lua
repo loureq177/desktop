@@ -791,6 +791,24 @@ do
 		die(string.format("matching keyed layout not applied: panel=%s desk_a=%s", tostring(pos_by_out[panel]), tostring(pos_by_out[desk_a])))
 	end
 
+	-- B2: Disabled monitor in displays.lua gets disabled=true rule and is excluded from layout validation.
+	local fake_dis = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
+	local eng_dis = ws_mod.create({
+		hl = fake_dis.hl,
+		machine = machine_cfg,
+		load_displays = function()
+			return { [desk_b1] = { disabled = true } }
+		end,
+	})
+	eng_dis.init_rules()
+	local dis_rule = nil
+	for _, r in ipairs(fake_dis.monitor_rules) do
+		if r.output == desk_b1 then dis_rule = r end
+	end
+	if dis_rule == nil or dis_rule.disabled ~= true then
+		die("init_rules did not emit disabled=true for disabled monitor in displays.lua")
+	end
+
 	-- C: Hard overlap guard rejects even a matching layout if it overlaps a peer monitor.
 	local fake_ov = make_fake_hl({ monitors = { edp, dp6 }, workspaces = {} })
 	local eng_ov = ws_mod.create({

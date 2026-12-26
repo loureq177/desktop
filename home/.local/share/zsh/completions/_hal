@@ -228,8 +228,9 @@ _hal() {
       ;;
     monitor)
       case ${#pos} in
-        1) local -a a=('list:List monitors & layout' 'layout:Check layout validity' 'dpms:Toggle monitor power' 'reload:Reload Hyprland'); _describe 'action' a ;;
-        2) [[ "$sub" == "dpms" ]] && compadd on off ;;
+        1) local -a a=('list:List monitors & layout' 'layout:Check layout validity' 'dpms:Toggle monitor power' 'disable:Disable a monitor' 'enable:Re-enable a disabled monitor' 'reload:Reload Hyprland'); _describe 'action' a ;;
+        2) [[ "$sub" == "dpms" ]] && compadd on off
+           [[ "$sub" == "disable" || "$sub" == "enable" ]] && _hal_dyn monitors 'monitor' ;;
         3) [[ "$sub" == "dpms" ]] && _hal_dyn monitors 'monitor' ;;
       esac
       ;;
