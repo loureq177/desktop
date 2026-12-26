@@ -610,6 +610,27 @@ test("AudioModel hard-ignores non-playback nodes, system/event roles, and loopba
 	assert.equal(AudioModel.isHardIgnored(mkStream(10, "AppA", { "application.name": "AppA", "application.process.binary": "appa" })), false);
 });
 
+test("AudioModel.isTrackablePlaybackStream uses only immutable registry fields (never reads bound properties)", () => {
+	const guarded = { id: 109, name: "terminal-bell", audio: {}, isStream: true, isSink: true };
+	Object.defineProperty(guarded, "properties", {
+		get() {
+			throw new Error("isTrackablePlaybackStream must not read bound node.properties");
+		},
+	});
+	assert.equal(AudioModel.isTrackablePlaybackStream(guarded), true);
+	assert.equal(AudioModel.isTrackablePlaybackStream(null), false);
+	assert.equal(AudioModel.isTrackablePlaybackStream({ id: 1, name: "sink", audio: {}, isStream: false, isSink: true }), false);
+	assert.equal(AudioModel.isTrackablePlaybackStream({ id: 2, name: "mic", audio: {}, isStream: true, isSink: false }), false);
+	assert.equal(AudioModel.isTrackablePlaybackStream(mkStream(7, "pw-play", {})), false);
+	assert.equal(AudioModel.isTrackablePlaybackStream(mkStream(8, "quickshell-peak", {})), false);
+	assert.equal(AudioModel.isTrackablePlaybackStream(mkStream(9, "obs-loopback", {})), false);
+	// A bell/notification stream whose node.name is generic remains trackable even after bound
+	// properties classify it as hard-ignored, avoiding bind/unbind oscillation.
+	const bellBound = mkStream(109, "terminal", { "media.role": "event", "media.name": "Bell" });
+	assert.equal(AudioModel.isTrackablePlaybackStream(bellBound), true);
+	assert.equal(AudioModel.isHardIgnored(bellBound), true);
+});
+
 test("AudioModel rejects unlabeled transient app chimes while admitting media roles, MPRIS, calls, and qualified streams", () => {
 	const appChime = mkStream(69, "AppA", {
 		"application.name": "AppA",
