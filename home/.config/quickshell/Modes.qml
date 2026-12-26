@@ -363,10 +363,14 @@ Singleton {
 	}
 
 	// Shared 1 Hz clock: ticks Focus countdown and triggers scheduled night-light ramps.
+	property bool nightLightQueried: false
+
 	Connections {
 		target: Panels
 		function onNowChanged() {
 			root.tickFocus();
+			if (!root.nightLightQueried)
+				return;
 			var now = Panels.now;
 			var sec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
 			var dayPrefix = now.getFullYear() + "-" + now.getMonth() + "-" + now.getDate() + ":";
@@ -419,14 +423,16 @@ Singleton {
 		if (!reloadPending || nightLight || nightLightRamp.running)
 			return;
 		reloadPending = false;
-		Quickshell.execDetached(["systemctl", "--user", "try-restart", "hyprsunset.service"]);
+		nightLightApply.run(["systemctl", "--user", "try-restart", "hyprsunset.service"]);
 	}
 
 	Process {
 		id: nightLightQuery
 		command: ["hyprctl", "hyprsunset", "temperature"]
+		onExited: root.nightLightQueried = true
 		stdout: StdioCollector {
 			onStreamFinished: {
+				root.nightLightQueried = true;
 				if (nightLightRamp.running)
 					return;
 				var k = parseInt(this.text);
