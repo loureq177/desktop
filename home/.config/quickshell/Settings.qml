@@ -148,8 +148,8 @@ Singleton {
 	readonly property var accentPresets: uiChoices.accents ?? []
 
 	function refresh(): void {
-		if (!describe.running && hyprOptions.length === 0)
-			describe.running = true;
+		if (!hyprDescribe.running && hyprOptions.length === 0)
+			hyprDescribe.running = true;
 		Hyprland.refreshMonitors();
 		refreshUi(Object.keys(root.uiChoices).length === 0);
 		Theme.refreshWallpapers();
@@ -209,7 +209,10 @@ Singleton {
 			presets: !!meta.presets,
 			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : "app-window"),
 			isChanged: () => v.before !== undefined && v.before !== null,
-			reset: () => uiApply.run([Commands.libexec + "apply-ui", "--reset=" + name], { key: name }),
+			reset: () => {
+				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name && x.before !== undefined ? Object.assign({}, x, { value: x.before, before: undefined }) : x);
+				uiApply.run([Commands.libexec + "apply-ui", "--reset=" + name], { key: name });
+			},
 			apply: val => {
 				if (name === "spacing.edge_gaps" && val) {
 					var curGap = root.uiValues.find(x => x.section === "spacing" && x.key === "gaps_out");
@@ -306,6 +309,7 @@ Singleton {
 	}
 
 	function resetArrangement(outputs: var): void {
+		root.displayGen++;
 		var lkey = outputs.length > 1 ? M.layoutKey(outputs) : "";
 		var kept = Object.assign({}, root.savedDisplays);
 		if (lkey !== "")
@@ -326,6 +330,7 @@ Singleton {
 	}
 
 	function resetDisplayFields(output: string, fields: var): void {
+		root.displayGen++;
 		var outputs = output ? [output] : Object.keys(root.savedDisplays)
 			.filter(k => !M.isLayoutKey(k) && fields.some(f => root.savedDisplays[k][f] !== undefined));
 		var kept = Object.assign({}, root.savedDisplays);
@@ -855,6 +860,7 @@ Singleton {
 	function resetAll(): void {
 		root.lastError = "";
 		if (Object.keys(root.saved).length > 0) {
+			root.hyprGen++;
 			root.saved = {};
 			reloadWhenSaved = true;
 			write();
@@ -870,6 +876,7 @@ Singleton {
 		}
 		var outputs = Object.keys(outputSet);
 		if (outputs.length > 0) {
+			root.displayGen++;
 			root.savedDisplays = {};
 			root.pendingForget = root.pendingForget.concat(outputs);
 			writeDisplays();
@@ -879,8 +886,10 @@ Singleton {
 			root.idleSaved = {};
 			writeIdle();
 		}
-		if (uiEntries.some(e => changed(e)))
+		if (uiEntries.some(e => changed(e))) {
+			root.uiValues = root.uiValues.map(x => x.before !== undefined && x.before !== null ? Object.assign({}, x, { value: x.before, before: undefined }) : x);
 			uiApply.run([Commands.libexec + "apply-ui", "--reset-all"], { key: "*" });
+		}
 		if (Modes.nightLightKelvin !== Modes.defaultNightLightKelvin)
 			Modes.resetNightLightKelvin();
 		if (Modes.nightStart !== Modes.defaultNightStart || Modes.dayStart !== Modes.defaultDayStart)
@@ -963,7 +972,8 @@ Singleton {
 	Connections {
 		target: Prefs
 		function onSpecialsChanged() {
-			root.refreshQuickApps();
+			if (!quickAppsApply.busy)
+				root.refreshQuickApps();
 		}
 	}
 
@@ -990,11 +1000,16 @@ Singleton {
 
 	property bool reloadWhenSaved: false
 	property var pendingForget: []
+	property int hyprGen: 0
+	property int displayGen: 0
 
 	function setHyprOption(name: string, value: var): void {
+		var gen = ++root.hyprGen;
 		root.hyprOptions = root.hyprOptions.map(o => o.name === name ? Object.assign({}, o, { current: value }) : o);
 		var lit = M.literal(value);
 		Hypr.evalLua("hl.config(" + M.luaTree(name, lit) + ")", said => {
+			if (gen !== root.hyprGen)
+				return;
 			if (said === "ok") {
 				var next = Object.assign({}, root.saved);
 				next[name] = lit;
@@ -1002,14 +1017,15 @@ Singleton {
 				root.write();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
-				describe.answer = undefined;
+				hyprDescribe.answer = undefined;
 			}
-			if (!Hypr.evalBusy && !describe.running)
-				describe.running = true;
+			if (!Hypr.evalBusy && !hyprDescribe.running)
+				hyprDescribe.running = true;
 		});
 	}
 
 	function resetHyprOption(name: string): void {
+		root.hyprGen++;
 		var next = Object.assign({}, root.saved);
 		delete next[name];
 		root.saved = next;
@@ -1018,8 +1034,11 @@ Singleton {
 	}
 
 	function setDisplay(m: var, change: var): void {
+		var gen = ++root.displayGen;
 		var out = M.displayOutput(m);
 		Hypr.evalLua(M.monitorCall(m, root.savedDisplays, change), said => {
+			if (gen !== root.displayGen)
+				return;
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
 				next[out] = Object.assign({}, next[out], change);
@@ -1033,6 +1052,7 @@ Singleton {
 	}
 
 	function arrange(places: var): void {
+		var gen = ++root.displayGen;
 		var targets = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined);
 		var rects = targets.map(m => {
 			var parts = String(places[M.displayOutput(m)]).split("x").map(Number);
@@ -1050,6 +1070,8 @@ Singleton {
 		}
 		var calls = targets.map(m => M.monitorCall(m, root.savedDisplays, { position: places[M.displayOutput(m)] }));
 		Hypr.evalLua(calls.join(" "), said => {
+			if (gen !== root.displayGen)
+				return;
 			if (said === "ok") {
 				var next = Object.assign({}, root.savedDisplays);
 				var keys = Object.keys(places).sort();
@@ -1099,16 +1121,16 @@ Singleton {
 	}
 
 	Process {
-		id: describe
+		id: hyprDescribe
 		property var answer
 		command: ["hyprctl", "descriptions", "-j"]
 		stdout: StdioCollector {
 			onStreamFinished: {
-				if (this.text === describe.answer)
+				if (this.text === hyprDescribe.answer)
 					return;
 				try {
 					root.hyprOptions = JSON.parse(this.text);
-					describe.answer = this.text;
+					hyprDescribe.answer = this.text;
 				} catch (e) {
 					root.lastError = "hyprctl descriptions: " + e;
 				}
@@ -1169,7 +1191,7 @@ Singleton {
 		onSaved: {
 			if (root.reloadWhenSaved) {
 				root.reloadWhenSaved = false;
-				Hypr.reload(() => { if (!describe.running) describe.running = true; });
+				Hypr.reload(() => { if (!hyprDescribe.running) hyprDescribe.running = true; });
 			}
 		}
 		onLoaded: root.saved = M.parseTable(this.text(), true)
@@ -1188,11 +1210,12 @@ Singleton {
 		blockLoading: true
 		printErrors: false
 		onLoaded: root.idleSaved = M.parseIdle(this.text())
-		onSaved: { if (!idleRestart.running) idleRestart.running = true; }
+		onSaved: idleRestart.run()
 	}
 
-	Process {
+	CommandRunner {
 		id: idleRestart
+		mode: "latest"
 		command: ["systemctl", "--user", "try-restart", "hypridle.service"]
 	}
 
