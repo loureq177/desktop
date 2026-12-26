@@ -28,7 +28,9 @@ Rules & Conventions:
 - Never pass `confirm=true` on destructive `hal_power` actions (`suspend`, `logout`, `reboot`,
   `poweroff`) unless the user explicitly asked for that action.
 - For visual or UI verification: open/toggle panels with `hal_panel`, capture PNGs or OCR text
-  with `hal_capture`, and confirm zero runtime/Lua/QML regressions with `hal_health`.
+  with `hal_capture`, and confirm zero runtime/Lua/QML regressions with `hal_health`. Keep
+  `hal_capture` outputs strictly local in chat — never upload live desktop captures to public PRs,
+  issues, or gists.
 """
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -180,7 +182,7 @@ def hal_capture(
     lang: str | None = None,
     clipboard: bool = False,
 ) -> dict[str, Any]:
-    """Non-blocking screenshot (screen, window, region) or OCR via grim + tesseract. Returns saved PNG path or extracted text."""
+    """Local-only non-blocking screenshot (screen, window, region) or OCR via grim + tesseract. Contains live private desktop state; never upload outputs publicly."""
     return _call(system.op_capture, kind, geom=geom, monitor=monitor, window=window, output=output, lang=lang, to_clipboard=clipboard)
 
 
