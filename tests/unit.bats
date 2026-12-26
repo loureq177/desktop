@@ -887,3 +887,38 @@ EOF
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "unexpected Edited notification on unchanged file:" "$(cat "$notify_log")"
     [[ "$(cat "$clip_log")" == "original-png" ]] || fail "unexpected second wl-copy on unchanged file:" "$(cat "$clip_log")"
 }
+
+@test "record-screen serializes concurrent stop calls and claims REC_PID_FILE once" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    local notify_log="$BATS_TEST_TMPDIR/notify.log"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$BATS_TEST_TMPDIR/cfg/ui" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+    cp "$REPO/home/.config/ui/ui.sh" "$BATS_TEST_TMPDIR/cfg/ui/ui.sh"
+    printf 'mp4-data' >"$BATS_TEST_TMPDIR/clip.mp4"
+
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/canberra-gtk-play"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pkill"
+    printf '#!/usr/bin/env bash\nexit 1\n' >"$fakebin/pgrep"
+    printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"$NOTIFY_LOG"\n' >"$fakebin/notify-send"
+    chmod +x "$fakebin"/*
+
+    bash -c 'trap "exit 0" INT; sleep 30' &
+    local fake_rec=$!
+    printf '%s\n' "$fake_rec" >"$rundir/recording.pid"
+    printf '%s\n' "$BATS_TEST_TMPDIR/clip.mp4" >"$rundir/recording_status"
+
+    # Fire two concurrent stop calls: atomic REC_PID_FILE claim + flock must notify exactly once.
+    env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" \
+        XDG_RUNTIME_DIR="$rundir" NOTIFY_LOG="$notify_log" \
+        "$REPO/home/.local/libexec/hal/record-screen" stop &
+    local s1=$!
+    env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" \
+        XDG_RUNTIME_DIR="$rundir" NOTIFY_LOG="$notify_log" \
+        "$REPO/home/.local/libexec/hal/record-screen" stop &
+    local s2=$!
+    wait "$s1" "$s2"
+
+    [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "expected exactly 1 saved notification across concurrent stops:" "$(cat "$notify_log")"
+}
