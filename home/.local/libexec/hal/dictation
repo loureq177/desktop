@@ -22,7 +22,7 @@ CANCELLED="$RUN_DIR/dictation_cancelled"
 SILENCE="${DICTATION_SILENCE:-4}"
 MODEL="${XDG_DATA_HOME:-$HOME/.local/share}/parakeet/parakeet-tdt-0.6b-v3-onnx"
 # The model stays loaded in it between recordings; next to the script, through stow's links.
-SERVER="$(cd "$(dirname "$0")" && pwd)/../lib/dotfiles/dictation-model.py"
+SERVER="$(cd "$(dirname "$0")" && pwd)/../../lib/dotfiles/dictation-model.py"
 
 source "$HOME/.local/lib/dotfiles/capture.sh"
 

@@ -12,16 +12,15 @@ max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 # D-Bus and GTK/GObject bindings mandate PascalCase method/module names.
-"home/.local/bin/bt-agent" = ["N802", "C901"]
+"home/.local/libexec/hal/bt-agent" = ["N802", "C901"]
 "tests/tools/unit_py.py" = ["N802", "N806"]
 
 # Legacy complexity/import ratchet: shrink this list as each file is refactored; never add new files.
-"home/.local/bin/apply-apps" = ["C901"]
-"home/.local/bin/apply-ui" = ["C901"]
-"home/.local/bin/cloud-drive" = ["C901"]
-"home/.local/bin/hal" = ["C901", "I001"]
-"home/.local/bin/network" = ["C901"]
-"home/.local/bin/shell-debug" = ["C901", "I001"]
+"home/.local/libexec/hal/apply-apps" = ["C901"]
+"home/.local/libexec/hal/apply-ui" = ["C901"]
+"home/.local/libexec/hal/cloud-drive" = ["C901"]
+"home/.local/libexec/hal/network" = ["C901"]
+"home/.local/libexec/hal/shell-debug" = ["C901", "I001"]
 "home/.local/lib/dotfiles/dictation-model.py" = ["C901"]
 "home/.local/lib/dotfiles/record-portal.py" = ["C901"]
 "tests/tools/qml_check.py" = ["C901"]

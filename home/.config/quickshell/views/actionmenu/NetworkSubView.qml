@@ -92,12 +92,12 @@ SubViewPage {
 
 	function refreshNetStatus(): void {
 		lastNetRefresh = Date.now();
-		netStatusRun.run([Commands.bin + "network", "status"]);
+		netStatusRun.run([Commands.libexec + "network", "status"]);
 	}
 
 	function runNetAction(argv: var): void {
 		netError = "";
-		netActionRun.run([Commands.bin + "network"].concat(argv));
+		netActionRun.run([Commands.libexec + "network"].concat(argv));
 	}
 
 	title: "Network"
@@ -179,7 +179,7 @@ SubViewPage {
 		shareItem = item;
 		qrImage.source = "";
 		devices.errorMessage = "";
-		shareRun.run([Commands.bin + "wifi", "share", item.name, shareFile]);
+		shareRun.run([Commands.libexec + "wifi", "share", item.name, shareFile]);
 		shareCard.forceActiveFocus();
 	}
 
@@ -270,7 +270,7 @@ SubViewPage {
 			return;
 		devices.errorMessage = "";
 		devices.startPending(promptItem.key, "signin", "Signing in…");
-		joinRun.run([Commands.bin + "wifi", "join", promptItem.name, userField.text.trim(), cert], {
+		joinRun.run([Commands.libexec + "wifi", "join", promptItem.name, userField.text.trim(), cert], {
 			stdin: passField.text + "\n",
 		});
 	}
@@ -446,10 +446,10 @@ SubViewPage {
 				if (cur?.kind === "dns")
 					root.dnsIndex = (root.dnsIndex + 1) % root.dnsPresets.length;
 				else if (cur?.kind === "tailscale" && !event.isAutoRepeat)
-					Quickshell.execDetached([Commands.bin + "network", "tailscale", "admin"]);
+					Quickshell.execDetached([Commands.libexec + "network", "tailscale", "admin"]);
 			} else if (key === Qt.Key_O) {
 				if (cur?.kind === "tailscale" && !event.isAutoRepeat)
-					Quickshell.execDetached([Commands.bin + "network", "tailscale", "admin"]);
+					Quickshell.execDetached([Commands.libexec + "network", "tailscale", "admin"]);
 			} else if (key === Qt.Key_Return || key === Qt.Key_Enter || key === Qt.Key_Space) {
 				if (event.isAutoRepeat || !cur) {
 					event.accepted = true;
@@ -638,7 +638,7 @@ SubViewPage {
 						text: "Admin"
 						subtle: true
 						implicitHeight: Theme.controlHeightSmall + 2
-						onClicked: Quickshell.execDetached([Commands.bin + "network", "tailscale", "admin"])
+						onClicked: Quickshell.execDetached([Commands.libexec + "network", "tailscale", "admin"])
 					}
 
 					Toggle {

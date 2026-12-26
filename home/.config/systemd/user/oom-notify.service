@@ -4,7 +4,7 @@ PartOf=hyprland-session.target
 After=hyprland-session.target
 
 [Service]
-ExecStart=%h/.local/bin/oom-notify
+ExecStart=%h/.local/libexec/hal/oom-notify
 Restart=on-failure
 RestartSec=1
 

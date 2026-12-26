@@ -3,4 +3,4 @@ Description=Integrate AppImages dropped into ~/Applications via Gear Lever
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/appimage-sync
+ExecStart=%h/.local/libexec/hal/appimage-sync

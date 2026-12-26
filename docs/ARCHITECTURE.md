@@ -27,10 +27,11 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - **Primitives**: `widgets/` (`CommandRunner`, `Drawer`, `SectionDivider`, `SelectList`, `LineIcon`, `StyledText`, etc.) — views must compose from these rather than hand-rolling controls or raw `Process` mutations.
 - **Views**: `views/` (`Bar`, `ActionsDrawer`, `LockScreen`, `Screensaver`, `LookView`, `NotificationCenter`, `NotificationToasts`, `Osd`, `PowerView`, `RecordOverlay`, `SpecialOverlay`, `WeatherView`, `launcher/*`, `actionmenu/*`).
 
-### 3. CLI, MCP & User Scripts (`home/.local/bin/`, `home/.local/lib/`)
-- `home/.local/bin/hal` (+ `home/.local/lib/hal/`): unified JSON-first CLI, MCP stdio server (`hal mcp`), live inspection (`state`, `health`, `events`), and shell/compositor control.
-- `home/.local/bin/apply-ui` & `home/.local/bin/apply-apps`: single-source-of-truth config renderers.
-- Feature scripts: `screenshot`, `record-screen` (+ `record-portal.py`, `webcam-overlay.py`), `dictation` (+ `dictation-model.py`), `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `shell-debug`, `sysupdate`, `sysclean`.
+### 3. CLI, MCP & User Scripts (`home/.local/bin/`, `home/.local/lib/`, `home/.local/libexec/hal/`)
+- `home/.local/bin/`: only `hal` (thin bash dispatcher) and `prime-run` (GPU launch wrapper) sit on `PATH`.
+- `home/.local/lib/hal/`: modular Python CLI package (`ipc`, `health`, `hypr`, `shell`, `system`, `fmt`, `help`, `cli`) plus decoupled, self-steering FastMCP stdio server (`mcp_server`, run via pinned `uv` venv at `~/.local/share/hal/mcp-venv`).
+- `home/.local/libexec/hal/`: 25 standalone tools and session helpers dispatched by `hal <cmd>` or invoked directly by Quickshell (`Commands.libexec`), Hyprland, and systemd (`apply-ui`, `apply-apps`, `screenshot`, `record-screen`, `dictation`, `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `shell-debug`, `sysupdate`, `sysclean`, `webapp`, `lock-screen`, `screensaver`, `awake-toggle`, `battery-care`, `check-updates`, `appimage-sync`, `bt-agent`, `oom-notify`).
+- `home/.local/lib/dotfiles/`: shared shell/Python helpers (`common.sh`, `tasks.sh`, `capture.sh`, `pkgbuilds.sh`, `audio-devices.py`, `dictation-model.py`, `record-portal.py`, `webcam-overlay.py`).
 
 ### 4. Single Sources of Truth
 | Source | Renderer | Rendered outputs |

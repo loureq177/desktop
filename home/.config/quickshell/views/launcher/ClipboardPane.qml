@@ -162,18 +162,18 @@ LauncherPane {
 			return;
 		edited = false;
 		decodedText = wholeText.text;
-		saver.run([Commands.bin + "clipboard", "replace", current.id], { stdin: wholeText.text });
+		saver.run([Commands.libexec + "clipboard", "replace", current.id], { stdin: wholeText.text });
 	}
 
 	// Pastes the edited text via stdin (storing it as newest) and drops the old entry.
 	function pasteEdited(): void {
 		if (!current)
 			return;
-		Quickshell.execDetached([Commands.bin + "clipboard", "delete", current.id]);
+		Quickshell.execDetached([Commands.libexec + "clipboard", "delete", current.id]);
 		edited = false;
 		decodedText = wholeText.text;
 		Panels.close("launcher");
-		inserter.run([Commands.bin + "clipboard", "insert", "-"], { stdin: wholeText.text });
+		inserter.run([Commands.libexec + "clipboard", "insert", "-"], { stdin: wholeText.text });
 	}
 
 	function copyPath(): void {
@@ -186,7 +186,7 @@ LauncherPane {
 		if (!img)
 			return;
 		Panels.close("launcher");
-		Quickshell.execDetached([Commands.bin + "clipboard", "copy-path", entry.id, img[2].toLowerCase()]);
+		Quickshell.execDetached([Commands.libexec + "clipboard", "copy-path", entry.id, img[2].toLowerCase()]);
 	}
 
 	function removeValue(): void {
@@ -195,7 +195,7 @@ LauncherPane {
 	}
 
 	function remove(entry: var): void {
-		Quickshell.execDetached([Commands.bin + "clipboard", "delete", entry.id]);
+		Quickshell.execDetached([Commands.libexec + "clipboard", "delete", entry.id]);
 		var keep = list.currentIndex;
 		entries = entries.filter(e => e.id !== entry.id);
 		list.currentIndex = Math.min(keep, list.count - 1);
@@ -296,7 +296,7 @@ LauncherPane {
 			batch = wanted.slice(0, 16);
 			wanted = wanted.slice(16);
 			var cur = batch;
-			var cmd = [Commands.bin + "clipboard", "snippets", pane.thumbDir]
+			var cmd = [Commands.libexec + "clipboard", "snippets", pane.thumbDir]
 				.concat(cur.map(e => (pane.imageInfo(e.preview) ? "i" : "") + e.id));
 			run(cmd, {
 				done: (code, out) => {
@@ -332,7 +332,7 @@ LauncherPane {
 				return;
 			var eid = e.id;
 			var isImg = pane.imageInfo(e.preview) !== null;
-			var cmd = isImg ? [Commands.bin + "clipboard", "decode", eid, pane.previewPath] : ["cliphist", "decode", eid];
+			var cmd = isImg ? [Commands.libexec + "clipboard", "decode", eid, pane.previewPath] : ["cliphist", "decode", eid];
 			run(cmd, {
 				done: (code, out) => {
 					if (code === 0 && eid === pane.current?.id) {
@@ -370,7 +370,7 @@ LauncherPane {
 				return;
 			var img = pane.imageInfo(entry.preview);
 			Panels.close("launcher");
-			Quickshell.execDetached([Commands.bin + "clipboard", "insert", entry.id].concat(img ? ["image/" + img[2].toLowerCase().replace("jpg", "jpeg")] : []));
+			Quickshell.execDetached([Commands.libexec + "clipboard", "insert", entry.id].concat(img ? ["image/" + img[2].toLowerCase().replace("jpg", "jpeg")] : []));
 		}
 
 		delegate: ListRow {

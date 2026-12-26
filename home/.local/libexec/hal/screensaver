@@ -10,7 +10,7 @@ undim() {
 }
 
 is_locked() {
-    [[ "$(lock-screen status 2>/dev/null || echo unlocked)" == "locked" ]]
+    [[ "$("$(dirname "$0")/lock-screen" status 2>/dev/null || echo unlocked)" == "locked" ]]
 }
 
 case "$cmd" in

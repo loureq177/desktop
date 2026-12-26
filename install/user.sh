@@ -26,7 +26,7 @@ if [ "$(id -u)" -eq 0 ]; then
 fi
 
 # What the chosen browser and specials need from one source (pacman or flatpak).
-picked() { home/.local/bin/apply-apps --packages | awk -v source="$1" '$1 == source { print $2 }'; }
+picked() { home/.local/libexec/hal/apply-apps --packages | awk -v source="$1" '$1 == source { print $2 }'; }
 enable_user_unit() {
     if [[ "$1" == *.timer || "$1" == *.path ]]; then
         systemctl --user enable --now "$1" 2>/dev/null || _log_warn "Failed to enable $1."
@@ -45,7 +45,7 @@ fi
 # home/.local/share/pkgbuilds: from their makers' releases, the newest one when it can be found.
 # What the catalog offers (a browser) only when it was picked.
 _log_info "Building packages from their makers' releases..."
-mapfile -t offered < <(home/.local/bin/apply-apps --offered | awk '$1 == "pkgbuild" { print $2 }')
+mapfile -t offered < <(home/.local/libexec/hal/apply-apps --offered | awk '$1 == "pkgbuild" { print $2 }')
 mapfile -t chosen < <(picked pkgbuild)
 while IFS= read -r name; do
     pacman -Q "$name" &>/dev/null && continue
@@ -75,7 +75,7 @@ if [ "$DOTFILES" -eq 1 ]; then
 fi
 
 _log_info "Linking home/ into ~..."
-mkdir -p ~/.config ~/.local/share ~/.local/state ~/.local/bin ~/.cache
+mkdir -p ~/.config ~/.local/share ~/.local/state ~/.local/bin ~/.local/libexec/hal ~/.cache
 # The night light's slider writes its temperature here: a file of this machine, not a link
 # into the repo (an older install's link keeps its value).
 sunset="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprsunset.conf"
@@ -116,6 +116,11 @@ for rendered in \
     git/delta-ui.conf; do
     [ -L "$cfg_dir/$rendered" ] && rm -f "$cfg_dir/$rendered"
 done
+# Remove stale ~/.local/bin symlinks for scripts moved into ~/.local/libexec/hal.
+for moved in home/.local/libexec/hal/*; do
+    name="$(basename "$moved")"
+    [ -L "$HOME/.local/bin/$name" ] && [ ! -e "$HOME/.local/bin/$name" ] && rm -f "$HOME/.local/bin/$name"
+done
 if ! err="$(stow --simulate --restow --target ~ home 2>&1)"; then
     _log_error "stow pre-flight failed (existing files in the way):"
     printf '%s\n' "$err" >&2
@@ -131,10 +136,20 @@ if [ ! -e "$cfg_dir/ghostty/config" ]; then
 fi
 
 _log_info "Rendering the browser and the apps..."
-"$HOME/.local/bin/apply-apps" --no-reload || _log_warn "Failed to render ~/.config/apps/apps.toml."
+"$HOME/.local/libexec/hal/apply-apps" --no-reload || _log_warn "Failed to render ~/.config/apps/apps.toml."
 
 _log_info "Applying UI styles..."
-"$HOME/.local/bin/apply-ui" --no-reload || _log_warn "Failed to apply UI styles."
+"$HOME/.local/libexec/hal/apply-ui" --no-reload || _log_warn "Failed to apply UI styles."
+
+# HAL MCP server: pinned FastMCP on uv's managed Python so Arch rolling updates never break it.
+mcp_venv="${XDG_DATA_HOME:-$HOME/.local/share}/hal/mcp-venv"
+_log_info "Installing HAL MCP runtime (FastMCP)..."
+if uv venv --allow-existing --managed-python --python 3.14 "$mcp_venv" &&
+    uv pip install --python "$mcp_venv/bin/python" 'fastmcp==3.4.17'; then
+    _log_ok "HAL MCP runtime ready."
+else
+    _log_warn "Could not install FastMCP - 'hal mcp' stays unavailable until installed."
+fi
 
 # Dictation: Parakeet through onnx-asr on uv's own Python, so a system Python update leaves it
 # alone; it and the model are pinned, an update changes nothing until this file does.

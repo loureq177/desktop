@@ -140,8 +140,8 @@ def check_lint(repo: Path) -> list[str]:
                     problems.append(f"{rel}:{lineno}: hardcoded bezierCurve outside Theme.qml (use Theme.easeOutQuint)")
             if "XDG_CONFIG_HOME" not in line and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.config\b', line):
                 problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.config" ignores XDG_CONFIG_HOME')
-            if p.name != "Commands.qml" and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.local/bin\b', line):
-                problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.local/bin" (use Commands.bin)')
+            if p.name != "Commands.qml" and re.search(r'Quickshell\.env\("HOME"\)\s*\+\s*"/\.local/(?:bin|libexec)\b', line):
+                problems.append(f'{rel}:{lineno}: hardcoded HOME + "/.local/bin|libexec" (use Commands.libexec or Commands.localBin)')
             # Runtime null/undefined safety guards (patterns that silently pass qmllint).
             if re.search(r"\.lastIpcObject\.", line):
                 problems.append(f"{rel}:{lineno}: unguarded .lastIpcObject. access (guard with ?. for hotplug/startup safety)")
@@ -473,13 +473,16 @@ def check_dead(repo: Path) -> list[str]:
             if ic.is_file() and ic.name not in icon_corpus:
                 problems.append(f"{ic.relative_to(repo)}: unused icon file")
 
-    # 4. Unreferenced ~/.local/bin scripts
-    for bf in sorted((repo / "home/.local/bin").iterdir()):
-        if not bf.is_file() or bf.name in STANDALONE_BINS:
+    # 4. Unreferenced ~/.local/bin and ~/.local/libexec/hal scripts
+    for script_dir in (repo / "home/.local/bin", repo / "home/.local/libexec/hal"):
+        if not script_dir.is_dir():
             continue
-        pat = re.compile(rf"(?<![\w-]){re.escape(bf.name)}(?![\w-])")
-        if not any(pat.search(t) for op, t in non_test.items() if op != bf):
-            problems.append(f"{bf.relative_to(repo)}: unreferenced script")
+        for bf in sorted(script_dir.iterdir()):
+            if not bf.is_file() or bf.name in STANDALONE_BINS:
+                continue
+            pat = re.compile(rf"(?<![\w-]){re.escape(bf.name)}(?![\w-])")
+            if not any(pat.search(t) for op, t in non_test.items() if op != bf):
+                problems.append(f"{bf.relative_to(repo)}: unreferenced script")
 
     # 6. Unused shell library functions and color variables
     non_test_words = {op: set(re.findall(r"\b\w+\b", t)) for op, t in non_test.items()}
@@ -567,7 +570,7 @@ def check_apps(repo: Path) -> list[str]:
     old_xdg = os.environ.get("XDG_CONFIG_HOME")
     os.environ["XDG_CONFIG_HOME"] = tmp
     try:
-        loader = importlib.machinery.SourceFileLoader("apply_apps", str(repo / "home/.local/bin/apply-apps"))
+        loader = importlib.machinery.SourceFileLoader("apply_apps", str(repo / "home/.local/libexec/hal/apply-apps"))
         spec = importlib.util.spec_from_loader("apply_apps", loader)
         assert spec is not None
         apps = importlib.util.module_from_spec(spec)

@@ -715,7 +715,7 @@ def format_batch_notification(items: list[tuple[dict[str, Any], int]], log_path:
 def _dispatch_notification(urgency: str, title: str, body: str, snippet: str) -> None:
     if not shutil.which("notify-send"):
         return
-    self_bin = str(Path.home() / ".local/bin/shell-debug")
+    self_bin = str(Path.home() / ".local/libexec/hal/shell-debug")
 
     def _dispatch() -> None:
         try:
