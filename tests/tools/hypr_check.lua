@@ -1007,6 +1007,30 @@ do
 	if not fake_off.moved_win["0x51"] or fake_off.moved_win["0x51"].follow ~= false then
 		die("carry() did not pass follow = false to hl.dsp.window.move")
 	end
+	-- Cross-monitor and cross-workspace focus() delegates window focus to Hyprland
+	-- (matching focus_nth / step) instead of overriding onto the entry-edge window.
+	local w_dp6_left = { address = "0x6a", workspace = ws_dp6_a, monitor = dp6, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 10, y = 40 }, size = { x = 940, y = 1030 } }
+	local w_dp6_right = { address = "0x6b", workspace = ws_dp6_a, monitor = dp6, mapped = true, hidden = false, floating = false, fullscreen = 0, at = { x = 960, y = 40 }, size = { x = 940, y = 1030 } }
+	dp6.active_workspace = ws_dp6_a
+	local fake_preserve = make_fake_hl({
+		monitors = { edp, dp6 },
+		workspaces = { ws_edp, ws_dp6_a, ws_dp6_b },
+		windows = { w_edp_left, w_dp6_left, w_dp6_right },
+		active_ws = ws_edp,
+		active_win = w_edp_left,
+	})
+	local eng_preserve = ws_mod.create({ hl = fake_preserve.hl })
+	eng_preserve.focus("up")
+	if #fake_preserve.focus_calls ~= 1 or fake_preserve.focus_calls[1].workspace ~= ws_dp6_a.id then
+		die("focus('up') across monitors overrode window focus instead of focusing workspace only")
+	end
+	fake_preserve.focus_calls = {}
+	fake_preserve.active_ws = ws_dp6_b
+	fake_preserve.active_win = nil
+	eng_preserve.focus("left")
+	if #fake_preserve.focus_calls ~= 1 or fake_preserve.focus_calls[1].workspace ~= ws_dp6_a.id then
+		die("focus('left') across workspaces overrode window focus instead of focusing workspace only")
+	end
 end
 
 -- 8. util.focus_app prefers non-special window whose title matches the hint.

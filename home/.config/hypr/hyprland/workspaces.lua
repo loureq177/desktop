@@ -1069,6 +1069,10 @@ function M.create(env)
 		move(win, ws and ws.id or n < 1 and new_first(workspaces) or new_last(workspaces))
 	end
 
+	local function focus_workspace(id)
+		api.dispatch(api.dsp.focus({ workspace = id }))
+	end
+
 	-- Focus in 2D: within workspace first; horizontally walks the monitor's own workspaces before
 	-- crossing to the adjacent monitor in `dir`; vertically crosses directly to the monitor above/below;
 	-- on an outer left/right edge creates a new workspace on the same monitor if non-empty.
@@ -1097,11 +1101,7 @@ function M.create(env)
 		if horiz and own_i ~= nil then
 			local target = own[own_i + (dir == "left" and -1 or 1)]
 			if target ~= nil then
-				api.dispatch(api.dsp.focus({ workspace = target.id }))
-				local entry = window_at_side(target, entry_side[dir])
-				if entry ~= nil then
-					api.dispatch(api.dsp.focus({ window = entry }))
-				end
+				focus_workspace(target.id)
 				return
 			end
 		end
@@ -1110,19 +1110,14 @@ function M.create(env)
 		if neighbor ~= nil then
 			local target = visible_workspace_of(neighbor, workspaces)
 			if target ~= nil then
-				api.dispatch(api.dsp.focus({ workspace = target.id }))
-				local entry = window_at_side(target, entry_side[dir])
-				if entry ~= nil then
-					api.dispatch(api.dsp.focus({ window = entry }))
-				end
+				focus_workspace(target.id)
 			else
 				api.dispatch(api.dsp.focus({ monitor = neighbor.name }))
 			end
 			return
 		end
 		if horiz and (current.windows or 0) > 0 then
-			local id = new_on_monitor(workspaces, own, mon, dir)
-			api.dispatch(api.dsp.focus({ workspace = id }))
+			focus_workspace(new_on_monitor(workspaces, own, mon, dir))
 		end
 	end
 
@@ -1213,10 +1208,9 @@ function M.create(env)
 		end
 		local ws = own[i + (dir == "left" and -1 or 1)]
 		if ws ~= nil then
-			api.dispatch(api.dsp.focus({ workspace = ws.id }))
+			focus_workspace(ws.id)
 		elseif (current.windows or 0) > 0 then
-			local id = new_on_monitor(workspaces, own, mon, dir)
-			api.dispatch(api.dsp.focus({ workspace = id }))
+			focus_workspace(new_on_monitor(workspaces, own, mon, dir))
 		end
 	end
 
@@ -1226,7 +1220,7 @@ function M.create(env)
 		end
 		local workspaces = row()
 		local ws = workspaces[n]
-		api.dispatch(api.dsp.focus({ workspace = ws and ws.id or new_last(workspaces) }))
+		focus_workspace(ws and ws.id or new_last(workspaces))
 	end
 
 	function S.send_nth(n)
