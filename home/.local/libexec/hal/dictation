@@ -36,17 +36,28 @@ esc_cancels() {
     hyprctl eval "require('hyprland.binds').dictation_cancel($1)" 200>&- >/dev/null 2>&1 || true
 }
 
-# Before the lock: a transcription under way holds it, and drops its text on seeing this.
+# Before the lock: a user cancel drops an in-flight transcription; watcher calls pass --pid.
 run_dictation() {
-    if [[ "${1:-}" == "cancel" ]]; then
+    local action="${1:-}" expected_pid=""
+    if [[ "${2:-}" == "--pid" && -n "${3:-}" ]]; then
+        expected_pid="$3"
+    fi
+    if [[ "$action" == "cancel" && -z "$expected_pid" ]]; then
         : >"$CANCELLED"
     fi
 
-    single_instance dictation
+    exec 200>"$RUN_DIR/dictation.lock"
+    flock -w 2 200 || exit 0
 
-    if [[ "${1:-}" == "cancel" ]]; then
+    if [[ -n "$expected_pid" ]]; then
+        local cur_pid=""
+        [[ -f "$PID_FILE" ]] && cur_pid=$(cat "$PID_FILE" 2>/dev/null || true)
+        [[ "$cur_pid" == "$expected_pid" ]] || exit 0
+    fi
+
+    if [[ "$action" == "cancel" ]]; then
         cancel
-    elif [[ "${1:-}" == "stop" || -f "$PID_FILE" ]]; then
+    elif [[ "$action" == "stop" || -f "$PID_FILE" ]]; then
         stop
     else
         start
@@ -101,7 +112,15 @@ cancel() {
 }
 
 stop() {
-    trap 'rm -f "$AUDIO_RAW" "$AUDIO_CLEAN" "$STATE_FILE" "$BANDS_FILE" "$CANCELLED"; esc_cancels false' EXIT
+    local job_raw="" job_clean=""
+    cleanup_stop() {
+        rm -f "$job_raw" "$job_clean" "$CANCELLED"
+        if [[ ! -f "$PID_FILE" ]]; then
+            rm -f "$STATE_FILE" "$BANDS_FILE"
+            esc_cancels false
+        fi
+    }
+    trap cleanup_stop EXIT
     trap 'exit 143' INT TERM
     end_recording
 
@@ -110,27 +129,30 @@ stop() {
         exit 0
     fi
 
+    job_raw=$(mktemp "$RUN_DIR/dictation_raw.XXXXXX.wav")
+    job_clean=$(mktemp "$RUN_DIR/dictation_clean.XXXXXX.wav")
+    mv -f "$AUDIO_RAW" "$job_raw"
     echo transcribing >"$STATE_FILE"
+    # Release the control lock before slow transcription so a new recording can start immediately.
+    exec 200>&-
 
-    sox "$AUDIO_RAW" -b 16 -e signed-integer "$AUDIO_CLEAN" highpass 80 norm -3.0 200>&- 2>/dev/null || cp "$AUDIO_RAW" "$AUDIO_CLEAN" 200>&-
+    sox "$job_raw" -b 16 -e signed-integer "$job_clean" highpass 80 norm -3.0 2>/dev/null || cp "$job_raw" "$job_clean"
 
     # The loaded model; the CLI loads its own (2 s more) when that one does not answer.
     # Nothing of a failed run is typed: it may have printed something else than the text.
     local rc=0
-    TEXT=$("$(asr_python)" -I "$SERVER" ask "$AUDIO_CLEAN" 200>&- 2>/dev/null) ||
-        TEXT=$(onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$MODEL" -q int8 "$AUDIO_CLEAN" 200>&- 2>/dev/null) || rc=$?
+    TEXT=$("$(asr_python)" -I "$SERVER" ask "$job_clean" 2>/dev/null) ||
+        TEXT=$(onnx-asr nemo-parakeet-tdt-0.6b-v3 -p "$MODEL" -q int8 "$job_clean" 2>/dev/null) || rc=$?
     if ((rc != 0)); then
         TEXT=""
         notify-send --app-name "Dictation" -i "dialog-warning" "Transcription failed" \
-            "onnx-asr exited with $rc" 200>&- 2>/dev/null || true
+            "onnx-asr exited with $rc" 2>/dev/null || true
     fi
     TEXT="$(printf '%s' "$TEXT" | tr '\n\r' ' ' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
 
     if [[ -n "$TEXT" && ! -f "$CANCELLED" ]]; then
-        printf "%s " "$TEXT" | "$(dirname "$0")/clipboard" insert - 200>&- || true
+        printf "%s " "$TEXT" | "$(dirname "$0")/clipboard" insert - || true
     fi
-
-    rm -f "$AUDIO_RAW" "$AUDIO_CLEAN"
 }
 
 start() {
@@ -163,5 +185,5 @@ start() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
-    run_dictation "${1:-}"
+    run_dictation "$@"
 fi

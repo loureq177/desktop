@@ -328,7 +328,7 @@ def watch(wav: str, pidfile: str, pid: str, quiet: float, me: str) -> None:
             if not rec_alive():
                 with contextlib.suppress(OSError):
                     os.unlink(BANDS_FILE)
-                os.execv(me, [me, "stop" if spoke else "cancel"])
+                os.execv(me, [me, "stop" if spoke else "cancel", "--pid", str(pid)])
             try:
                 with open(wav, "rb") as f:
                     if pos is None:
@@ -358,7 +358,7 @@ def watch(wav: str, pidfile: str, pid: str, quiet: float, me: str) -> None:
             if still >= quiet:
                 with contextlib.suppress(OSError):
                     os.unlink(BANDS_FILE)
-                os.execv(me, [me, "stop" if spoke else "cancel"])
+                os.execv(me, [me, "stop" if spoke else "cancel", "--pid", str(pid)])
     finally:
         with contextlib.suppress(OSError):
             os.unlink(BANDS_FILE)
