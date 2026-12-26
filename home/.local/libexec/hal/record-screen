@@ -576,17 +576,23 @@ notify_saved() {
     esac
 }
 
+lock_record_ctrl() {
+    exec 200>"$RUN_DIR/record_ctrl.lock"
+    flock -w 5 200 || exit 0
+}
+
 stop_recording() {
-    local stopped=false pid=""
-    if pkill -INT -x wf-recorder 2>/dev/null; then
+    local stopped=false pid="" claim="$REC_PID_FILE.stopping.$$"
+    # Claim REC_PID_FILE atomically before signaling the recorder so the exit watcher cannot race on teardown.
+    if mv -f "$REC_PID_FILE" "$claim" 2>/dev/null; then
+        pid=$(<"$claim")
+        rm -f "$claim"
+    fi
+    if [[ -n "$pid" ]] && kill -INT "$pid" 2>/dev/null; then
         stopped=true
     fi
-    if [[ -f "$REC_PID_FILE" ]]; then
-        pid=$(<"$REC_PID_FILE")
-        rm -f "$REC_PID_FILE"
-        if [[ -n "$pid" ]] && kill -INT "$pid" 2>/dev/null; then
-            stopped=true
-        fi
+    if pkill -INT -x wf-recorder 2>/dev/null; then
+        stopped=true
     fi
 
     if ! $stopped; then
@@ -622,11 +628,11 @@ stop_recording() {
 
 [[ "${BASH_SOURCE[0]}" == "$0" ]] || return 0
 
-# Live source switching while a recording is active (uses its own lock so it never collides with slurp).
+# Live source switching while a recording is active (blocking lock serializes rapid commands).
 case "${1:-}" in
 set | toggle)
+    lock_record_ctrl
     recorder_running || exit 0
-    single_instance record_ctrl
     kind=${2:-}
     mode=${3:-}
     if [[ "$1" == toggle ]]; then
@@ -646,13 +652,14 @@ set | toggle)
     exit 0
     ;;
 stop)
-    single_instance record_ctrl
+    lock_record_ctrl
     mkdir -p "$OUT_DIR"
     stop_recording
     ;;
 esac
 
-single_instance record_slurp
+# Unified control lock prevents start and stop from overlapping.
+lock_record_ctrl
 mkdir -p "$OUT_DIR"
 
 if recorder_running; then
@@ -815,9 +822,12 @@ if [[ "$MODE" == custom ]]; then
         while kill -0 "$PORTAL_PID" 2>/dev/null; do
             sleep 0.5
         done
+        exec 201>"$RUN_DIR/record_ctrl.lock"
+        flock -w 5 201 || exit 0
         if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$PORTAL_PID" ]]; then
             rm -f "$REC_PID_FILE" "$STATUS_FILE"
             cleanup_extras
+            exec 201>&-
             if [[ -s "$FILE" ]]; then
                 notify_saved "$FILE"
             else
@@ -884,9 +894,12 @@ exec 200>&-
     while kill -0 "$REC_PID" 2>/dev/null; do
         sleep 0.5
     done
+    exec 201>"$RUN_DIR/record_ctrl.lock"
+    flock -w 5 201 || exit 0
     if [[ -f "$REC_PID_FILE" && "$(<"$REC_PID_FILE")" == "$REC_PID" ]]; then
         rm -f "$REC_PID_FILE" "$STATUS_FILE"
         cleanup_extras
+        exec 201>&-
         if [[ -s "$FILE" ]]; then
             notify_saved "$FILE"
         else
