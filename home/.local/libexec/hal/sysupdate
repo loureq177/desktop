@@ -138,34 +138,58 @@ step_firmware() {
 }
 
 step_zsh() {
-    local zinit="${XDG_DATA_HOME:-$HOME/.local/share}/zinit/zinit.git"
+    local zinit_root="${XDG_DATA_HOME:-$HOME/.local/share}/zinit"
+    local zinit="$zinit_root/zinit.git"
     [[ -f "$zinit/zinit.zsh" ]] || { echo "Skipped"; return 0; }
     task_status "Updating plugins"
-    local out clean rows="" count=0
+    local -A before_rev=()
+    local repo rev label out clean rows="" count=0
+    shopt -s nullglob
+    for repo in "$zinit" "$zinit_root/plugins"/* "$zinit_root/snippets"/*; do
+        [[ -d "$repo/.git" ]] || continue
+        rev=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || true)
+        [[ -n "$rev" ]] && before_rev["$repo"]="$rev"
+    done
     # Non-interactive (-fc): an interactive shell (-ic) leaves zinit's parallel jobs in its job
     # table and exits 1 with "warning: N jobs SIGHUPed".
     out=$(zsh -fc 'source "$1/zinit.zsh" && zinit self-update && zinit update --parallel' _ "$zinit" 2>&1)
     printf '%s\n' "$out"
+    for repo in "$zinit" "$zinit_root/plugins"/* "$zinit_root/snippets"/*; do
+        [[ -d "$repo/.git" ]] || continue
+        rev=$(git -C "$repo" rev-parse --short HEAD 2>/dev/null || true)
+        [[ -n "$rev" && -n "${before_rev[$repo]:-}" && "${before_rev[$repo]}" != "$rev" ]] || continue
+        if [[ "$repo" == "$zinit" ]]; then
+            label="zinit"
+        else
+            label="${repo##*/}"
+            label="${label//---//}"
+        fi
+        rows+="${rows:+$'\n'}${label}"$'\t'"${before_rev[$repo]} → ${rev}"
+    done
+    shopt -u nullglob
     clean=$(sed -E 's/\x1b\[[0-9;?]*[A-Za-z]//g; s/\r//g' <<<"$out")
-    rows=$(awk '
-        /^[[:space:]]*Updating[[:space:]]+/ {
-            sub(/^[[:space:]]*Updating[[:space:]]+/, "")
-            sub(/[[:space:]]*\.\.\.[[:space:]]*$/, "")
-            if ($0 != "") cur = $0
-        }
-        /Fast-forward/ && cur != "" {
-            if (!seen[cur]++) print cur "\tupdated"
-            cur = ""
-        }
-        /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/ {
-            match($0, /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/)
-            rev = substr($0, RSTART, RLENGTH)
-            gsub(/\.\./, " → ", rev)
-            name = (cur != "" ? cur : "zinit")
-            if (!seen[name]++) print name "\t" rev
-            cur = ""
-        }
-    ' <<<"$clean" || true)
+    if [[ -z "$rows" ]]; then
+        rows=$(awk '
+            /^[[:space:]]*Updating[[:space:]]+[0-9a-f]{7,}\.\.[0-9a-f]{7,}/ { next }
+            /^[[:space:]]*Updating[[:space:]]+/ {
+                sub(/^[[:space:]]*Updating[[:space:]]+/, "")
+                sub(/[[:space:]]*\.\.\.[[:space:]]*$/, "")
+                if ($0 != "") cur = $0
+            }
+            /Fast-forward/ && cur != "" {
+                if (!seen[cur]++) print cur "\tupdated"
+                cur = ""
+            }
+            /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/ {
+                match($0, /[0-9a-f]{7,}\.\.[0-9a-f]{7,}/)
+                rev = substr($0, RSTART, RLENGTH)
+                gsub(/\.\./, " → ", rev)
+                name = (cur != "" ? cur : "zinit")
+                if (!seen[name]++) print name "\t" rev
+                cur = ""
+            }
+        ' <<<"$clean" || true)
+    fi
     [[ -z "$rows" ]] || count=$(grep -c . <<<"$rows" || true)
     if ((count > 0)); then
         detail_rows <<<"$rows"
