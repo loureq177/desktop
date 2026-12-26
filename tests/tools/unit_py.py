@@ -627,6 +627,36 @@ if sys.argv[1:3] == ["call", "profiles.list"]:
         theme = json.loads((ardia_cfg_dir / "themes" / "hal.json").read_text(encoding="utf-8"))
         self.assertEqual(theme["dark"]["panel"], "#1e1e2e")
 
+    def test_concurrent_apply_ui_preview_and_commit_serialize_cleanly(self):
+        procs = [
+            subprocess.Popen(
+                [sys.executable, str(LIBEXEC_DIR / "apply-ui"), "--no-reload", f"--preview={name}"],
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            for name in ("nord", "gruvbox", "catppuccin")
+        ]
+        procs.append(
+            subprocess.Popen(
+                [sys.executable, str(LIBEXEC_DIR / "apply-ui"), "--no-reload", "--set=theme.name=nord"],
+                env=self.env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+        )
+        for p in procs:
+            _, err = p.communicate(timeout=15)
+            self.assertEqual(p.returncode, 0, err)
+        # ui.json and ui.toml remain valid and uncorrupted under parallel preview + commit.
+        parsed_json = json.loads((self.cfg / "quickshell/ui.json").read_text(encoding="utf-8"))
+        self.assertEqual(parsed_json["theme"]["name"], "nord")
+        with (self.cfg / "ui/ui.toml").open("rb") as f:
+            parsed_toml = tomllib.load(f)
+        self.assertEqual(parsed_toml["theme"]["name"], "nord")
+
 
 class TestApplyApps(unittest.TestCase):
     def setUp(self):

@@ -110,6 +110,7 @@ Singleton {
 		committedAccentKey = colorKey;
 		committedAccentValue = hexColor;
 		desktopPreviewActive = false;
+		desktopPreview.cancel();
 		if (ui.colors?.[colorKey] === hexColor) {
 			committedAccentKey = "";
 			committedAccentValue = "";
@@ -121,6 +122,7 @@ Singleton {
 		committedTheme = themeName;
 		committedWallpaper = wallPath;
 		desktopPreviewActive = false;
+		desktopPreview.cancel();
 		if (themeName !== "" && ui.theme?.name === themeName) {
 			committedTheme = "";
 			previewColors = null;

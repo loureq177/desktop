@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import contextlib
+import fcntl
 import json
 import math
 import os
@@ -560,6 +561,14 @@ def main():
         return
 
     reload = "--no-reload" not in args
+    lock_path = BEFORE_FILE.parent / "apply-ui.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "w", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        _run_locked(args, reload)
+
+
+def _run_locked(args, reload):
     if "--preview-restore" in args:
         preview_theme(None, reload=reload)
         return
