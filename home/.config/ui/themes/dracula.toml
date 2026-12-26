@@ -1,0 +1,23 @@
+# Dracula Official dark palette.
+name = "Dracula"
+wallpaper = "neutron-star"
+accent = "purple"
+
+[colors]
+bg_main = "#282a36"
+bg_card = "#343746"
+bg_hover = "#44475a"
+border = "#53576e"
+accent_blue = "#8be9fd"
+accent_purple = "#bd93f9"
+accent_green = "#50fa7b"
+teal = "#8be9fd"
+pink = "#ff79c6"
+orange = "#ffb86c"
+warning = "#f1fa8c"
+critical = "#ff5555"
+text_main = "#f8f8f2"
+text_dim = "#c5c8e0"
+text_muted = "#6272a4"
+shadow = "#191a21"
+bg_deep = "#191a21"
