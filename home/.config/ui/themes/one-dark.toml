@@ -1,0 +1,23 @@
+# Atom One Dark.
+name = "One Dark"
+wallpaper = "waves"
+accent = "blue"
+
+[colors]
+bg_main = "#282c34"
+bg_card = "#2f343f"
+bg_hover = "#3a404c"
+border = "#4b5263"
+accent_blue = "#61afef"
+accent_purple = "#c678dd"
+accent_green = "#98c379"
+teal = "#56b6c2"
+pink = "#c678dd"
+orange = "#d19a66"
+warning = "#e5c07b"
+critical = "#e06c75"
+text_main = "#abb2bf"
+text_dim = "#848b98"
+text_muted = "#5c6370"
+shadow = "#21252b"
+bg_deep = "#21252b"

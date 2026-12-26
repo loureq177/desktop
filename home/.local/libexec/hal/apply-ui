@@ -36,18 +36,22 @@ TEMPLATES = {
     "ghostty.conf": "ghostty/ui.conf",
     "gtk4.css": "gtk-4.0/gtk.css",
     "delta.conf": "git/delta-ui.conf",
+    "btop.theme": "btop/themes/hal.theme",
 }
 
-# Fast live-preview subset: terminal and editor pick up colours on SIGUSR2/SIGUSR1;
+# Fast live-preview subset: terminal, editor, and btop pick up colours on signal;
 # Hyprland window borders update live via `hyprctl --batch` without a full reload.
-PREVIEW_TEMPLATES = ("ghostty.conf", "nvim.lua")
+PREVIEW_TEMPLATES = ("ghostty.conf", "nvim.lua", "btop.theme")
 
 # Built-in (or ~/.config/bat/themes) bat syntax theme closest to each desktop theme.
 BAT_THEMES = {
     "github": "github-dark",
     "catppuccin": "Catppuccin Mocha",
+    "dracula": "Dracula",
     "gruvbox": "gruvbox-dark",
     "nord": "Nord",
+    "one-dark": "OneHalfDark",
+    "rose-pine": "Catppuccin Mocha",
     "tokyo-night": "TwoDark",
     "kanagawa": "TwoDark",
     "everforest": "gruvbox-dark",
@@ -543,6 +547,7 @@ def preview_theme(theme_name, reload=True):
         subprocess.run(["hyprctl", "eval", lua], capture_output=True)
     subprocess.run(["pkill", "-USR2", "-x", "ghostty"], capture_output=True)
     subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "nvim"], capture_output=True)
+    subprocess.run(["pkill", "-USR2", "-u", str(os.getuid()), "-x", "btop"], capture_output=True)
     apply_ardia(values)
 
 
@@ -614,6 +619,10 @@ def main():
     # Neovim reloads after/plugin/ui.lua on SIGUSR1.
     if subprocess.run(["pkill", "-USR1", "-u", str(os.getuid()), "-x", "nvim"], capture_output=True).returncode == 0:
         print(f"  {_GREEN}✓{_RESET} Neovim reloaded")
+
+    # btop reloads its active theme on SIGUSR2.
+    if subprocess.run(["pkill", "-USR2", "-u", str(os.getuid()), "-x", "btop"], capture_output=True).returncode == 0:
+        print(f"  {_GREEN}✓{_RESET} btop reloaded")
 
     if apply_ardia(values):
         print(f"  {_GREEN}✓{_RESET} Ardia theme updated")

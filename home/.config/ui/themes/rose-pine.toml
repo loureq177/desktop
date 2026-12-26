@@ -1,0 +1,23 @@
+# Rosé Pine (Main).
+name = "Rosé Pine"
+wallpaper = "dark-waters"
+accent = "purple"
+
+[colors]
+bg_main = "#191724"
+bg_card = "#1f1d2e"
+bg_hover = "#26233a"
+border = "#403d52"
+accent_blue = "#9ccfd8"
+accent_purple = "#c4a7e7"
+accent_green = "#9ccfd8"
+teal = "#31748f"
+pink = "#ebbcba"
+orange = "#f6c177"
+warning = "#f6c177"
+critical = "#eb6f92"
+text_main = "#e0def4"
+text_dim = "#908caa"
+text_muted = "#6e6a86"
+shadow = "#12101a"
+bg_deep = "#12101a"
