@@ -22,5 +22,5 @@ Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module bound
 ## Verify
 
 - Run `./tests/run` before pushing, then verify live by using the new code and trying to break it.
-- For QML/visual changes, run live (`qs -p <repo>/home/.config/quickshell/shell.qml` with `quickshell.service` stopped), capture with `grim`, inspect the pixels, and restart `quickshell.service`.
+- For QML/visual changes, run live (`qs -p <repo>/home/.config/quickshell/shell.qml` with `quickshell.service` stopped), capture with `grim`, inspect the pixels locally in chat, and restart `quickshell.service`. Never upload live desktop captures (`grim`, `hal_capture`, `wf-recorder`) to public PRs, issues, or gists.
 - In PR live-test instructions for contributors: always start with `gh pr checkout <PR>`. Standalone CLI changes can run `./home/.local/bin/hal <cmd>` or `./home/.local/libexec/hal/<cmd>` directly; anything invoked by Quickshell, Hyprland, or systemd must temporarily swap stow from the contributor's live install (`LIVE=$(realpath "$(dirname "$(readlink -f ~/.local/bin/hal)")/../../..")`, `[ "$LIVE" != "$PWD" ] && stow -D -t ~ -d "$LIVE" home && stow -R -t ~ home`, `hal reload all`).
