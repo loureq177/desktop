@@ -446,15 +446,15 @@ Singleton {
 			}),
 			entry("weatherCity", "Weather", "Location", "A town or a city; empty finds it from the network", "map-pin",
 				{ kind: "text", emptyLabel: "Automatic", keywords: "city place forecast" }),
-			entry("focusWallpaper", "Focus", "Plain Focus wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off",
+			entry("focusWallpaper", "Focus", "Plain wallpaper", "Switch to a solid dark backdrop while Focus mode is on", "bell-off",
 				{ keywords: "focus dnd background wallpaper" }),
-			entry("focusDim", "Focus", "Dim inactive windows in Focus", "Darken unfocused windows further while Focus mode is on", "contrast",
+			entry("focusDim", "Focus", "Dim inactive windows", "Darken unfocused windows further while Focus mode is on", "contrast",
 				{ keywords: "focus dnd dim inactive" }),
-			entry("recordAudio", "Recording", "Record system audio", "Capture desktop sound by default when recording", "volume-2",
+			entry("recordAudio", "Recording", "System audio", "Capture desktop sound by default when recording", "volume-2",
 				{ keywords: "record screen audio sound" }),
-			entry("recordMic", "Recording", "Record microphone", "Capture microphone input by default when recording", "mic",
+			entry("recordMic", "Recording", "Microphone", "Capture microphone input by default when recording", "mic",
 				{ keywords: "record screen microphone mic voice" }),
-			entry("recordCam", "Recording", "Include webcam overlay", "Show the floating camera overlay by default when recording", "camera",
+			entry("recordCam", "Recording", "Webcam overlay", "Show the floating camera overlay by default when recording", "camera",
 				{ keywords: "record screen camera webcam" })
 		]);
 	}
@@ -618,7 +618,7 @@ Singleton {
 				sub: "Configured",
 				group: "Quick Apps › Configured",
 				label: s.title,
-				desc: s.fixed ? s.app + " · fixed" : s.app + " · Delete to remove",
+				desc: s.fixed ? s.app + " · fixed" : s.app,
 				keywords: "quick app special workspace shortcut " + s.name + " " + s.app.toLowerCase() + " " + s.key.toLowerCase(),
 				icon: s.icon || "app-window",
 				kind: "enum",
@@ -648,14 +648,14 @@ Singleton {
 				section: "quickapps",
 				sub: "Add",
 				group: "Quick Apps › Add",
-				label: "Add " + c.title,
+				label: c.title,
 				desc: apps.join(", ") + (c.key ? " · SUPER+SHIFT+" + c.key : ""),
 				keywords: "add quick app special workspace preset catalog " + c.id + " " + apps.join(" ").toLowerCase(),
 				icon: c.icon || "app-window",
 				kind: "enum",
 				stepless: true,
 				value: "",
-				valueText: singleApp ? "Add" : apps.length + " apps",
+				valueText: singleApp ? "" : apps.length + " apps",
 				choices: singleApp ? null : apps.map(a => ({ label: a, value: a })),
 				directAdd: singleApp,
 				directValue: apps[0] ?? c.id,
@@ -713,7 +713,7 @@ Singleton {
 		{
 			id: "pref:screensaverEnabled", source: "pref", key: "screensaverEnabled", name: "Screensaver",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Screensaver", desc: "Use the generative screensaver when idle and on the lock screen (plain dark lock screen when off)",
+			label: "Enabled", desc: "Use the generative screensaver when idle and on the lock screen (plain dark lock screen when off)",
 			keywords: "screensaver idle lock topo animation", kind: "bool", value: Prefs.values.screensaverEnabled, icon: "terminal",
 			apply: v => Prefs.set("screensaverEnabled", v), isChanged: () => Prefs.changed("screensaverEnabled"), reset: () => Prefs.reset("screensaverEnabled")
 		}
@@ -727,7 +727,7 @@ Singleton {
 		{
 			id: "pref:screensaverStyle", source: "pref", key: "screensaverStyle", name: "Screensaver style",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Screensaver style", desc: "Generative scene rendered on the screensaver and lock screen",
+			label: "Style", desc: "Generative scene rendered on the screensaver and lock screen",
 			keywords: "screensaver style lock theme topo constellation cascade ascii", kind: "enum", value: Prefs.values.screensaverStyle, icon: "sparkles",
 			choices: [
 				{ label: "Topographic", value: "topo" },
@@ -746,11 +746,11 @@ Singleton {
 		{
 			id: "screensaver:preview", source: "screensaver", name: "Preview screensaver",
 			section: "idle", sub: "Screensaver", group: "Idle & sleep › Screensaver",
-			label: "Preview screensaver", desc: "Launch the screensaver now (press any key or move to wake)",
+			label: "Preview", desc: "Launch the screensaver now (press any key or move to wake)",
 			keywords: "screensaver preview test launch", kind: "enum", stepless: true, value: "", valueText: "Launch", icon: "eye"
 		}
 	]).concat([
-		["screensaver_after", "Start screensaver after", "terminal", "Screensaver"],
+		["screensaver_after", "Start after", "terminal", "Screensaver"],
 		["lock_after", "Lock the screen after", "lock", "Timeouts"],
 		["screen_off_after", "Turn the screen off after", "monitor", "Timeouts"],
 		["sleep_battery_after", "Sleep on battery after", "battery-medium", "Timeouts"],

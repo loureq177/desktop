@@ -354,7 +354,7 @@ LauncherPane {
 				var hasExtras = extras.length > 0 || !!liveEditing.remove;
 				var primary = baseChoices.map(c => hasExtras ? Object.assign({ heading: "Shortcut" }, c) : c);
 				var removeChoice = liveEditing.remove ? [{
-					label: "Remove " + liveEditing.label,
+					label: liveEditing.label,
 					value: "__remove__",
 					lineIcon: "trash",
 					heading: "Remove",
