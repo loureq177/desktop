@@ -150,6 +150,31 @@ local function settle_open(name, tries)
 	end
 end
 
+-- Moving a hidden special workspace onto a different monitor would animate its windows
+-- diagonally from the old monitor's coordinates while specialWorkspaceIn slides vertically.
+-- Suppress per-window move/resize animation across the monitor handoff so only the slide runs.
+local function suppress_cross_monitor_window_anim(name, target_mon)
+	if target_mon == nil then
+		return
+	end
+	local moved = {}
+	for _, w in ipairs(hl.get_windows({ workspace = "special:" .. name }) or {}) do
+		if w.mapped and (w.monitor == nil or w.monitor.name ~= target_mon.name) then
+			hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "1", window = w }))
+			table.insert(moved, w)
+		end
+	end
+	if moved[1] ~= nil then
+		hl.timer(function()
+			for _, w in ipairs(moved) do
+				if w.address ~= nil then
+					hl.dispatch(hl.dsp.window.set_prop({ prop = "no_anim", value = "unset", window = w }))
+				end
+			end
+		end, { timeout = 100, type = "oneshot" })
+	end
+end
+
 -- Hiding one over an empty workspace leaves the keyboard on its window, and the next
 -- panel to close brings it back, unless the cursor is over no surface: for that moment, it is.
 -- If `monitor_name` currently shows `name`, focus it first so toggle_special hides it there
@@ -177,6 +202,9 @@ local function toggle(name, monitor_name)
 	end
 	local exclusive = opening and has_exclusive_layer()
 	if opening or ws == nil or ws.windows > 0 then
+		if opening then
+			suppress_cross_monitor_window_anim(name, ws and ws.monitor or nil)
+		end
 		hl.dispatch(hl.dsp.workspace.toggle_special(name))
 		if exclusive then
 			settle_open(name)
