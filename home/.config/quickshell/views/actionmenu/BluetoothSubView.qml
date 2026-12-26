@@ -1,5 +1,6 @@
 import "../.."
 import "."
+import Quickshell.Bluetooth
 import QtQuick
 
 SubViewPage {
@@ -13,6 +14,7 @@ SubViewPage {
 	readonly property bool looking: radioOn && (visible || (panelOpen && System.btConnected.length === 0))
 	// The device the name form is open for.
 	property var renaming: null
+	property bool pendingSawActive: false
 
 	title: "Bluetooth"
 	subtitle: radioOn && scanning ? "Scanning…" : ""
@@ -43,6 +45,8 @@ SubViewPage {
 				icon: root.deviceIcon(d),
 				connected: d.connected,
 				saved: isPaired,
+				state: d.state,
+				pairing: d.pairing,
 				detail: isPaired ? "" : "Ready to pair",
 				dim: !isPaired,
 				battery: pct >= 0 ? pct / 100 : -1
@@ -53,7 +57,7 @@ SubViewPage {
 		return paired.concat(nearby);
 	}
 
-	// The action under way is over once the device is where it was headed.
+	// The action under way is over once the device is where it was headed, or fails back to Disconnected.
 	onItemsChanged: {
 		if (devices.pendingKey === "")
 			return;
@@ -64,7 +68,22 @@ SubViewPage {
 			|| (devices.pendingKind === "disconnect" && !target.connected)) {
 			if (devices.pendingKind === "pair" && btAdapter)
 				btAdapter.pairable = false;
+			pendingSawActive = false;
 			devices.clearPending();
+			return;
+		}
+		var active = target.pairing
+			|| target.state === BluetoothDeviceState.Connecting
+			|| target.state === BluetoothDeviceState.Disconnecting;
+		if (active) {
+			pendingSawActive = true;
+		} else if (pendingSawActive) {
+			var failedKind = devices.pendingKind;
+			if (failedKind === "pair" && btAdapter)
+				btAdapter.pairable = false;
+			pendingSawActive = false;
+			devices.clearPending();
+			devices.errorMessage = failedKind === "pair" ? "Pairing failed" : "Couldn't connect";
 		}
 	}
 
@@ -143,6 +162,7 @@ SubViewPage {
 		onRadioToggled: System.toggleBt()
 		onBackRequested: root.backRequested()
 		onActivated: item => {
+			root.pendingSawActive = false;
 			if (item.saved) {
 				startPending(item.key, "connect", "Connecting…");
 				item.device.connect();
@@ -154,6 +174,7 @@ SubViewPage {
 			}
 		}
 		onDisconnectRequested: item => {
+			root.pendingSawActive = false;
 			startPending(item.key, "disconnect", "Disconnecting…");
 			item.device.disconnect();
 		}

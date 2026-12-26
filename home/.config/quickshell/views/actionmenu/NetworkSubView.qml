@@ -243,7 +243,7 @@ SubViewPage {
 	}
 
 	function submitPassword(): void {
-		if (!promptItem || devices.isPending(promptItem))
+		if (!promptItem || !devices.canRetry(promptItem))
 			return;
 		if (!enterprise) {
 			if (passField.text.trim() === "") {
@@ -858,6 +858,11 @@ SubViewPage {
 			visible: root.enterprise
 			placeholder: "Username…"
 			onAccepted: root.submitPassword()
+			onTextChanged: {
+				devices.errorMessage = "";
+				if (devices.isPending(root.promptItem))
+					devices.clearPending();
+			}
 		}
 
 		FormField {
@@ -865,6 +870,11 @@ SubViewPage {
 			secret: true
 			placeholder: root.enterprise ? "Password…" : "Wi-Fi password…"
 			onAccepted: root.submitPassword()
+			onTextChanged: {
+				devices.errorMessage = "";
+				if (devices.isPending(root.promptItem))
+					devices.clearPending();
+			}
 		}
 
 		FormField {

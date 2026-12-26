@@ -32,6 +32,9 @@ FocusScope {
 	property string pendingKind: ""
 	property string pendingStatus: ""
 	property int pendingTimeout: 15000
+	property double pendingAt: 0
+	// Prevent accidental double-clicks without locking out retries for the full 15 s timeout.
+	readonly property int pendingRetryDelayMs: 1200
 
 	signal radioToggled()
 	signal backRequested()
@@ -51,11 +54,16 @@ FocusScope {
 		return item !== null && pendingKey === item.key && pendingKind !== "";
 	}
 
+	function canRetry(item): bool {
+		return !isPending(item) || (Date.now() - pendingAt) >= pendingRetryDelayMs;
+	}
+
 	function startPending(key: string, kind: string, status: string): void {
 		errorMessage = "";
 		pendingKey = key;
 		pendingKind = kind;
 		pendingStatus = status;
+		pendingAt = Date.now();
 		pendingTimer.restart();
 	}
 
@@ -64,6 +72,7 @@ FocusScope {
 		pendingKey = "";
 		pendingKind = "";
 		pendingStatus = "";
+		pendingAt = 0;
 	}
 
 	function focusList(): void {
@@ -77,7 +86,7 @@ FocusScope {
 	}
 
 	function toggleConnection(item): void {
-		if (!item || isPending(item))
+		if (!item || !canRetry(item))
 			return;
 		if (item.connected)
 			root.disconnectRequested(item);
