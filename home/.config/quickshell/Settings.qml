@@ -148,8 +148,8 @@ Singleton {
 	readonly property var accentPresets: uiChoices.accents ?? []
 
 	function refresh(): void {
-		if (!describe.running && hyprOptions.length === 0)
-			describe.running = true;
+		if (!hyprDescribe.running && hyprOptions.length === 0)
+			hyprDescribe.running = true;
 		Hyprland.refreshMonitors();
 		refreshUi(Object.keys(root.uiChoices).length === 0);
 		Theme.refreshWallpapers();
@@ -1002,10 +1002,10 @@ Singleton {
 				root.write();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
-				describe.answer = undefined;
+				hyprDescribe.answer = undefined;
 			}
-			if (!Hypr.evalBusy && !describe.running)
-				describe.running = true;
+			if (!Hypr.evalBusy && !hyprDescribe.running)
+				hyprDescribe.running = true;
 		});
 	}
 
@@ -1019,12 +1019,22 @@ Singleton {
 
 	function setDisplay(m: var, change: var): void {
 		var out = M.displayOutput(m);
-		Hypr.evalLua(M.monitorCall(m, root.savedDisplays, change), said => {
+		var places = (change.scale !== undefined || change.mode !== undefined || change.transform !== undefined)
+			? M.reflowLayout(root.monitors, out, change) : null;
+		var lua = places
+			? root.monitors.filter(mon => places[M.displayOutput(mon)] !== undefined).map(mon => {
+				var mo = M.displayOutput(mon);
+				var delta = mo === out ? Object.assign({}, change, { position: places[mo] }) : { position: places[mo] };
+				return M.monitorCall(mon, root.savedDisplays, delta);
+			}).join(" ")
+			: M.monitorCall(m, root.savedDisplays, change);
+		Hypr.evalLua(lua, said => {
 			if (said === "ok") {
-				var next = Object.assign({}, root.savedDisplays);
+				var next = places ? M.applyPlaces(root.savedDisplays, places) : Object.assign({}, root.savedDisplays);
 				next[out] = Object.assign({}, next[out], change);
 				root.savedDisplays = next;
 				root.writeDisplays();
+				Hyprland.refreshMonitors();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 			}
@@ -1036,13 +1046,8 @@ Singleton {
 		var targets = root.monitors.filter(m => places[M.displayOutput(m)] !== undefined);
 		var rects = targets.map(m => {
 			var parts = String(places[M.displayOutput(m)]).split("x").map(Number);
-			var turned = m.transform % 2 === 1;
-			return {
-				x: parts[0],
-				y: parts[1],
-				w: Math.round((turned ? m.height : m.width) / m.scale),
-				h: Math.round((turned ? m.width : m.height) / m.scale)
-			};
+			var sz = M.logicalSize(m);
+			return { x: parts[0], y: parts[1], w: sz.w, h: sz.h };
 		});
 		if (rects.length > 1 && !M.layoutValid(rects)) {
 			root.lastError = "Screens must touch without overlapping";
@@ -1051,23 +1056,9 @@ Singleton {
 		var calls = targets.map(m => M.monitorCall(m, root.savedDisplays, { position: places[M.displayOutput(m)] }));
 		Hypr.evalLua(calls.join(" "), said => {
 			if (said === "ok") {
-				var next = Object.assign({}, root.savedDisplays);
-				var keys = Object.keys(places).sort();
-				var layout = {};
-				for (const o of keys) {
-					layout[o] = places[o];
-					if (next[o] && next[o].position !== undefined) {
-						var d = Object.assign({}, next[o]);
-						delete d.position;
-						if (Object.keys(d).length === 0)
-							delete next[o];
-						else
-							next[o] = d;
-					}
-				}
-				next[M.layoutKey(keys)] = layout;
-				root.savedDisplays = next;
+				root.savedDisplays = M.applyPlaces(root.savedDisplays, places);
 				root.writeDisplays();
+				Hyprland.refreshMonitors();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
 			}
@@ -1099,16 +1090,16 @@ Singleton {
 	}
 
 	Process {
-		id: describe
+		id: hyprDescribe
 		property var answer
 		command: ["hyprctl", "descriptions", "-j"]
 		stdout: StdioCollector {
 			onStreamFinished: {
-				if (this.text === describe.answer)
+				if (this.text === hyprDescribe.answer)
 					return;
 				try {
 					root.hyprOptions = JSON.parse(this.text);
-					describe.answer = this.text;
+					hyprDescribe.answer = this.text;
 				} catch (e) {
 					root.lastError = "hyprctl descriptions: " + e;
 				}
@@ -1169,7 +1160,7 @@ Singleton {
 		onSaved: {
 			if (root.reloadWhenSaved) {
 				root.reloadWhenSaved = false;
-				Hypr.reload(() => { if (!describe.running) describe.running = true; });
+				Hypr.reload(() => { if (!hyprDescribe.running) hyprDescribe.running = true; });
 			}
 		}
 		onLoaded: root.saved = M.parseTable(this.text(), true)

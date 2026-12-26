@@ -473,6 +473,56 @@ test("SettingsModel handles 2D monitor arrangement overlap, touching, gaps, stop
 		"eDP-1": "0x360",
 		"DP-1": "1920x0",
 	});
+
+	// snapScale recovers exact N/120 steps from Hyprland's 2-decimal rounded IPC scale.
+	assert.equal(SettingsModel.snapScale(1.33), 160 / 120);
+	assert.equal(SettingsModel.snapScale(0.83), 100 / 120);
+	same(SettingsModel.logicalSize({ width: 1920, height: 1080, scale: 1.33, transform: 0 }), { w: 1440, h: 810 });
+
+	// reflowLayout keeps 3 monitors flush with zero overlap/gap across fractional scale changes.
+	const mons = [
+		{ name: "DP-8", description: "DP8", width: 1920, height: 1080, refreshRate: 60, x: 0, y: 0, scale: 0.9, transform: 0 },
+		{ name: "DP-7", description: "DP7", width: 1920, height: 1080, refreshRate: 60, x: 2133, y: 0, scale: 0.9, transform: 0 },
+		{ name: "eDP-1", description: "EDP", width: 1920, height: 1080, refreshRate: 165, x: 213, y: 1200, scale: 1, transform: 0 },
+	];
+	for (const nextScale of [1, 0.75, 160 / 120, 100 / 120, 0.85]) {
+		const places = SettingsModel.reflowLayout(mons, "desc:DP8", { scale: nextScale });
+		const rects = mons.map(m => {
+			const out = SettingsModel.displayOutput(m);
+			const [px, py] = places[out].split("x").map(Number);
+			const sz = SettingsModel.logicalSize(m, out === "desc:DP8" ? { scale: nextScale } : null);
+			return { output: out, x: px, y: py, w: sz.w, h: sz.h };
+		});
+		assert.equal(SettingsModel.layoutValid(rects), true, `layout invalid after scale ${nextScale}`);
+	}
+
+	const updated = SettingsModel.applyPlaces({ "desc:DP8": { scale: 0.9, position: "0x0" } }, { "desc:DP8": "0x0", "desc:DP7": "1920x0" });
+	assert.equal(updated["desc:DP8"].position, undefined);
+	same(updated["layout:desc:DP7|desc:DP8"], { "desc:DP7": "1920x0", "desc:DP8": "0x0" });
+
+	// Moving a bridge monitor freely snaps around peers, re-attaches detached peers on commit, and normalizes to (0, 0).
+	const tri = [
+		{ output: "desc:DP8", x: 0, y: 0, w: 2133, h: 1200 },
+		{ output: "desc:DP7", x: 2133, y: 0, w: 2133, h: 1200 },
+		{ output: "desc:EDP", x: 213, y: 1200, w: 1920, h: 1080 },
+	];
+	const dragged = SettingsModel.snapped(tri, 0, 4260, 12, 30);
+	same(dragged, { x: 4266, y: 0 });
+	const committed = SettingsModel.commitMove(tri, 0, dragged.x, dragged.y);
+	assert.equal(SettingsModel.layoutValid(committed), true);
+	assert.equal(Math.min(...committed.map(d => d.x)), 0);
+	assert.equal(Math.min(...committed.map(d => d.y)), 0);
+	// Fuzz random drop positions across all 3 monitors: every committed layout stays valid and normalized.
+	let state = tri;
+	for (const [idx, tx, ty] of [
+		[1, 100, 100], [2, 1500, -500], [0, -3000, 2000], [1, 2100, 1180], [2, 5000, 5000], [0, 500, 500],
+	]) {
+		const snapPos = SettingsModel.snapped(state, idx, tx, ty, 30);
+		state = SettingsModel.commitMove(state, idx, snapPos.x, snapPos.y);
+		assert.equal(SettingsModel.layoutValid(state), true, `invalid after dragging ${idx} to ${tx},${ty}`);
+		assert.equal(Math.min(...state.map(d => d.x)), 0);
+		assert.equal(Math.min(...state.map(d => d.y)), 0);
+	}
 });
 
 // --- CommandQueue.js ---------------------------------------------------------

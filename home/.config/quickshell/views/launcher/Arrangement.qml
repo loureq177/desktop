@@ -3,18 +3,22 @@ import "../../widgets"
 import "../../SettingsModel.js" as M
 import QtQuick
 
-// The screens as they stand on the desk, in logical pixels: arrows move the chosen one to the
-// next edge or alignment of the others, Tab chooses, a drag snaps to edges. Only a draft
-// until Settings.arrange takes it.
+// Displays in logical pixels: drag with live magnetic edge-snapping (never overlapping or
+// losing declarative bindings), or move with arrows and Tab. Applied only on Enter / Apply.
 Item {
 	id: root
 
-	// { name, output, label, x, y, w, h }, the parked panel left out.
+	// { name, output, label, x, y, w, h }, active monitors only.
 	property var draft: []
 	property int selected: 0
 	property bool dirty: false
 
-	// The buttons, for the mouse: Enter and Esc for the keys.
+	// Active drag state (purely declarative — tile x/y bindings are never overwritten by drag.target).
+	property int dragIndex: -1
+	property int dragX: 0
+	property int dragY: 0
+	property var frozenBox: null
+
 	signal applyRequested()
 	signal cancelRequested()
 
@@ -23,60 +27,81 @@ Item {
 			return { x: 0, y: 0, w: 1, h: 1 };
 		var x0 = Math.min(...draft.map(d => d.x)), y0 = Math.min(...draft.map(d => d.y));
 		var x1 = Math.max(...draft.map(d => d.x + d.w)), y1 = Math.max(...draft.map(d => d.y + d.h));
-		return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+		return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
 	}
-	readonly property real zoom: Math.max(0.01, Math.min((width - 48) / box.w, (height - 72) / box.h))
-	readonly property real originX: (width - box.w * zoom) / 2 - box.x * zoom
-	readonly property real originY: (height - 24 - box.h * zoom) / 2 - box.y * zoom
-	// A screen touching none of the others: the pointer could not reach it.
+	// Keep canvas framing stable while dragging so the screen under the pointer never jumps.
+	readonly property var viewBox: frozenBox ?? box
+	readonly property real zoom: Math.max(0.01, Math.min((width - 64) / viewBox.w, (height - 88) / viewBox.h))
+	readonly property real originX: (width - viewBox.w * zoom) / 2 - viewBox.x * zoom
+	readonly property real originY: (height - 28 - viewBox.h * zoom) / 2 - viewBox.y * zoom
 	readonly property bool apart: M.apart(draft)
+
+	// Screen-pixel snap reach for aligning edges and centers while dragging.
+	readonly property int snap: 18
 
 	function load(): void {
 		var list = Settings.monitors.filter(m => M.isActiveMonitor(m)).map(m => {
-			var turned = m.transform % 2 === 1;
+			var sz = M.logicalSize(m);
 			return {
 				name: m.name,
 				output: M.displayOutput(m),
 				label: M.displayName(m),
 				x: m.x,
 				y: m.y,
-				w: Math.round((turned ? m.height : m.width) / m.scale),
-				h: Math.round((turned ? m.width : m.height) / m.scale),
+				w: sz.w,
+				h: sz.h,
 				focused: m.focused
 			};
 		});
 		draft = list;
 		selected = Math.max(0, list.findIndex(d => d.focused));
+		dragIndex = -1;
+		frozenBox = null;
 		dirty = false;
 	}
 
-	function place(i: int, x: int, y: int): bool {
-		if (!M.canPlace(draft, i, x, y))
-			return false;
-		var next = draft.slice();
-		next[i] = Object.assign({}, draft[i], { x: x, y: y });
-		draft = next;
+	function commit(i: int, x: int, y: int): void {
+		draft = M.commitMove(draft, i, x, y);
 		dirty = true;
-		return true;
 	}
 
-	// The next place along one axis: beside another screen, or level with its edges.
+	function beginDrag(i: int): void {
+		if (i < 0 || i >= draft.length)
+			return;
+		frozenBox = box;
+		dragIndex = i;
+		dragX = draft[i].x;
+		dragY = draft[i].y;
+	}
+
+	function updateDrag(rawX: real, rawY: real): void {
+		if (dragIndex < 0 || dragIndex >= draft.length)
+			return;
+		var p = M.snapped(draft, dragIndex, rawX, rawY, snap / zoom);
+		dragX = p.x;
+		dragY = p.y;
+	}
+
+	function endDrag(applyMove: bool): void {
+		var i = dragIndex;
+		var tx = dragX, ty = dragY;
+		dragIndex = -1;
+		frozenBox = null;
+		if (applyMove && i >= 0 && i < draft.length)
+			commit(i, tx, ty);
+	}
+
 	function move(dx: int, dy: int): void {
+		if (dragIndex >= 0)
+			return;
 		var stop = M.moveStop(draft, selected, dx, dy);
 		if (stop)
-			place(selected, stop.x, stop.y);
+			commit(selected, stop.x, stop.y);
 	}
 
 	function choose(delta: int): void {
-		if (draft.length > 0)
+		if (draft.length > 0 && dragIndex < 0)
 			selected = (selected + delta + draft.length) % draft.length;
-	}
-
-	// Within this many screen pixels a dragged edge meets another's.
-	readonly property int snap: 14
-
-	function snapped(i: int, x: real, y: real): var {
-		return M.snapped(draft, i, x, y, snap / zoom);
 	}
 
 	function places(): var {
@@ -91,21 +116,18 @@ Item {
 			required property var modelData
 			required property int index
 			readonly property bool chosen: index === root.selected
-			property bool dragging: false
+			readonly property bool dragging: index === root.dragIndex
+			readonly property int logicalX: dragging ? root.dragX : modelData.x
+			readonly property int logicalY: dragging ? root.dragY : modelData.y
 
-			function follow(): void {
-				x = Qt.binding(() => root.originX + screen.modelData.x * root.zoom);
-				y = Qt.binding(() => root.originY + screen.modelData.y * root.zoom);
-			}
-
-			Component.onCompleted: follow()
+			x: root.originX + logicalX * root.zoom
+			y: root.originY + logicalY * root.zoom
 			width: modelData.w * root.zoom
 			height: modelData.h * root.zoom
 			radius: Theme.roundingElement
-			// Chosen as anything on or picked is: a tint and its edge, one width.
-			color: chosen ? Theme.tint() : Theme.bgHover
-			border.width: Theme.hairline
-			border.color: chosen ? Theme.tintBorder() : Theme.border
+			color: chosen || dragging ? Theme.tint() : Theme.bgHover
+			border.width: dragging ? 2 : Theme.hairline
+			border.color: chosen || dragging ? Theme.tintBorder() : Theme.border
 			z: dragging ? 2 : chosen ? 1 : 0
 
 			Column {
@@ -119,7 +141,7 @@ Item {
 					width: parent.width
 					text: screen.modelData.name
 					font.bold: true
-					color: screen.chosen ? Theme.accentBlue : Theme.textMain
+					color: screen.chosen || screen.dragging ? Theme.accentBlue : Theme.textMain
 					elide: Text.ElideRight
 				}
 
@@ -137,7 +159,7 @@ Item {
 				anchors.left: parent.left
 				anchors.bottom: parent.bottom
 				anchors.margins: 10
-				text: screen.modelData.w + "×" + screen.modelData.h + " at " + screen.modelData.x + ", " + screen.modelData.y
+				text: screen.modelData.w + "×" + screen.modelData.h + " at " + screen.logicalX + ", " + screen.logicalY
 				tabular: true
 				font.pixelSize: Theme.fontSizeTiny
 				color: Theme.textDim
@@ -146,18 +168,47 @@ Item {
 			MouseArea {
 				anchors.fill: parent
 				cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-				drag.target: screen
-				drag.threshold: 4
-				onPressed: root.selected = screen.index
-				drag.onActiveChanged: {
-					if (drag.active) {
-						screen.dragging = true;
+				property real pressMouseX: 0
+				property real pressMouseY: 0
+				property int startX: 0
+				property int startY: 0
+				property bool moved: false
+
+				onPressed: mouse => {
+					root.selected = screen.index;
+					var pt = mapToItem(root, mouse.x, mouse.y);
+					pressMouseX = pt.x;
+					pressMouseY = pt.y;
+					startX = screen.modelData.x;
+					startY = screen.modelData.y;
+					moved = false;
+				}
+				onPositionChanged: mouse => {
+					if (!pressed || root.draft.length < 2)
 						return;
+					var pt = mapToItem(root, mouse.x, mouse.y);
+					if (!moved && Math.hypot(pt.x - pressMouseX, pt.y - pressMouseY) < 4)
+						return;
+					if (!moved) {
+						moved = true;
+						root.beginDrag(screen.index);
 					}
-					var p = root.snapped(screen.index, (screen.x - root.originX) / root.zoom, (screen.y - root.originY) / root.zoom);
-					screen.dragging = false;
-					if (!root.place(screen.index, p.x, p.y) && typeof screen.follow === "function")
-						screen.follow();
+					root.updateDrag(
+						startX + (pt.x - pressMouseX) / root.zoom,
+						startY + (pt.y - pressMouseY) / root.zoom
+					);
+				}
+				onReleased: {
+					if (moved) {
+						moved = false;
+						root.endDrag(true);
+					}
+				}
+				onCanceled: {
+					if (moved) {
+						moved = false;
+						root.endDrag(false);
+					}
 				}
 			}
 		}

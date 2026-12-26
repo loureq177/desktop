@@ -273,12 +273,25 @@ function layoutValid(draft) {
 	return !apart(draft);
 }
 
-function canPlace(draft, i, x, y) {
+function canSlide(draft, i, x, y) {
 	var moved = Object.assign({}, draft[i], { x: x, y: y });
-	if (draft.some((o, j) => j !== i && overlaps(moved, o)))
+	var touches = false;
+	for (var j = 0; j < draft.length; j++) {
+		if (j === i)
+			continue;
+		if (overlaps(moved, draft[j]))
+			return false;
+		if (touching(moved, draft[j]))
+			touches = true;
+	}
+	return draft.length < 2 || touches;
+}
+
+function canPlace(draft, i, x, y) {
+	if (!canSlide(draft, i, x, y))
 		return false;
 	var next = draft.slice();
-	next[i] = moved;
+	next[i] = Object.assign({}, draft[i], { x: x, y: y });
 	return !apart(next);
 }
 
@@ -298,58 +311,50 @@ function moveStop(draft, selected, dx, dy) {
 		stops.push(start - size, start, start + length - size, start + length);
 	}
 	stops = stops.filter(v => dir > 0 ? v > at : v < at).sort((a, b) => dir > 0 ? a - b : b - a);
-	for (const v of stops) {
-		var nx = horizontal ? v : s.x, ny = horizontal ? s.y : v;
-		if (canPlace(draft, selected, nx, ny))
-			return { x: nx, y: ny };
-	}
-	// Cross-axis fallback: slide flush onto the nearest neighbor edge in `dir` without leaving a gap.
-	var best = null, bestPrimary = Infinity, bestSecondary = Infinity;
-	for (const o of draft) {
-		if (o === s)
-			continue;
-		var target = horizontal ? (dir > 0 ? o.x + o.w : o.x - s.w) : (dir > 0 ? o.y + o.h : o.y - s.h);
-		if (dir > 0 ? target <= at : target >= at)
-			continue;
-		var pDist = Math.abs(target - at);
-		var oStart = horizontal ? o.y : o.x, oLen = horizontal ? o.h : o.w;
-		var sStart = horizontal ? s.y : s.x, sLen = horizontal ? s.h : s.w;
-		var candidates = [oStart, oStart + oLen - sLen, Math.round(oStart + (oLen - sLen) / 2)];
-		for (const sec of candidates) {
-			var cx = horizontal ? target : sec;
-			var cy = horizontal ? sec : target;
-			if (!canPlace(draft, selected, cx, cy))
+	// Prefer a stop that keeps peers connected; fall back to sliding a bridge screen (commitMove re-attaches peers).
+	for (const check of [canPlace, canSlide]) {
+		for (const v of stops) {
+			var nx = horizontal ? v : s.x, ny = horizontal ? s.y : v;
+			if (check(draft, selected, nx, ny))
+				return { x: nx, y: ny };
+		}
+		var best = null, bestPrimary = Infinity, bestSecondary = Infinity;
+		for (const o of draft) {
+			if (o === s)
 				continue;
-			var sDist = Math.abs(sec - sStart);
-			if (pDist < bestPrimary || (pDist === bestPrimary && sDist < bestSecondary)) {
-				best = { x: cx, y: cy };
-				bestPrimary = pDist;
-				bestSecondary = sDist;
+			var target = horizontal ? (dir > 0 ? o.x + o.w : o.x - s.w) : (dir > 0 ? o.y + o.h : o.y - s.h);
+			if (dir > 0 ? target <= at : target >= at)
+				continue;
+			var pDist = Math.abs(target - at);
+			var oStart = horizontal ? o.y : o.x, oLen = horizontal ? o.h : o.w;
+			var sStart = horizontal ? s.y : s.x, sLen = horizontal ? s.h : s.w;
+			for (const sec of [oStart, oStart + oLen - sLen, Math.round(oStart + (oLen - sLen) / 2)]) {
+				var cx = horizontal ? target : sec;
+				var cy = horizontal ? sec : target;
+				if (!check(draft, selected, cx, cy))
+					continue;
+				var sDist = Math.abs(sec - sStart);
+				if (pDist < bestPrimary || (pDist === bestPrimary && sDist < bestSecondary)) {
+					best = { x: cx, y: cy };
+					bestPrimary = pDist;
+					bestSecondary = sDist;
+				}
 			}
 		}
+		if (best)
+			return best;
 	}
-	return best;
+	return null;
 }
 
-function snapped(draft, i, x, y, reach) {
-	var s = draft[i], bestX = null, bestY = null;
+// Always project monitor `i` onto the nearest non-overlapping, flush peer edge with comfortable contact.
+// Never requires unrelated peers to remain connected during a drag so bridge monitors can move freely.
+function snapped(draft, i, x, y, reach, minFraction) {
+	var s = draft[i];
 	if (!s || draft.length < 2)
 		return { x: Math.round(x), y: Math.round(y) };
-	for (const o of draft) {
-		if (o === s)
-			continue;
-		for (const v of [o.x - s.w, o.x, o.x + o.w - s.w, o.x + o.w])
-			if (Math.abs(v - x) < reach && (bestX === null || Math.abs(v - x) < Math.abs(bestX - x)))
-				bestX = v;
-		for (const v of [o.y - s.h, o.y, o.y + o.h - s.h, o.y + o.h])
-			if (Math.abs(v - y) < reach && (bestY === null || Math.abs(v - y) < Math.abs(bestY - y)))
-				bestY = v;
-	}
-	var rx = Math.round(bestX ?? x), ry = Math.round(bestY ?? y);
-	if (canPlace(draft, i, rx, ry))
-		return { x: rx, y: ry };
-	// Magnetically project onto the nearest valid edge-touching position so drags can never leave a gap or overlap.
-	var snapCoord = (val, minV, maxV, anchors) => {
+	var rx = Math.round(x), ry = Math.round(y);
+	var snapAxis = (val, minV, maxV, anchors) => {
 		var c = Math.max(minV, Math.min(maxV, val));
 		var chosen = c, best = reach;
 		for (const a of anchors) {
@@ -364,17 +369,26 @@ function snapped(draft, i, x, y, reach) {
 	for (const o of draft) {
 		if (o === s)
 			continue;
+		var minY = minFraction
+			? Math.floor(Math.min(s.h, o.h) * minFraction)
+			: Math.min(120, Math.floor(Math.min(s.h, o.h) / 2));
+		var minX = minFraction
+			? Math.floor(Math.min(s.w, o.w) * minFraction)
+			: Math.min(120, Math.floor(Math.min(s.w, o.w) / 2));
 		var yAnchors = [o.y, o.y + o.h - s.h, Math.round(o.y + (o.h - s.h) / 2)];
 		var xAnchors = [o.x, o.x + o.w - s.w, Math.round(o.x + (o.w - s.w) / 2)];
-		var cy = snapCoord(ry, o.y - s.h + 1, o.y + o.h - 1, yAnchors);
-		var cx = snapCoord(rx, o.x - s.w + 1, o.x + o.w - 1, xAnchors);
+		// Only offer a seam-center snap when another peer actually shares `o`'s right edge.
+		if (draft.some(p => p !== s && p !== o && p.x === o.x + o.w))
+			xAnchors.push(Math.round(o.x + o.w - s.w / 2));
+		var cy = snapAxis(ry, o.y - s.h + minY, o.y + o.h - minY, yAnchors);
+		var cx = snapAxis(rx, o.x - s.w + minX, o.x + o.w - minX, xAnchors);
 		for (const p of [
 			{ x: o.x - s.w, y: cy },
 			{ x: o.x + o.w, y: cy },
 			{ x: cx, y: o.y - s.h },
 			{ x: cx, y: o.y + o.h },
 		]) {
-			if (!canPlace(draft, i, p.x, p.y))
+			if (!canSlide(draft, i, p.x, p.y))
 				continue;
 			var d2 = (p.x - x) * (p.x - x) + (p.y - y) * (p.y - y);
 			if (d2 < bestD2) {
@@ -386,6 +400,64 @@ function snapped(draft, i, x, y, reach) {
 	return bestPos ?? { x: s.x, y: s.y };
 }
 
+function normalizeDraft(draft) {
+	if (draft.length === 0)
+		return [];
+	var x0 = Math.min(...draft.map(d => d.x)), y0 = Math.min(...draft.map(d => d.y));
+	return draft.map(d => Object.assign({}, d, { x: d.x - x0, y: d.y - y0 }));
+}
+
+// Commit monitor `i` at `(x, y)`, re-attach any peers left detached (e.g. after moving a bridge screen),
+// and normalize origin to (0, 0). Always returns a connected, overlap-free layout.
+function commitMove(draft, i, x, y) {
+	if (!draft || i < 0 || i >= draft.length)
+		return draft || [];
+	var next = draft.map(d => Object.assign({}, d));
+	var p = canSlide(next, i, Math.round(x), Math.round(y))
+		? { x: Math.round(x), y: Math.round(y) }
+		: snapped(next, i, x, y, 0);
+	next[i].x = p.x;
+	next[i].y = p.y;
+	if (!layoutValid(next)) {
+		// Keep the component connected to monitor `i` fixed, then snap detached peers flush onto it.
+		var inComp = {};
+		inComp[i] = true;
+		var queue = [i];
+		while (queue.length > 0) {
+			var cur = queue.shift();
+			for (var j = 0; j < next.length; j++) {
+				if (!inComp[j] && !overlaps(next[cur], next[j]) && touching(next[cur], next[j])) {
+					inComp[j] = true;
+					queue.push(j);
+				}
+			}
+		}
+		var placed = Object.keys(inComp).map(k => next[Number(k)]);
+		var remaining = next.map((d, idx) => ({ d: d, idx: idx })).filter(e => !inComp[e.idx]);
+		while (remaining.length > 0) {
+			var bestIdx = 0, bestDist = Infinity;
+			for (var r = 0; r < remaining.length; r++) {
+				var cand = remaining[r].d;
+				var cx = cand.x + cand.w / 2, cy = cand.y + cand.h / 2;
+				for (const pl of placed) {
+					var dx = cx - (pl.x + pl.w / 2), dy = cy - (pl.y + pl.h / 2);
+					var dist = dx * dx + dy * dy;
+					if (dist < bestDist) {
+						bestDist = dist;
+						bestIdx = r;
+					}
+				}
+			}
+			var item = remaining.splice(bestIdx, 1)[0];
+			placed.push(item.d);
+			var attached = snapped(placed, placed.length - 1, item.d.x, item.d.y, 240, 0.5);
+			item.d.x = attached.x;
+			item.d.y = attached.y;
+		}
+	}
+	return normalizeDraft(next);
+}
+
 function normalizePlaces(draft) {
 	if (draft.length === 0)
 		return {};
@@ -394,6 +466,82 @@ function normalizePlaces(draft) {
 	for (const d of draft)
 		places[d.output] = (d.x - x0) + "x" + (d.y - y0);
 	return places;
+}
+
+// Recover Hyprland's exact N/120 Wayland fractional scale from 2-decimal IPC values (e.g. 1.33 -> 160/120).
+function snapScale(scale) {
+	var s = Number(scale) || 1;
+	var snapped = Math.round(s * 120) / 120;
+	return snapped > 0 && Math.abs(snapped - s) < 0.005 ? snapped : s;
+}
+
+function logicalSize(m, change) {
+	var mm = /^(\d+)x(\d+)/.exec(String(change?.mode || ""));
+	var pw = mm ? Number(mm[1]) : m.width;
+	var ph = mm ? Number(mm[2]) : m.height;
+	var scale = snapScale(change?.scale ?? m.scale);
+	var turned = ((change?.transform ?? m.transform) % 2) === 1;
+	return { w: Math.round((turned ? ph : pw) / scale), h: Math.round((turned ? pw : ph) / scale) };
+}
+
+// Keep monitors flush with zero overlaps or gaps after one monitor changes scale, mode, or rotation.
+function reflowLayout(monitors, targetOutput, change) {
+	var active = (monitors || []).filter(m => isActiveMonitor(m));
+	if (active.length < 2)
+		return null;
+	var rects = active.map(m => {
+		var out = displayOutput(m);
+		var sz = logicalSize(m, out === targetOutput ? change : null);
+		return { output: out, x: m.x, y: m.y, w: sz.w, h: sz.h };
+	});
+	var ti = rects.findIndex(r => r.output === targetOutput);
+	if (ti < 0)
+		return null;
+	var old = logicalSize(active[ti]);
+	var dw = rects[ti].w - old.w, dh = rects[ti].h - old.h;
+	if (dw === 0 && dh === 0 && layoutValid(rects))
+		return null;
+	for (var i = 0; i < rects.length; i++) {
+		if (i === ti)
+			continue;
+		if (rects[i].x >= rects[ti].x + old.w)
+			rects[i].x += dw;
+		if (rects[i].y >= rects[ti].y + old.h)
+			rects[i].y += dh;
+	}
+	if (!layoutValid(rects)) {
+		var reach = Math.max(Math.abs(dw), Math.abs(dh)) + 1;
+		var placed = [rects[ti]];
+		var rest = rects.filter((_, i) => i !== ti)
+			.sort((a, b) => (a.y - b.y) || (a.x - b.x));
+		for (const r of rest) {
+			placed.push(Object.assign({}, r));
+			var p = snapped(placed, placed.length - 1, r.x, r.y, reach);
+			placed[placed.length - 1].x = p.x;
+			placed[placed.length - 1].y = p.y;
+		}
+		rects = placed;
+	}
+	return layoutValid(rects) ? normalizePlaces(rects) : null;
+}
+
+function applyPlaces(savedDisplays, places) {
+	var next = Object.assign({}, savedDisplays);
+	var keys = Object.keys(places).sort();
+	var layout = {};
+	for (const o of keys) {
+		layout[o] = places[o];
+		if (next[o] && next[o].position !== undefined) {
+			var d = Object.assign({}, next[o]);
+			delete d.position;
+			if (Object.keys(d).length === 0)
+				delete next[o];
+			else
+				next[o] = d;
+		}
+	}
+	next[layoutKey(keys)] = layout;
+	return next;
 }
 
 // Power profiles eligible for switching right now: Performance is excluded on battery
