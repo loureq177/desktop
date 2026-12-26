@@ -12,11 +12,11 @@ from typing import Any
 from hal import HalError
 
 
-def _runtime_dir() -> Path:
+def runtime_dir() -> Path:
     return Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
 
 
-def _state_dir() -> Path:
+def state_dir() -> Path:
     return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
 
 
@@ -28,7 +28,7 @@ def _libexec_dir() -> Path:
     return Path.home() / ".local/libexec/hal"
 
 
-def _libexec(name: str) -> str:
+def libexec(name: str) -> str:
     candidate = _libexec_dir() / name
     if candidate.is_file() and os.access(candidate, os.X_OK):
         return str(candidate)
@@ -41,7 +41,7 @@ def _libexec(name: str) -> str:
     raise HalError(f"required helper not found: {name}")
 
 
-def _bin(name: str) -> str:
+def find_bin(name: str) -> str:
     found = shutil.which(name)
     if found:
         return found
@@ -51,7 +51,7 @@ def _bin(name: str) -> str:
     raise HalError(f"required program not found: {name}")
 
 
-def _run(
+def run(
     argv: list[str],
     *,
     input_bytes: bytes | None = None,
@@ -71,7 +71,7 @@ def _run(
 
 
 def qs_hal(fn: str, *args: str, timeout: float = 6.0) -> Any:
-    proc = _run([_bin("qs"), "ipc", "call", "hal", fn, *args], timeout=timeout)
+    proc = run([find_bin("qs"), "ipc", "call", "hal", fn, *args], timeout=timeout)
     out = proc.stdout.decode(errors="replace").strip()
     if proc.returncode != 0 or not out:
         err = proc.stderr.decode(errors="replace").strip()
@@ -86,13 +86,13 @@ def qs_hal(fn: str, *args: str, timeout: float = 6.0) -> Any:
 
 
 def hypr_json(cmd: str, *, timeout: float = 5.0) -> Any:
-    proc = _run([_bin("hyprctl"), cmd, "-j"], timeout=timeout, check=True)
+    proc = run([find_bin("hyprctl"), cmd, "-j"], timeout=timeout, check=True)
     text = proc.stdout.decode(errors="replace").strip()
     return json.loads(text) if text else None
 
 
 def hypr_dispatch(lua_expr: str) -> str:
-    proc = _run([_bin("hyprctl"), "dispatch", lua_expr], timeout=5.0)
+    proc = run([find_bin("hyprctl"), "dispatch", lua_expr], timeout=5.0)
     out = proc.stdout.decode(errors="replace").strip()
     if proc.returncode != 0 or (out and out != "ok"):
         raise HalError(out or proc.stderr.decode(errors="replace").strip() or "hyprctl dispatch failed")
@@ -100,14 +100,14 @@ def hypr_dispatch(lua_expr: str) -> str:
 
 
 def hypr_eval(lua_expr: str) -> str:
-    proc = _run([_bin("hyprctl"), "eval", lua_expr], timeout=5.0)
+    proc = run([find_bin("hyprctl"), "eval", lua_expr], timeout=5.0)
     out = proc.stdout.decode(errors="replace").strip()
     if proc.returncode != 0:
         raise HalError(out or proc.stderr.decode(errors="replace").strip() or "hyprctl eval failed")
     return out
 
 
-def _lua_quote(text: str) -> str:
+def lua_quote(text: str) -> str:
     escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
     return f'"{escaped}"'
 
@@ -135,7 +135,7 @@ def _rects_touch(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return side or stacked
 
 
-def _monitors_valid(monitors: list[dict[str, Any]]) -> dict[str, Any]:
+def monitors_valid(monitors: list[dict[str, Any]]) -> dict[str, Any]:
     active = _active_monitor_rects(monitors)
     overlaps = [
         (active[i]["name"], active[j]["name"])

@@ -25,13 +25,13 @@ def _resolve_toggle(act: str, current: bool, label: str) -> bool:
 
 
 def _mode_awake(act: str) -> dict[str, Any]:
-    is_on = ipc._run(["systemctl", "--user", "is-active", "--quiet", "awake-inhibit.service"]).returncode == 0
+    is_on = ipc.run(["systemctl", "--user", "is-active", "--quiet", "awake-inhibit.service"]).returncode == 0
     if act == "status":
         return {"awake": is_on}
     want = _resolve_toggle(act, is_on, "awake")
     if want != is_on:
-        ipc._run([ipc._libexec("awake-toggle")], check=True)
-    now_on = ipc._run(["systemctl", "--user", "is-active", "--quiet", "awake-inhibit.service"]).returncode == 0
+        ipc.run([ipc.libexec("awake-toggle")], check=True)
+    now_on = ipc.run(["systemctl", "--user", "is-active", "--quiet", "awake-inhibit.service"]).returncode == 0
     return {"awake": now_on}
 
 
@@ -42,12 +42,12 @@ def _mode_battery_care(act: str) -> dict[str, Any]:
         return {"batteryCare": is_on, "supported": bool(cur.get("batteryCareSupported"))}
     want = _resolve_toggle(act, is_on, "battery-care")
     if want != is_on:
-        ipc._run([ipc._libexec("battery-care"), "on" if want else "off"], check=True)
+        ipc.run([ipc.libexec("battery-care"), "on" if want else "off"], check=True)
     return {"batteryCare": want}
 
 
 def _mode_timer(act: str, raw_action: str, value: str) -> dict[str, Any]:
-    state_file = ipc._runtime_dir() / "timer"
+    state_file = ipc.runtime_dir() / "timer"
     if act == "status":
         cur = ipc.qs_hal("mode", "status", "", "")
         return {
@@ -56,24 +56,24 @@ def _mode_timer(act: str, raw_action: str, value: str) -> dict[str, Any]:
             "raw": state_file.read_text().strip() if state_file.is_file() else "",
         }
     if act == "stop":
-        ipc._run([ipc._libexec("timer"), "stop"], check=True)
+        ipc.run([ipc.libexec("timer"), "stop"], check=True)
         return {"active": False}
     spec = value if act == "set" else raw_action
     if not spec:
         raise HalError("timer duration required (e.g. 25m, 90s, 1h30m)")
-    ipc._run([ipc._libexec("timer"), spec], check=True)
+    ipc.run([ipc.libexec("timer"), spec], check=True)
     return {"active": True, "spec": spec}
 
 
 def _mode_dictation(act: str) -> dict[str, Any]:
-    state_file = ipc._runtime_dir() / "dictation"
+    state_file = ipc.runtime_dir() / "dictation"
     if act == "status":
         return {"state": state_file.read_text().strip() if state_file.is_file() else "idle"}
     if act not in {"toggle", "stop", "cancel"}:
         raise HalError(f"unknown dictation action: {act}")
     args = [] if act == "toggle" else [act]
     proc = subprocess.Popen(
-        [ipc._libexec("dictation"), *args],
+        [ipc.libexec("dictation"), *args],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -94,10 +94,10 @@ def op_mode(domain: str = "status", action: str = "status", value: str = "") -> 
         "timer": lambda: _mode_timer(act, action, value),
         "dictation": lambda: _mode_dictation(act),
     }
-    fn = handlers.get(dom)
-    if fn is None:
+    handler = handlers.get(dom)
+    if handler is None:
         raise HalError(f"unknown mode domain: {domain}")
-    return fn()
+    return handler()
 
 
 def op_audio(action: str = "status", target: str = "", value: str = "") -> Any:
@@ -123,8 +123,8 @@ def op_notif(action: str = "list", target: str = "", arg: str = "") -> Any:
 
 
 def _look_dump() -> dict[str, Any]:
-    p = ipc._run([ipc._libexec("apply-ui"), "--dump"], check=True)
-    return json.loads(p.stdout.decode(errors="replace"))
+    proc = ipc.run([ipc.libexec("apply-ui"), "--dump"], check=True)
+    return json.loads(proc.stdout.decode(errors="replace"))
 
 
 def _look_themes() -> dict[str, Any]:
@@ -151,29 +151,29 @@ def _look_accent(value: str) -> dict[str, Any]:
         ]
         return {"current": cur, "choices": choices}
     if value == "reset":
-        ipc._run([ipc._libexec("apply-ui"), "--reset=colors.accent_blue"], check=True)
+        ipc.run([ipc.libexec("apply-ui"), "--reset=colors.accent_blue"], check=True)
         return {"accent": "default"}
-    ipc._run([ipc._libexec("apply-ui"), f"--set=colors.accent_blue={value}"], check=True)
+    ipc.run([ipc.libexec("apply-ui"), f"--set=colors.accent_blue={value}"], check=True)
     return {"accent": value}
 
 
 def _look_apply(flag: str, value: str, key: str, err_msg: str) -> dict[str, Any]:
     if not value:
         raise HalError(err_msg)
-    ipc._run([ipc._libexec("apply-ui"), f"{flag}{value}"], check=True)
+    ipc.run([ipc.libexec("apply-ui"), f"{flag}{value}"], check=True)
     return {key: value}
 
 
 def _look_wallpapers() -> dict[str, Any]:
-    p = ipc._run([ipc._libexec("wallpaper"), "list"], check=True)
-    items = [ln.strip() for ln in p.stdout.decode(errors="replace").splitlines() if ln.strip()]
+    proc = ipc.run([ipc.libexec("wallpaper"), "list"], check=True)
+    items = [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
     return {"wallpapers": items, "current": ipc.qs_hal("look", "status", "").get("wallpaper")}
 
 
 def _look_set_wallpaper(value: str) -> dict[str, Any]:
     if not value:
         raise HalError("wallpaper path or name required")
-    ipc._run([ipc._libexec("wallpaper"), "set", value], check=True)
+    ipc.run([ipc.libexec("wallpaper"), "set", value], check=True)
     return {"wallpaper": value}
 
 
@@ -190,10 +190,10 @@ def op_look(action: str = "status", value: str = "") -> Any:
         "set": lambda: _look_apply("--set=", value if "=" in value else "", "set", "set expects section.key=value"),
         "reset": lambda: _look_apply("--reset=", value, "reset", "reset expects section.key"),
     }
-    fn = handlers.get(act)
-    if fn is None:
+    handler = handlers.get(act)
+    if handler is None:
         raise HalError(f"unknown look action: {action}")
-    return fn()
+    return handler()
 
 
 def op_prefs(action: str = "list", key: str = "", value: str = "") -> Any:
@@ -217,11 +217,11 @@ def op_app(action: str = "list", target: str = "", extra: str = "") -> Any:
     if act in {"list", "launch"}:
         return ipc.qs_hal("apps", act, target)
     if act == "defaults":
-        p = ipc._run([ipc._libexec("default-apps"), "dump"], check=True)
-        return json.loads(p.stdout.decode(errors="replace"))
+        proc = ipc.run([ipc.libexec("default-apps"), "dump"], check=True)
+        return json.loads(proc.stdout.decode(errors="replace"))
     if act == "default":
         if not target or not extra:
             raise HalError("default expects <role> <app.desktop>")
-        ipc._run([ipc._libexec("default-apps"), "set", target, extra], check=True)
+        ipc.run([ipc.libexec("default-apps"), "set", target, extra], check=True)
         return {"role": target, "desktop": extra}
     raise HalError(f"unknown app action: {action} (expected list|launch|defaults|default)")

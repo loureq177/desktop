@@ -24,7 +24,7 @@ compromise on functionality.
   `SUPER + H/L` to step across workspaces), plus your apps on special workspaces under
   `SUPER + SHIFT + key` (quickly respond to a message, save a task, check the
   calendar, change music…): configured in `~/.config/apps/apps.toml` (from the catalog
-  in `home/.config/apps/catalog.toml`) and rendered with `apply-apps` (browser too)
+  in `home/.config/apps/catalog.toml`) and rendered with `hal apply-apps` (browser too)
 - **Quickshell**:
     - Launcher (apps, `/commands`, clipboard, emoji, keys, settings): the
       most used first; typing also finds every command, settings and files in
@@ -45,7 +45,7 @@ compromise on functionality.
 - **Theme switcher** in Settings (search "Theme" or `/Settings` in the
   launcher): instant live switching across `~/.config/ui/themes/*.toml` (GitHub,
   Catppuccin, Tokyo Night, Gruvbox, Kanagawa, Nord, Everforest, Matte Black)
-  with matching wallpapers via `apply-ui`: the shell, Hyprland, the lock
+  with matching wallpapers via `hal apply-ui`: the shell, Hyprland, the lock
   screen, Ghostty, Neovim, GTK and Qt programs (qt6ct)
 - Screenshots with edits, screen recording with mic and camera (hardware NVENC/VA-API
   when available), OCR (`OCR_LANG=eng` by default; install extra `tesseract-data-*`
@@ -63,12 +63,12 @@ compromise on functionality.
   changed on the spot, each change undone in one place
 - **LocalSend** for files to and from the phone: started from the launcher, in
   the tray while it runs
-- **Cloud drive** (`cloud-drive add`, or `/Cloud drive` in the launcher): mounts
+- **Cloud drive** (`hal cloud add`, or `/Cloud drive` in the launcher): mounts
   Google Drive, OneDrive, Dropbox, Nextcloud/WebDAV, Proton Drive, or any
   `rclone` remote as `~/Folder` via `cloud-drive@.service`, with a guided
   personal OAuth walkthrough for Google Drive
 - **Keys** under `SUPER + /`: searchable cheatsheet of every bind and shell key
-- `sysupdate`, `sysclean`, and `shell-debug` scripts for maintenance and diagnostics
+- `hal update`, `hal clean`, and `hal debug` for maintenance and diagnostics
 - A notification when the system runs out of RAM and kills an app
 - Wallpaper switcher with live preview (a picker in Settings)
 
@@ -92,7 +92,7 @@ git clone https://github.com/loureq177/hal.git ~/Projects/hal && ~/Projects/hal/
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
 password, once. The browser and special-workspace apps start from the standard
-set in `~/.config/apps/apps.toml` (customize it anytime and run `apply-apps`).
+set in `~/.config/apps/apps.toml` (customize it anytime and run `hal apply-apps`).
 Useful flags:
 
 - `--defaults` — reset `apps.toml` to the standard set and skip the confirmation prompt

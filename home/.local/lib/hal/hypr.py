@@ -12,21 +12,21 @@ _SWAP_DIRS = {"left": "l", "right": "r", "up": "u", "down": "d", "l": "l", "r": 
 
 def _find_window(selector: str) -> dict[str, Any]:
     if not selector:
-        aw = ipc.hypr_json("activewindow") or {}
-        if not aw.get("address"):
+        active = ipc.hypr_json("activewindow") or {}
+        if not active.get("address"):
             raise HalError("no active window")
-        return aw
+        return active
     clients = ipc.hypr_json("clients") or []
     sel = selector[8:] if selector.startswith("address:") else selector
     if sel.startswith("0x"):
-        for c in clients:
-            if str(c.get("address") or "").lower() == sel.lower():
-                return c
+        for client in clients:
+            if str(client.get("address") or "").lower() == sel.lower():
+                return client
         raise HalError(f"window not found: {selector}")
     needle = sel.lower()
-    for c in clients:
-        if needle in str(c.get("class") or "").lower() or needle in str(c.get("title") or "").lower():
-            return c
+    for client in clients:
+        if needle in str(client.get("class") or "").lower() or needle in str(client.get("title") or "").lower():
+            return client
     raise HalError(f"window not found: {selector}")
 
 
@@ -38,7 +38,7 @@ def _resolve_window_address(selector: str) -> str:
     return f"address:{_find_window(selector)['address']}"
 
 
-def _window_geometry(selector: str) -> tuple[str, dict[str, Any]]:
+def window_geometry(selector: str) -> tuple[str, dict[str, Any]]:
     win = _find_window(selector)
     at = win.get("at") or [0, 0]
     size = win.get("size") or [0, 0]
@@ -51,20 +51,20 @@ def _window_list() -> list[dict[str, Any]]:
     clients = ipc.hypr_json("clients") or []
     return [
         {
-            "address": c.get("address"),
-            "class": c.get("class"),
-            "title": c.get("title"),
-            "workspace": (c.get("workspace") or {}).get("name"),
-            "monitor": c.get("monitor"),
-            "floating": bool(c.get("floating")),
-            "pinned": bool(c.get("pinned")),
-            "fullscreen": c.get("fullscreen"),
-            "at": c.get("at"),
-            "size": c.get("size"),
-            "pid": c.get("pid"),
+            "address": client.get("address"),
+            "class": client.get("class"),
+            "title": client.get("title"),
+            "workspace": (client.get("workspace") or {}).get("name"),
+            "monitor": client.get("monitor"),
+            "floating": bool(client.get("floating")),
+            "pinned": bool(client.get("pinned")),
+            "fullscreen": client.get("fullscreen"),
+            "at": client.get("at"),
+            "size": client.get("size"),
+            "pid": client.get("pid"),
         }
-        for c in clients
-        if c.get("mapped")
+        for client in clients
+        if client.get("mapped")
     ]
 
 
@@ -81,16 +81,16 @@ def _window_float(target: str, value: str, extra: str) -> dict[str, Any]:
     else:
         raise HalError("float expects on|off|toggle")
     addr = _resolve_window_address(sel)
-    ipc.hypr_dispatch(f"hl.dsp.window.float({{ action = {ipc._lua_quote(mode)}, window = {ipc._lua_quote(addr)} }})")
+    ipc.hypr_dispatch(f"hl.dsp.window.float({{ action = {ipc.lua_quote(mode)}, window = {ipc.lua_quote(addr)} }})")
     return {"window": addr, "float": mode}
 
 
 def _window_move(target: str, value: str) -> dict[str, Any]:
     if not target:
         raise HalError("target workspace id required")
-    ws_arg = target if target.isdigit() else ipc._lua_quote(target)
+    ws_arg = target if target.isdigit() else ipc.lua_quote(target)
     addr = _resolve_window_address(value)
-    ipc.hypr_dispatch(f"hl.dsp.window.move({{ workspace = {ws_arg}, window = {ipc._lua_quote(addr)} }})")
+    ipc.hypr_dispatch(f"hl.dsp.window.move({{ workspace = {ws_arg}, window = {ipc.lua_quote(addr)} }})")
     return {"window": addr, "workspace": target}
 
 
@@ -103,7 +103,7 @@ def _window_resize(target: str, value: str, extra: str) -> dict[str, Any]:
         raise HalError("resize width and height must be integers", code=2) from err
     addr = _resolve_window_address(extra)
     ipc.hypr_dispatch(
-        f"hl.dsp.window.resize({{ x = {width}, y = {height}, relative = false, window = {ipc._lua_quote(addr)} }})"
+        f"hl.dsp.window.resize({{ x = {width}, y = {height}, relative = false, window = {ipc.lua_quote(addr)} }})"
     )
     return {"window": addr, "width": width, "height": height}
 
@@ -111,7 +111,7 @@ def _window_resize(target: str, value: str, extra: str) -> dict[str, Any]:
 def _window_focus_then(target: str, lua_cmd: str, result: dict[str, Any]) -> dict[str, Any]:
     if target:
         addr = _resolve_window_address(target)
-        ipc.hypr_dispatch(f"hl.dsp.focus({{ window = {ipc._lua_quote(addr)} }})")
+        ipc.hypr_dispatch(f"hl.dsp.focus({{ window = {ipc.lua_quote(addr)} }})")
     ipc.hypr_dispatch(lua_cmd)
     return result
 
@@ -121,20 +121,20 @@ def _window_simple(act: str, target: str) -> dict[str, Any]:
         if not target:
             raise HalError("window selector required (address, class, or title substring)")
         addr = _resolve_window_address(target)
-        ipc.hypr_dispatch(f"hl.dsp.focus({{ window = {ipc._lua_quote(addr)} }})")
+        ipc.hypr_dispatch(f"hl.dsp.focus({{ window = {ipc.lua_quote(addr)} }})")
         return {"focused": addr}
     if act == "close":
         addr = _resolve_window_address(target)
-        ipc.hypr_dispatch(f"hl.dsp.window.close({{ window = {ipc._lua_quote(addr)} }})")
+        ipc.hypr_dispatch(f"hl.dsp.window.close({{ window = {ipc.lua_quote(addr)} }})")
         return {"closed": addr}
     if act == "pin":
         addr = _resolve_window_address(target)
-        ipc.hypr_dispatch(f"hl.dsp.window.pin({{ window = {ipc._lua_quote(addr)} }})")
+        ipc.hypr_dispatch(f"hl.dsp.window.pin({{ window = {ipc.lua_quote(addr)} }})")
         return {"window": addr, "toggled": "pin"}
-    d = _SWAP_DIRS.get(target.lower())
-    if not d:
+    direction = _SWAP_DIRS.get(target.lower())
+    if not direction:
         raise HalError("swap expects left|right|up|down")
-    ipc.hypr_dispatch(f"hl.dsp.window.swap({{ dir = {ipc._lua_quote(d)} }})")
+    ipc.hypr_dispatch(f"hl.dsp.window.swap({{ dir = {ipc.lua_quote(direction)} }})")
     return {"swapped": target.lower()}
 
 
@@ -153,10 +153,10 @@ def op_window(action: str = "list", target: str = "", value: str = "", extra: st
         "move": lambda: _window_move(target, value),
         "resize": lambda: _window_resize(target, value, extra),
     }
-    fn = handlers.get(act)
-    if fn is None:
+    handler = handlers.get(act)
+    if handler is None:
         raise HalError(f"unknown window action: {action}")
-    return fn()
+    return handler()
 
 
 def op_workspace(action: str = "list", target: str = "", extra: str = "") -> Any:
@@ -167,17 +167,17 @@ def op_workspace(action: str = "list", target: str = "", extra: str = "") -> Any
         if not target:
             raise HalError("workspace id or direction required")
         if target in {"left", "right", "up", "down"}:
-            ipc.hypr_dispatch(f'function() require("hyprland.workspaces").focus({ipc._lua_quote(target)}) end')
+            ipc.hypr_dispatch(f'function() require("hyprland.workspaces").focus({ipc.lua_quote(target)}) end')
         elif target.isdigit():
             ipc.hypr_dispatch(f"hl.dsp.focus({{ workspace = {int(target)} }})")
         else:
-            ipc.hypr_dispatch(f"hl.dsp.focus({{ workspace = {ipc._lua_quote(target)} }})")
+            ipc.hypr_dispatch(f"hl.dsp.focus({{ workspace = {ipc.lua_quote(target)} }})")
         return {"focused": target}
     if act == "step":
         if target not in {"left", "right"}:
             raise HalError("step expects left or right")
-        mon_arg = f", {ipc._lua_quote(extra)}" if extra else ""
-        ipc.hypr_dispatch(f'function() require("hyprland.workspaces").step({ipc._lua_quote(target)}{mon_arg}) end')
+        mon_arg = f", {ipc.lua_quote(extra)}" if extra else ""
+        ipc.hypr_dispatch(f'function() require("hyprland.workspaces").step({ipc.lua_quote(target)}{mon_arg}) end')
         return {"stepped": target, "monitor": extra or None}
     if act == "special":
         return ipc.qs_hal("special", target or "list", extra, "")
@@ -188,14 +188,14 @@ def op_monitor(action: str = "list", target: str = "", extra: str = "") -> Any:
     act = action.lower()
     if act in {"list", "layout"}:
         mons = ipc.hypr_json("monitors") or []
-        return {"monitors": mons, "layout": ipc._monitors_valid(mons)}
+        return {"monitors": mons, "layout": ipc.monitors_valid(mons)}
     if act == "dpms":
         if target not in {"on", "off"}:
             raise HalError("dpms expects on or off")
-        mon_part = f", monitor = {ipc._lua_quote(extra)}" if extra else ""
-        ipc.hypr_dispatch(f"hl.dsp.dpms({{ action = {ipc._lua_quote(target)}{mon_part} }})")
+        mon_part = f", monitor = {ipc.lua_quote(extra)}" if extra else ""
+        ipc.hypr_dispatch(f"hl.dsp.dpms({{ action = {ipc.lua_quote(target)}{mon_part} }})")
         return {"dpms": target, "monitor": extra or "all"}
     if act == "reload":
-        ipc._run([ipc._bin("hyprctl"), "reload"], check=True)
+        ipc.run([ipc.find_bin("hyprctl"), "reload"], check=True)
         return {"reloaded": True}
     raise HalError(f"unknown monitor action: {action}")

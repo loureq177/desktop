@@ -13,25 +13,27 @@ from typing import Any
 from hal import DESTRUCTIVE_POWER, HalError, health, hypr, ipc
 
 
+def _network_status() -> Any:
+    proc = ipc.run([ipc.libexec("network"), "status"], check=True)
+    return json.loads(proc.stdout.decode(errors="replace"))
+
+
 def op_net(domain: str = "status", action: str = "status", target: str = "") -> Any:
     dom = domain.lower()
     if dom in {"status", "wifi", "bt", "bluetooth"}:
-        return ipc.qs_hal("net", dom, action, target)
+        return ipc.qs_hal("net", dom, action or "status", target)
     if dom in {"dns", "tailscale", "vpn"}:
-        argv = [ipc._libexec("network"), dom]
-        if dom == "dns":
-            if not action or action == "status":
-                p = ipc._run([ipc._libexec("network"), "status"], check=True)
-                return json.loads(p.stdout.decode(errors="replace"))
-            argv.append(action)
-        elif dom == "tailscale":
-            argv.append("toggle" if action in {"", "status", "toggle"} else action)
-        elif dom == "vpn":
+        if dom in {"dns", "tailscale"} and (not action or action == "status"):
+            return _network_status()
+        argv = [ipc.libexec("network"), dom]
+        if dom == "vpn":
             if not action:
                 raise HalError("vpn id required")
             argv.extend(["toggle", action])
-        p = ipc._run(argv, check=True)
-        txt = p.stdout.decode(errors="replace").strip()
+        else:
+            argv.append(action)
+        proc = ipc.run(argv, check=True)
+        txt = proc.stdout.decode(errors="replace").strip()
         try:
             return json.loads(txt)
         except json.JSONDecodeError:
@@ -56,17 +58,17 @@ def _capture_ocr(
     to_clipboard: bool,
     win_meta: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    img = ipc._run(_grim_args([ipc._bin("grim")], geom, monitor, "-"), check=True).stdout
+    img = ipc.run(_grim_args([ipc.find_bin("grim")], geom, monitor, "-"), check=True).stdout
     ocr_lang = lang or os.environ.get("OCR_LANG") or "eng"
-    tess = ipc._run(
-        [ipc._bin("tesseract"), "stdin", "stdout", "-l", ocr_lang, "-c", "preserve_interword_spaces=1"],
+    tess = ipc.run(
+        [ipc.find_bin("tesseract"), "stdin", "stdout", "-l", ocr_lang, "-c", "preserve_interword_spaces=1"],
         input_bytes=img,
         timeout=15.0,
         check=True,
     )
     text = tess.stdout.decode(errors="replace").strip()
     if to_clipboard and text:
-        ipc._run([ipc._bin("wl-copy")], input_bytes=text.encode())
+        ipc.run([ipc.find_bin("wl-copy")], input_bytes=text.encode())
     res: dict[str, Any] = {"text": text, "lang": ocr_lang, "chars": len(text)}
     if win_meta:
         res["window"] = win_meta.get("class")
@@ -99,24 +101,24 @@ def op_capture(
     lang: str | None = None,
     to_clipboard: bool = False,
 ) -> dict[str, Any]:
-    k = kind.lower()
-    if k not in {"screen", "region", "window", "ocr"}:
+    capture_kind = kind.lower()
+    if capture_kind not in {"screen", "region", "window", "ocr"}:
         raise HalError(f"unknown capture kind: {kind} (expected screen|window|region|ocr)")
     win_meta: dict[str, Any] | None = None
-    if k == "window":
-        geom, win_meta = hypr._window_geometry(window or "")
-    elif k == "ocr" and window is not None:
-        geom, win_meta = hypr._window_geometry(window)
-    elif k == "region" and not geom:
+    if capture_kind == "window":
+        geom, win_meta = hypr.window_geometry(window or "")
+    elif capture_kind == "ocr" and window is not None:
+        geom, win_meta = hypr.window_geometry(window)
+    elif capture_kind == "region" and not geom:
         raise HalError("region capture requires --geom 'X,Y WxH'")
 
-    if k == "ocr":
+    if capture_kind == "ocr":
         return _capture_ocr(geom, monitor, lang, to_clipboard, win_meta)
 
     out_path = _resolve_capture_path(output)
-    ipc._run(_grim_args([ipc._bin("grim"), "-l", "1"], geom, monitor, str(out_path)), check=True)
+    ipc.run(_grim_args([ipc.find_bin("grim"), "-l", "1"], geom, monitor, str(out_path)), check=True)
     if to_clipboard:
-        ipc._run([ipc._bin("wl-copy"), "--type", "image/png"], input_bytes=out_path.read_bytes())
+        ipc.run([ipc.find_bin("wl-copy"), "--type", "image/png"], input_bytes=out_path.read_bytes())
     res: dict[str, Any] = {"path": str(out_path), "bytes": out_path.stat().st_size}
     if win_meta:
         res["window"] = win_meta.get("class")
@@ -128,24 +130,24 @@ def op_clipboard(action: str = "list", arg: str = "") -> Any:
     act = action.lower()
     if act == "list":
         limit = int(arg) if arg.isdigit() else 20
-        p = ipc._run([ipc._bin("cliphist"), "-preview-width", "500", "list"], check=True)
+        proc = ipc.run([ipc.find_bin("cliphist"), "-preview-width", "500", "list"], check=True)
         items = []
-        for ln in p.stdout.decode(errors="replace").splitlines()[:limit]:
-            if "\t" in ln:
-                cid, preview = ln.split("\t", 1)
+        for line in proc.stdout.decode(errors="replace").splitlines()[:limit]:
+            if "\t" in line:
+                cid, preview = line.split("\t", 1)
                 items.append({"id": cid, "preview": preview})
         return {"count": len(items), "items": items}
     if act == "get":
         if not arg:
-            p = ipc._run([ipc._bin("wl-paste"), "--no-newline"])
-            return {"text": p.stdout.decode(errors="replace")}
-        p = ipc._run([ipc._bin("cliphist"), "decode", arg], check=True)
-        return {"id": arg, "text": p.stdout.decode(errors="replace")}
+            proc = ipc.run([ipc.find_bin("wl-paste"), "--no-newline"])
+            return {"text": proc.stdout.decode(errors="replace")}
+        proc = ipc.run([ipc.find_bin("cliphist"), "decode", arg], check=True)
+        return {"id": arg, "text": proc.stdout.decode(errors="replace")}
     if act == "copy":
-        ipc._run([ipc._bin("wl-copy")], input_bytes=arg.encode(), check=True)
+        ipc.run([ipc.find_bin("wl-copy")], input_bytes=arg.encode(), check=True)
         return {"copied": len(arg)}
     if act == "wipe":
-        ipc._run([ipc._bin("cliphist"), "wipe"], check=True)
+        ipc.run([ipc.find_bin("cliphist"), "wipe"], check=True)
         return {"wiped": True}
     raise HalError(f"unknown clipboard action: {action}")
 
@@ -153,50 +155,50 @@ def op_clipboard(action: str = "list", arg: str = "") -> Any:
 def op_cloud(action: str = "list", name: str = "", extra: str = "") -> Any:
     act = action.lower()
     if act == "list":
-        p = ipc._run([ipc._libexec("cloud-drive")], check=True)
-        lines = [ln.strip() for ln in p.stdout.decode(errors="replace").splitlines() if ln.strip()]
+        proc = ipc.run([ipc.libexec("cloud-drive")], check=True)
+        lines = [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
         return {"output": lines}
     if act == "add":
-        argv = [ipc._libexec("cloud-drive"), "add"]
+        argv = [ipc.libexec("cloud-drive"), "add"]
         if name:
             argv.append(name)
         if extra:
             argv.append(extra)
-        p = ipc._run(argv, timeout=30.0, check=True)
-        return {"action": "add", "output": p.stdout.decode(errors="replace").strip()}
+        proc = ipc.run(argv, timeout=30.0, check=True)
+        return {"action": "add", "output": proc.stdout.decode(errors="replace").strip()}
     if act == "remove":
         if not name:
             raise HalError("cloud remove requires mount name")
-        p = ipc._run([ipc._libexec("cloud-drive"), "remove", name], check=True)
-        return {"action": "remove", "name": name, "output": p.stdout.decode(errors="replace").strip()}
+        proc = ipc.run([ipc.libexec("cloud-drive"), "remove", name], check=True)
+        return {"action": "remove", "name": name, "output": proc.stdout.decode(errors="replace").strip()}
     raise HalError(f"unknown cloud action: {action} (expected list|add|remove)")
 
 
 def op_sys(action: str = "info", target: str = "") -> Any:
     act = action.lower()
     if act == "info":
-        st = ipc.qs_hal("state")
+        state = ipc.qs_hal("state")
         return {
-            "battery": st.get("battery"),
-            "system": st.get("system"),
-            "brightness": st.get("brightness"),
-            "look": st.get("look"),
+            "battery": state.get("battery"),
+            "system": state.get("system"),
+            "brightness": state.get("brightness"),
+            "look": state.get("look"),
         }
     if act == "battery":
-        st = ipc.qs_hal("state")
-        return st.get("battery") or {}
+        state = ipc.qs_hal("state")
+        return state.get("battery") or {}
     if act == "updates":
         if not shutil.which("checkupdates"):
             raise HalError("checkupdates not found (install pacman-contrib)")
-        p = ipc._run(["checkupdates"], timeout=25.0)
-        if p.returncode not in (0, 2):
-            raise HalError(f"checkupdates failed (exit {p.returncode})")
-        packages = [ln.strip() for ln in p.stdout.decode(errors="replace").splitlines() if ln.strip()]
+        proc = ipc.run(["checkupdates"], timeout=25.0)
+        if proc.returncode not in (0, 2):
+            raise HalError(f"checkupdates failed (exit {proc.returncode})")
+        packages = [line.strip() for line in proc.stdout.decode(errors="replace").splitlines() if line.strip()]
         pacnew: list[str] = []
         if shutil.which("pacdiff"):
-            pd = ipc._run(["pacdiff", "-o"], timeout=10.0)
+            pd = ipc.run(["pacdiff", "-o"], timeout=10.0)
             if pd.returncode == 0:
-                pacnew = [ln.strip() for ln in pd.stdout.decode(errors="replace").splitlines() if ln.strip()]
+                pacnew = [line.strip() for line in pd.stdout.decode(errors="replace").splitlines() if line.strip()]
         return {"count": len(packages), "packages": packages, "pacnew": len(pacnew), "lines": packages}
     if act == "reload":
         return health.op_reload(target or "hyprland")
@@ -217,12 +219,12 @@ def op_power(action: str, *, confirm: bool = False) -> dict[str, Any]:
                 tip=f"run 'hal power {act} --confirm' if you really want to {act}",
             )
         if act == "suspend":
-            ipc._run(["systemctl", "suspend"], check=True)
+            ipc.run(["systemctl", "suspend"], check=True)
         elif act == "reboot":
-            ipc._run(["systemctl", "reboot"], check=True)
+            ipc.run(["systemctl", "reboot"], check=True)
         elif act == "poweroff":
-            ipc._run(["systemctl", "poweroff"], check=True)
+            ipc.run(["systemctl", "poweroff"], check=True)
         elif act == "logout":
-            ipc._run([ipc._bin("hyprctl"), "dispatch", "exit"], check=True)
+            ipc.run([ipc.find_bin("hyprctl"), "dispatch", "exit"], check=True)
         return {"power": act, "executed": True}
     raise HalError(f"unknown power action: {action} (expected lock|screensaver|suspend|logout|reboot|poweroff)")

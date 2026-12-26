@@ -173,7 +173,7 @@ async def bench():
          mock.patch.object(ipc, "qs_hal", return_value={"panel": "none"}):
         async def once():
             tools = await srv.list_tools()
-            assert len(tools) == 10
+            assert len(tools) == 11
             await srv.call_tool("hal_window", {"action": "list"})
             await srv.call_tool("hal_panel", {"action": "status"})
             await srv.read_resource("hal://state")

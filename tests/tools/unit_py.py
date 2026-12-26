@@ -1519,10 +1519,10 @@ class TestHal(unittest.TestCase):
         overlap = {"name": "DP-6", "x": 100, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
         gap = {"name": "DP-6", "x": 2200, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
         parked = {"name": "eDP-1", "x": -20000, "y": -20000, "width": 1920, "height": 1080, "scale": 1, "transform": 0}
-        self.assertTrue(self.ipc._monitors_valid([a, b])["valid"])
-        self.assertFalse(self.ipc._monitors_valid([a, overlap])["valid"])
-        self.assertFalse(self.ipc._monitors_valid([a, gap])["valid"])
-        self.assertTrue(self.ipc._monitors_valid([parked, b])["valid"])
+        self.assertTrue(self.ipc.monitors_valid([a, b])["valid"])
+        self.assertFalse(self.ipc.monitors_valid([a, overlap])["valid"])
+        self.assertFalse(self.ipc.monitors_valid([a, gap])["valid"])
+        self.assertTrue(self.ipc.monitors_valid([parked, b])["valid"])
 
     def test_power_destructive_requires_confirm(self):
         with self.assertRaises(self.hal_pkg.HalError) as ctx:
@@ -1584,6 +1584,11 @@ class TestHal(unittest.TestCase):
         for name in cmd_names:
             self.assertIn(f"    '{name}:", comp_out)
 
+        # Missing option value fails loudly with code 2.
+        rc, _, err = self._run_cli(["--color=never", "capture", "region", "--geom"])
+        self.assertEqual(rc, 2)
+        self.assertIn("--geom", err)
+
         # Unknown command gives structured JSON error under --json and typo suggestion in plain mode.
         rc, out, _ = self._run_cli(["--json", "windwo"])
         self.assertEqual(rc, 2)
@@ -1640,9 +1645,9 @@ class TestHal(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0, stdout=b"foo.service loaded failed\n", stderr=b"")
                 return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
 
-            with mock.patch.object(self.ipc, "_state_dir", return_value=Path(td)), \
-                 mock.patch.object(self.ipc, "_run", side_effect=fake_run), \
-                 mock.patch.object(self.ipc, "_bin", side_effect=lambda n: n), \
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td)), \
+                 mock.patch.object(self.ipc, "run", side_effect=fake_run), \
+                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
                  mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
                  mock.patch.object(self.ipc, "hypr_json", return_value=[fake_mon]):
                 res = self.health.op_health()
@@ -1653,9 +1658,13 @@ class TestHal(unittest.TestCase):
             # Failed systemd unit is reported once (not duplicated via runtimeErrors).
             self.assertEqual(sum("foo.service" in i for i in res["issues"]), 1)
 
-            # Fallback to `shell-debug scan --json` when daemon is inactive.
+            # Fallback to `shell-debug scan --json` when daemon is inactive, even with >15 prior warnings.
+            warnings = [
+                {"severity": "warning", "source": "quickshell", "location": f"W{i}.qml:1", "message": "warn", "count": 1}
+                for i in range(20)
+            ]
             scan_payload = json.dumps({
-                "items": [{"severity": "error", "source": "quickshell", "location": "LookView.qml:9", "message": "ReferenceError: x", "count": 1}]
+                "items": warnings + [{"severity": "error", "source": "quickshell", "location": "LookView.qml:9", "message": "ReferenceError: x", "count": 1}]
             }).encode("utf-8")
 
             def fake_run_scan(argv, **_kw):
@@ -1665,10 +1674,10 @@ class TestHal(unittest.TestCase):
                     return subprocess.CompletedProcess(argv, 0, stdout=scan_payload, stderr=b"")
                 return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
 
-            with mock.patch.object(self.ipc, "_state_dir", return_value=Path(td) / "missing"), \
-                 mock.patch.object(self.ipc, "_run", side_effect=fake_run_scan), \
-                 mock.patch.object(self.ipc, "_bin", side_effect=lambda n: n), \
-                 mock.patch.object(self.ipc, "_libexec", return_value="shell-debug"), \
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td) / "missing"), \
+                 mock.patch.object(self.ipc, "run", side_effect=fake_run_scan), \
+                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
+                 mock.patch.object(self.ipc, "libexec", return_value="shell-debug"), \
                  mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
                  mock.patch.object(self.ipc, "hypr_json", return_value=[fake_mon]):
                 res_scan = self.health.op_health()
@@ -1676,6 +1685,26 @@ class TestHal(unittest.TestCase):
             self.assertFalse(res_scan["healthy"])
             self.assertEqual(res_scan["runtimeErrors"]["source"], "scan")
             self.assertTrue(any("LookView.qml:9" in i for i in res_scan["issues"]))
+
+            # Scan failures must surface as unhealthy rather than silently green.
+            def fake_run_scan_fail(argv, **_kw):
+                if argv[:3] == ["systemctl", "--user", "is-active"]:
+                    return subprocess.CompletedProcess(argv, 3, stdout=b"", stderr=b"")
+                if len(argv) >= 2 and argv[1] == "scan":
+                    return subprocess.CompletedProcess(argv, 1, stdout=b"", stderr=b"journalctl failed")
+                return subprocess.CompletedProcess(argv, 0, stdout=b"", stderr=b"")
+
+            with mock.patch.object(self.ipc, "state_dir", return_value=Path(td) / "missing"), \
+                 mock.patch.object(self.ipc, "run", side_effect=fake_run_scan_fail), \
+                 mock.patch.object(self.ipc, "find_bin", side_effect=lambda n: n), \
+                 mock.patch.object(self.ipc, "libexec", return_value="shell-debug"), \
+                 mock.patch.object(self.ipc, "qs_hal", return_value={"active": ""}), \
+                 mock.patch.object(self.ipc, "hypr_json", return_value=[fake_mon]):
+                res_fail = self.health.op_health()
+
+            self.assertFalse(res_fail["healthy"])
+            self.assertEqual(res_fail["runtimeErrors"]["source"], "error")
+            self.assertTrue(any("shell-debug scan failed" in i for i in res_fail["issues"]))
 
     def test_fastmcp_server_instructions_schemas_annotations_and_dispatch(self):
         mcp_py = Path(os.environ.get("HAL_MCP_PYTHON") or (Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "hal/mcp-venv/bin/python"))
@@ -1696,12 +1725,13 @@ assert srv.instructions and "hal_health" in srv.instructions and "confirm=true" 
 async def run():
     tools = await srv.list_tools()
     by_name = {t.name: t for t in tools}
-    expected = {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_audio", "hal_notifications", "hal_system", "hal_capture"}
+    expected = {"hal_state", "hal_health", "hal_window", "hal_workspace", "hal_panel", "hal_mode", "hal_audio", "hal_notifications", "hal_system", "hal_power", "hal_capture"}
     assert set(by_name) == expected, sorted(by_name)
     assert by_name["hal_health"].annotations.readOnlyHint is True
-    assert by_name["hal_system"].annotations.destructiveHint is True
+    assert by_name["hal_system"].annotations.destructiveHint is False
+    assert by_name["hal_power"].annotations.destructiveHint is True
     sys_sub = by_name["hal_system"].parameters["properties"]["subsystem"]["enum"]
-    assert "eval" not in sys_sub
+    assert "eval" not in sys_sub and "power" not in sys_sub
     assert "eval" not in (by_name["hal_system"].description or "").lower()
 
     resources = await srv.list_resources()
@@ -1719,10 +1749,17 @@ async def run():
 
         # Destructive poweroff without confirm=True must raise ToolError with HAL quote.
         try:
-            await srv.call_tool("hal_system", {"subsystem": "power", "action": "poweroff"})
+            await srv.call_tool("hal_power", {"action": "poweroff"})
             raise AssertionError("expected ToolError for unconfirmed poweroff")
         except ToolError as exc:
             assert "I'm sorry" in str(exc)
+
+        # vpn with empty target must fail rather than toggling a vpn named 'status'.
+        try:
+            await srv.call_tool("hal_system", {"subsystem": "net", "action": "vpn", "target": ""})
+            raise AssertionError("expected ToolError for missing vpn id")
+        except ToolError as exc:
+            assert "vpn id required" in str(exc)
 
         # Every advertised hal_system subsystem dispatches cleanly.
         with mock.patch.object(shell, "op_look", return_value={}), \
@@ -1735,8 +1772,7 @@ async def run():
              mock.patch.object(shell, "op_cmd", return_value={}), \
              mock.patch.object(shell, "op_app", return_value={}), \
              mock.patch.object(system, "op_cloud", return_value={}), \
-             mock.patch.object(system, "op_sys", return_value={}), \
-             mock.patch.object(system, "op_power", return_value={}):
+             mock.patch.object(system, "op_sys", return_value={}):
             for sub in sys_sub:
                 await srv.call_tool("hal_system", {"subsystem": sub, "action": "status"})
 
@@ -1778,11 +1814,24 @@ asyncio.run(run())
             raise AssertionError(f"unexpected call {argv}")
 
         with mock.patch.object(self.system.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
-             mock.patch.object(self.ipc, "_run", side_effect=fake_run):
+             mock.patch.object(self.ipc, "run", side_effect=fake_run):
             res = self.system.op_sys("updates")
         self.assertEqual(res["count"], 1)
         self.assertEqual(res["pacnew"], 1)
         self.assertEqual(res["packages"], ["linux 6.12-1 -> 6.12-2"])
+
+    def test_op_net_tailscale_status_reads_without_toggling(self):
+        seen: list[list[str]] = []
+
+        def fake_run(argv, **_kw):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, 0, stdout=b'{"tailscale": {"connected": true}}\n', stderr=b"")
+
+        with mock.patch.object(self.ipc, "libexec", return_value="/libexec/network"), \
+             mock.patch.object(self.ipc, "run", side_effect=fake_run):
+            res = self.system.op_net("tailscale", "status")
+        self.assertEqual(seen, [["/libexec/network", "status"]])
+        self.assertTrue(res["tailscale"]["connected"])
 
     def test_op_clipboard_list_widens_preview_before_subcommand(self):
         long_text = "x" * 250
@@ -1793,7 +1842,7 @@ asyncio.run(run())
             return subprocess.CompletedProcess(argv, 0, stdout=f"7\t{long_text}\n".encode(), stderr=b"")
 
         with mock.patch.object(self.ipc.shutil, "which", side_effect=lambda c: f"/usr/bin/{c}"), \
-             mock.patch.object(self.ipc, "_run", side_effect=fake_run):
+             mock.patch.object(self.ipc, "run", side_effect=fake_run):
             res = self.system.op_clipboard("list", "5")
         self.assertEqual(seen_argv, [["/usr/bin/cliphist", "-preview-width", "500", "list"]])
         self.assertEqual(res["items"], [{"id": "7", "preview": long_text}])

@@ -21,10 +21,12 @@ jobs:
       - name: Install tools
         run: |
           pacman -Syu --noconfirm --needed \
-            git diffutils bats parallel shellcheck nodejs lua lua-language-server stow python ruff jq \
+            git diffutils bats parallel shellcheck nodejs lua lua-language-server stow python ruff jq uv \
             python-gobject python-dbus gst-plugins-good gst-plugins-ugly \
             pacman-contrib qt6-declarative qt6-shadertools quickshell hyprland ghostty
           useradd -m tester
+          runuser -u tester -- env HOME=/home/tester uv venv --managed-python --python 3.14 /home/tester/.local/share/hal/mcp-venv
+          runuser -u tester -- env HOME=/home/tester uv pip install --python /home/tester/.local/share/hal/mcp-venv/bin/python 'fastmcp==3.4.17'
 
       - uses: actions/checkout@v4
         with:

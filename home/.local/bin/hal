@@ -6,6 +6,7 @@ SELF="$(readlink -f "$0")"
 PREFIX="$(dirname "$(dirname "$SELF")")"
 LIBEXEC="$PREFIX/libexec/hal"
 HAL_LIB="$PREFIX/lib"
+FASTMCP_SPEC="fastmcp==3.4.17"
 
 # Fast-path direct standalone tools (~1 ms, zero Python startup).
 case "${1:-}" in
@@ -30,7 +31,7 @@ mcp)
         exec "$mcp_py" -m hal.mcp_server "$@"
     fi
     if command -v uv >/dev/null 2>&1; then
-        exec uv run --no-project --with 'fastmcp==3.4.17' python -m hal.mcp_server "$@"
+        exec uv run --no-project --python 3.14 --with "$FASTMCP_SPEC" python -m hal.mcp_server "$@"
     fi
     echo "error: HAL MCP runtime not installed (run install/user.sh or install uv)" >&2
     exit 1

@@ -11,7 +11,7 @@ from hal.fmt import Style
 
 # Direct bash-dispatched libexec tools (kept in sync with home/.local/bin/hal).
 LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
-    "update": ("sysupdate", "Update Arch, AUR, Flatpak, Neovim, uv, and zsh packages", ["sysupdate"]),
+    "update": ("sysupdate", "Update Arch, Flatpak, firmware, Neovim, uv, and zsh packages", ["sysupdate"]),
     "clean": ("sysclean", "Clean package caches, orphans, logs, clipboard, and trash", ["sysclean"]),
     "screenshot": ("screenshot", "Interactive screenshot capture (region, fullscreen)", []),
     "record-screen": ("record-screen", "Screen recording capture and controls", []),
@@ -50,7 +50,7 @@ _CMD_ROWS: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     ("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
     ("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
     ("power", (), "hal power <lock|screensaver|suspend|logout|reboot|poweroff> [--confirm]", "Session & power actions"),
-    ("update", ("sysupdate",), "hal update [ARGS...]", "Update Arch, AUR, Flatpak, Neovim, uv & zsh"),
+    ("update", ("sysupdate",), "hal update [ARGS...]", "Update Arch, Flatpak, firmware, Neovim, uv & zsh"),
     ("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
     ("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     ("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
@@ -62,21 +62,21 @@ COMMANDS: list[dict[str, Any]] = [
     {"name": name, "aliases": list(aliases), "usage": usage, "summary": summary}
     for name, aliases, usage, summary in _CMD_ROWS
 ]
-COMMAND_BY_NAME: dict[str, dict[str, Any]] = {c["name"]: c for c in COMMANDS}
+COMMAND_BY_NAME: dict[str, dict[str, Any]] = {cmd["name"]: cmd for cmd in COMMANDS}
 ALIAS_MAP: dict[str, str] = {"notifications": "notif", "bluetooth": "net"}
-for _c in COMMANDS:
-    ALIAS_MAP[_c["name"]] = _c["name"]
-    for _a in _c["aliases"]:
-        ALIAS_MAP[_a] = _c["name"]
+for _cmd_spec in COMMANDS:
+    ALIAS_MAP[_cmd_spec["name"]] = _cmd_spec["name"]
+    for _alias in _cmd_spec["aliases"]:
+        ALIAS_MAP[_alias] = _cmd_spec["name"]
 for _cmd, (_target, _desc, _aliases) in LIBEXEC_PASSTHROUGH.items():
     ALIAS_MAP.setdefault(_cmd, _cmd)
-    for _a in _aliases:
-        ALIAS_MAP.setdefault(_a, _cmd)
+    for _alias in _aliases:
+        ALIAS_MAP.setdefault(_alias, _cmd)
 
 MODE_SHORTHANDS = {"focus", "dnd", "nightlight", "awake", "battery-care", "timer", "record", "dictation"}
 
 
-def _resolve_command(raw: str) -> str:
+def resolve_command(raw: str) -> str:
     low = raw.lower()
     if low in MODE_SHORTHANDS or low in {"lock", "help", "_complete"}:
         return low
@@ -84,69 +84,69 @@ def _resolve_command(raw: str) -> str:
 
 
 def _command_entries() -> list[tuple[str, str]]:
-    entries = [(c["name"], c["summary"]) for c in COMMANDS]
-    seen = {c["name"] for c in COMMANDS}
+    entries = [(cmd["name"], cmd["summary"]) for cmd in COMMANDS]
+    seen = {cmd["name"] for cmd in COMMANDS}
     for name, (_script, desc, _aliases) in LIBEXEC_PASSTHROUGH.items():
         if name not in seen:
             entries.append((name, desc))
             seen.add(name)
     entries.append(("help", "Show help for a command"))
-    entries.extend((m, f"Shorthand for mode {m}") for m in sorted(MODE_SHORTHANDS))
+    entries.extend((mode, f"Shorthand for mode {mode}") for mode in sorted(MODE_SHORTHANDS))
     entries.append(("lock", "Shorthand for power lock"))
     return entries
 
 
-def _render_main_help(s: Style) -> str:
+def render_main_help(style: Style) -> str:
     lines = [
         "Unified CLI & MCP server for your Hyprland + Quickshell desktop",
         "",
-        f"{s.hdr}Usage:{s.z} {s.lit}hal{s.z} [OPTIONS] [COMMAND]",
+        f"{style.header}Usage:{style.reset} {style.literal}hal{style.reset} [OPTIONS] [COMMAND]",
         "",
-        f"{s.hdr}Options:{s.z}",
-        f"  {s.lit}-j, --json{s.z}          Output raw JSON",
-        f"  {s.lit}    --color <WHEN>{s.z}  Coloring (auto, always, never)",
-        f"  {s.lit}    --list{s.z}          List commands and aliases",
-        f"  {s.lit}-V, --version{s.z}       Print version",
-        f"  {s.lit}-h, --help{s.z}          Print help (or 'hal help <command>')",
+        f"{style.header}Options:{style.reset}",
+        f"  {style.literal}-j, --json{style.reset}          Output raw JSON",
+        f"  {style.literal}    --color <WHEN>{style.reset}  Coloring (auto, always, never)",
+        f"  {style.literal}    --list{style.reset}          List commands and aliases",
+        f"  {style.literal}-V, --version{style.reset}       Print version",
+        f"  {style.literal}-h, --help{style.reset}          Print help (or 'hal help <command>')",
         "",
-        f"{s.hdr}Commands:{s.z}",
+        f"{style.header}Commands:{style.reset}",
     ]
-    for c in COMMANDS:
-        label = ", ".join([c["name"], *c["aliases"]])
-        lines.append(f"  {s.lit}{label}{s.z}{' ' * max(2, 22 - len(label))}{c['summary']}")
+    for cmd in COMMANDS:
+        label = ", ".join([cmd["name"], *cmd["aliases"]])
+        lines.append(f"  {style.literal}{label}{style.reset}{' ' * max(2, 22 - len(label))}{cmd['summary']}")
     return "\n".join(lines) + "\n"
 
 
-def _render_target_help(raw: str, s: Style) -> str | None:
-    target = _resolve_command(raw)
+def render_target_help(raw: str, style: Style) -> str | None:
+    target = resolve_command(raw)
     if target == "help":
-        return _render_main_help(s)
+        return render_main_help(style)
     if target in MODE_SHORTHANDS:
         target = "mode"
     elif target == "lock":
         target = "power"
     if target in COMMAND_BY_NAME:
-        c = COMMAND_BY_NAME[target]
-        lines = [c["summary"], "", f"{s.hdr}Usage:{s.z} {c['usage']}"]
-        if c["aliases"]:
-            lines.append(f"{s.hdr}Aliases:{s.z} {', '.join(c['aliases'])}")
+        cmd = COMMAND_BY_NAME[target]
+        lines = [cmd["summary"], "", f"{style.header}Usage:{style.reset} {cmd['usage']}"]
+        if cmd["aliases"]:
+            lines.append(f"{style.header}Aliases:{style.reset} {', '.join(cmd['aliases'])}")
         return "\n".join(lines) + "\n"
     if target in LIBEXEC_PASSTHROUGH:
         script, desc, aliases = LIBEXEC_PASSTHROUGH[target]
-        extra = f"\n{s.hdr}Aliases:{s.z} {', '.join(aliases)}" if aliases else ""
-        return f"{desc}\n\n{s.hdr}Usage:{s.z} hal {target} [ARGS...]{extra}\nDispatches to libexec/hal/{script}.\n"
+        extra = f"\n{style.header}Aliases:{style.reset} {', '.join(aliases)}" if aliases else ""
+        return f"{desc}\n\n{style.header}Usage:{style.reset} hal {target} [ARGS...]{extra}\nDispatches to libexec/hal/{script}.\n"
     return None
 
 
-def _render_list(s: Style) -> str:
-    lines = [f"{s.hdr}Commands:{s.z}"]
-    for c in COMMANDS:
-        label = ", ".join([c["name"], *c["aliases"]])
-        lines.append(f"  {s.lit}{label}{s.z}{' ' * max(2, 22 - len(label))}{c['summary']}")
-    direct = [k for k in LIBEXEC_PASSTHROUGH if k not in COMMAND_BY_NAME]
+def render_list(style: Style) -> str:
+    lines = [f"{style.header}Commands:{style.reset}"]
+    for cmd in COMMANDS:
+        label = ", ".join([cmd["name"], *cmd["aliases"]])
+        lines.append(f"  {style.literal}{label}{style.reset}{' ' * max(2, 22 - len(label))}{cmd['summary']}")
+    direct = [key for key in LIBEXEC_PASSTHROUGH if key not in COMMAND_BY_NAME]
     if direct:
-        lines.append(f"\n{s.hdr}Direct Tools:{s.z} {', '.join(direct)}")
-    lines.append(f"{s.hdr}Shorthands:{s.z} {', '.join(sorted(MODE_SHORTHANDS))}, lock")
+        lines.append(f"\n{style.header}Direct Tools:{style.reset} {', '.join(direct)}")
+    lines.append(f"{style.header}Shorthands:{style.reset} {', '.join(sorted(MODE_SHORTHANDS))}, lock")
     return "\n".join(lines) + "\n"
 
 
@@ -163,14 +163,14 @@ def _esc(val: str) -> str:
 
 
 def _complete_audio(topic: str) -> list[str]:
-    au = ipc.qs_hal("audio", "status", "", "", timeout=1.5)
+    audio = ipc.qs_hal("audio", "status", "", "", timeout=1.5)
     if topic == "streams":
-        return [f"{_esc(str(x.get('title')))}:{x.get('volume', 0)}%" for x in (au.get("streams") or [])]
-    return [f"{x.get('id')}:{_esc(str(x.get('label')))}" for x in (au.get(topic) or [])]
+        return [f"{_esc(str(x.get('title')))}:{x.get('volume', 0)}%" for x in (audio.get("streams") or [])]
+    return [f"{x.get('id')}:{_esc(str(x.get('label')))}" for x in (audio.get(topic) or [])]
 
 
 def _complete_apply_ui(kind: str) -> list[str]:
-    data = json.loads(ipc._run([ipc._libexec("apply-ui"), "--dump"], timeout=2.0).stdout.decode(errors="replace"))
+    data = json.loads(ipc.run([ipc.libexec("apply-ui"), "--dump"], timeout=2.0).stdout.decode(errors="replace"))
     if kind == "themes":
         raw = (data.get("choices") or {}).get("theme.name", [])
         return [f"{_esc(str(t['value']))}:{_esc(str(t.get('label', '')))}" if isinstance(t, dict) else f"{_esc(str(t))}:theme" for t in raw]
@@ -186,7 +186,7 @@ _STATIC_TOPICS: dict[str, list[str]] = {
 }
 
 _TOPIC_COMPLETERS: dict[str, Any] = {
-    "commands": lambda: [f"{_esc(n)}:{_esc(d)}" for n, d in _command_entries()],
+    "commands": lambda: [f"{_esc(name)}:{_esc(desc)}" for name, desc in _command_entries()],
     "windows": lambda: [f"{_esc(str(c.get('class') or c.get('address')))}:{_esc(str(c.get('title') or '')[:50])}" for c in (ipc.hypr_json("clients", timeout=1.5) or []) if c.get("mapped")],
     "monitors": lambda: [f"{_esc(str(m.get('name')))}:{m.get('width')}x{m.get('height')}" for m in (ipc.hypr_json("monitors", timeout=1.5) or []) if m.get("name")],
     "workspaces": lambda: [f"{_esc(str(w.get('name')))}:monitor {w.get('monitor')}" for w in (ipc.hypr_json("workspaces", timeout=1.5) or []) if w.get("name")],
@@ -196,8 +196,8 @@ _TOPIC_COMPLETERS: dict[str, Any] = {
     "sources": lambda: _complete_audio("sources"),
     "themes": lambda: _complete_apply_ui("themes"),
     "accents": lambda: _complete_apply_ui("accents"),
-    "wallpapers": lambda: [f"{_esc(Path(ln.strip()).name)}:{_esc(ln.strip())}" for ln in ipc._run([ipc._libexec("wallpaper"), "list"], timeout=2.0).stdout.decode(errors="replace").splitlines() if ln.strip()],
-    "prefs": lambda: [f"{_esc(k)}:{_esc(str(v))}" for k, v in ipc.qs_hal("prefs", "list", "", "", timeout=1.5).items()],
+    "wallpapers": lambda: [f"{_esc(Path(line.strip()).name)}:{_esc(line.strip())}" for line in ipc.run([ipc.libexec("wallpaper"), "list"], timeout=2.0).stdout.decode(errors="replace").splitlines() if line.strip()],
+    "prefs": lambda: [f"{_esc(key)}:{_esc(str(val))}" for key, val in ipc.qs_hal("prefs", "list", "", "", timeout=1.5).items()],
     "notifs": lambda: [f"{n.get('id')}:{_esc(str(n.get('app')) + ' — ' + str(n.get('summary')))}" for n in (ipc.qs_hal("notifications", "list", "", "", timeout=1.5).get("items") or [])],
     "bt": lambda: [f"{_esc(str(d.get('name') or d.get('address')))}:{_esc(str(d.get('address')))}" for d in (ipc.qs_hal("net", "bt", "list", "", timeout=1.5).get("devices") or [])],
     "launcher-cmds": lambda: [f"{_esc(str(c.get('id')))}:{_esc(str(c.get('name')))}" for c in (ipc.qs_hal("commands", "list", "", "", timeout=1.5).get("items") or [])],
@@ -205,13 +205,13 @@ _TOPIC_COMPLETERS: dict[str, Any] = {
 }
 
 
-def _complete_topic(topic: str) -> list[str]:
+def complete_topic(topic: str) -> list[str]:
     if topic in _STATIC_TOPICS:
         return list(_STATIC_TOPICS[topic])
-    fn = _TOPIC_COMPLETERS.get(topic)
-    if fn is None:
+    completer = _TOPIC_COMPLETERS.get(topic)
+    if completer is None:
         return []
     try:
-        return fn()
+        return completer()
     except Exception:
         return []

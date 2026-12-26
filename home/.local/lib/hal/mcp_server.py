@@ -25,8 +25,8 @@ Workflow:
 Rules & Conventions:
 - Window selectors accept a `0x...` hex address, a window class substring, or a title substring;
   pass an empty string to target the currently focused window.
-- Never pass `confirm=true` on destructive `hal_system(subsystem="power", ...)` actions
-  (`suspend`, `logout`, `reboot`, `poweroff`) unless the user explicitly asked for that action.
+- Never pass `confirm=true` on destructive `hal_power` actions (`suspend`, `logout`, `reboot`,
+  `poweroff`) unless the user explicitly asked for that action.
 - For visual or UI verification: open/toggle panels with `hal_panel`, capture PNGs or OCR text
   with `hal_capture`, and confirm zero runtime/Lua/QML regressions with `hal_health`.
 """
@@ -134,18 +134,17 @@ def hal_notifications(
     return _call(shell.op_notif, action, target, arg)
 
 
-@mcp.tool(annotations=_DESTRUCTIVE)
+@mcp.tool(annotations=_MUTATING)
 def hal_system(
-    subsystem: Literal["look", "net", "prefs", "clipboard", "weather", "debug", "keys", "cmd", "app", "cloud", "sys", "power"],
+    subsystem: Literal["look", "net", "prefs", "clipboard", "weather", "debug", "keys", "cmd", "app", "cloud", "sys"],
     action: str = "status",
     target: str = "",
     value: str = "",
-    confirm: bool = False,
 ) -> Any:
-    """Control look, net, prefs, clipboard, weather, debug, keys, cmd, app, cloud, sys, and power (suspend/logout/reboot/poweroff require confirm=true)."""
+    """Control look, net, prefs, clipboard, weather, debug, keys, cmd, app, cloud, and sys."""
     routes: dict[str, Any] = {
         "look": lambda: shell.op_look(action, value or target),
-        "net": lambda: system.op_net(action, target or "status", value),
+        "net": lambda: system.op_net(action, target, value),
         "prefs": lambda: shell.op_prefs(action, target, value),
         "clipboard": lambda: system.op_clipboard(action, target or value),
         "weather": lambda: shell.op_weather(action),
@@ -155,12 +154,20 @@ def hal_system(
         "app": lambda: shell.op_app("list" if action == "status" else action, target, value),
         "cloud": lambda: system.op_cloud("list" if action == "status" else action, target, value),
         "sys": lambda: system.op_sys("info" if action == "status" else action, target),
-        "power": lambda: system.op_power(action, confirm=confirm),
     }
-    fn = routes.get(subsystem)
-    if fn is None:
+    handler = routes.get(subsystem)
+    if handler is None:
         raise ToolError(f"unknown subsystem: {subsystem}")
-    return _call(fn)
+    return _call(handler)
+
+
+@mcp.tool(annotations=_DESTRUCTIVE)
+def hal_power(
+    action: Literal["lock", "screensaver", "suspend", "logout", "reboot", "poweroff"],
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """Session and power actions. Destructive actions (suspend, logout, reboot, poweroff) require confirm=true."""
+    return _call(system.op_power, action, confirm=confirm)
 
 
 @mcp.tool(annotations=_MUTATING)

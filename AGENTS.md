@@ -6,7 +6,7 @@ Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module bound
 
 - Live shell is stowed from `~/.local/share/hal/home`; develop in `~/Projects/hal` (never edit `~/.local/share/hal` directly).
 - Keep `hal` hardware-portable: gate machine-specific behavior on runtime detection so it no-ops elsewhere.
-- Edit `home/.config/ui/` (`apply-ui --no-reload`) and `home/.config/apps/catalog.toml` (`apply-apps`), never rendered outputs.
+- Edit `home/.config/ui/` (`hal apply-ui --no-reload`) and `home/.config/apps/catalog.toml` (`hal apply-apps`), never rendered outputs.
 
 ## Shell UX
 
@@ -23,4 +23,4 @@ Update [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) when changing module bound
 
 - Run `./tests/run` before pushing, then verify live by using the new code and trying to break it.
 - For QML/visual changes, run live (`qs -p <repo>/home/.config/quickshell/shell.qml` with `quickshell.service` stopped), capture with `grim`, inspect the pixels, and restart `quickshell.service`.
-- In PR live-test instructions for contributors: always start with `gh pr checkout <PR>`. Standalone CLI changes can run `./home/.local/bin/<cmd>` directly; anything invoked by Quickshell, Hyprland, or systemd must temporarily swap stow from the contributor's live install (`LIVE=$(realpath "$(dirname "$(readlink -f ~/.local/bin/hal)")/../../..")`, `[ "$LIVE" != "$PWD" ] && stow -D -t ~ -d "$LIVE" home && stow -R -t ~ home`, `hal reload all`).
+- In PR live-test instructions for contributors: always start with `gh pr checkout <PR>`. Standalone CLI changes can run `./home/.local/bin/hal <cmd>` or `./home/.local/libexec/hal/<cmd>` directly; anything invoked by Quickshell, Hyprland, or systemd must temporarily swap stow from the contributor's live install (`LIVE=$(realpath "$(dirname "$(readlink -f ~/.local/bin/hal)")/../../..")`, `[ "$LIVE" != "$PWD" ] && stow -D -t ~ -d "$LIVE" home && stow -R -t ~ home`, `hal reload all`).
