@@ -238,6 +238,46 @@ EOF
     [[ "$output" == *"Ignored non-executable hook"* && "$output" == *"not-executable.sh"* ]] || fail "missing non-executable hook warning:" "$output"
 }
 
+@test "sysupdate step_zsh names updated plugins from git HEAD instead of git Updating hash lines" {
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local plug="$fakehome/.local/share/zinit/plugins/jeffreytse---zsh-vi-mode"
+    mkdir -p "$fakebin" "$fakehome/.local/lib/dotfiles" "$fakehome/.local/share/zinit/zinit.git" "$plug"
+    cp "$REPO/home/.local/lib/dotfiles/"*.sh "$fakehome/.local/lib/dotfiles/"
+    printf '# stub\n' >"$fakehome/.local/share/zinit/zinit.git/zinit.zsh"
+    git_clean() { env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git "$@"; }
+    git_clean -C "$plug" init -q
+    git_clean -C "$plug" config user.email "test@example.com"
+    git_clean -C "$plug" config user.name "Test"
+    printf 'v1\n' >"$plug/plugin.zsh"
+    git_clean -C "$plug" add plugin.zsh && git_clean -C "$plug" commit -qm "v1"
+    local rev1
+    rev1=$(git_clean -C "$plug" rev-parse --short HEAD)
+
+    cat >"$fakebin/zsh" <<EOF
+#!/usr/bin/env bash
+printf 'v2\n' >"$plug/plugin.zsh"
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$plug" add plugin.zsh
+env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$plug" commit -qm "v2"
+rev2=\$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git -C "$plug" rev-parse --short HEAD)
+printf 'Updating %s..%s\nFast-forward\n' "$rev1" "\$rev2"
+EOF
+    for noop in sudo flatpak nvim uv tldr podman notify-send fwupdmgr pacdiff hyprctl systemctl; do
+        printf '#!/usr/bin/env bash\nexit 0\n' >"$fakebin/$noop"
+    done
+    chmod +x "$fakebin"/*
+
+    run env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE -u HYPRLAND_INSTANCE_SIGNATURE PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
+        XDG_CONFIG_HOME="$fakehome/.config" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+        PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
+        "$REPO/home/.local/libexec/hal/sysupdate"
+    assert_status 0
+    local rev2
+    rev2=$(git_clean -C "$plug" rev-parse --short HEAD)
+    [[ "$output" == *"jeffreytse/zsh-vi-mode"* && "$output" == *"${rev1} → ${rev2}"* ]] || fail "missing plugin name or rev range:" "$output"
+    [[ "$output" != *"${rev1}..${rev2}"* ]] || fail "leaked git hash range as plugin name:" "$output"
+}
+
 @test "core CLI scripts support --help safely without side effects" {
     local script clean_home="$BATS_TEST_TMPDIR/empty-home"
     mkdir -p "$clean_home"
