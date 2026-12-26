@@ -31,7 +31,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 - `home/.local/bin/`: only `hal` (thin bash dispatcher) and `prime-run` (GPU launch wrapper) sit on `PATH`.
 - `home/.local/lib/hal/`: modular Python CLI package (`ipc`, `health`, `hypr`, `shell`, `system`, `fmt`, `help`, `cli`) plus decoupled, self-steering FastMCP stdio server (`mcp_server`, run via pinned `uv` venv at `~/.local/share/hal/mcp-venv`).
 - `home/.local/libexec/hal/`: 25 standalone tools and session helpers dispatched by `hal <cmd>` or invoked directly by Quickshell (`Commands.libexec`), Hyprland, and systemd (`apply-ui`, `apply-apps`, `screenshot`, `record-screen`, `dictation`, `ocr`, `clipboard`, `timer`, `wallpaper`, `network`, `wifi`, `cloud-drive`, `default-apps`, `shell-debug`, `sysupdate`, `sysclean`, `webapp`, `lock-screen`, `screensaver`, `awake-toggle`, `battery-care`, `check-updates`, `appimage-sync`, `bt-agent`, `oom-notify`).
-- `home/.local/lib/dotfiles/`: shared shell/Python helpers (`common.sh`, `tasks.sh`, `capture.sh`, `pkgbuilds.sh`, `audio-devices.py`, `dictation-model.py`, `record-portal.py`, `webcam-overlay.py`).
+- `home/.local/lib/dotfiles/`: shared shell/Python helpers (`common.sh`, `tasks.sh`, `hal-update.sh`, `capture.sh`, `pkgbuilds.sh`, `audio-devices.py`, `dictation-model.py`, `record-portal.py`, `webcam-overlay.py`).
 
 ### 4. Single Sources of Truth
 | Source | Renderer | Rendered outputs |
@@ -39,6 +39,7 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 | `home/.config/ui/ui.toml` + `themes/*.toml` | `apply-ui` | `quickshell/ui.json`, `hypr/ui.lua`, `ui/ui.sh`, `gtk-{3,4}.0/gtk.css`, `qt6ct/*`, `ghostty/ui.conf`, `git/delta-ui.conf`, `nvim/after/plugin/ui.lua`, `hypr/hyprtoolkit.conf` |
 | `home/.config/apps/catalog.toml` + `~/.config/apps/apps.toml` | `apply-apps` | `~/.config/apps/apps.lua`, `~/.config/apps/apps.json`, `~/.config/hyprland-mimeapps.list` |
 | `~/.config/quickshell/prefs.json` | `Prefs.qml` | Bar/UI preferences |
+| `VERSION` | `home/.local/lib/hal/__init__.py` | `hal --version`, `hal mcp` server version, release tag check |
 
 ### 5. Verification (`tests/`)
 - `tests/run`: parallel Bats runner (`static.bats`, `consistency.bats`, `unit.bats`, `hooks.bats`) with isolated temporary `HOME`.

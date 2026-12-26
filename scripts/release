@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Bump VERSION, update CHANGELOG.md (when git-cliff is installed), commit, and tag vX.Y.Z.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+usage() {
+    echo "usage: scripts/release <X.Y.Z> [--dry-run]"
+    echo "Prepare a SemVer release commit and annotated git tag vX.Y.Z."
+    echo "  --dry-run    validate preconditions and print planned actions without modifying git"
+}
+
+ver=""
+dry_run=0
+for arg in "$@"; do
+    case "$arg" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    --dry-run) dry_run=1 ;;
+    -*)
+        echo "error: unknown option: $arg" >&2
+        usage >&2
+        exit 2
+        ;;
+    *)
+        if [[ -n "$ver" ]]; then
+            echo "error: unexpected argument: $arg" >&2
+            usage >&2
+            exit 2
+        fi
+        ver="${arg#v}"
+        ;;
+    esac
+done
+
+if [[ ! "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+    echo "error: version must be valid SemVer (e.g. 0.3.1 or 0.4.0-rc.1)" >&2
+    exit 2
+fi
+
+tag="v$ver"
+branch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+if [[ "$branch" != "main" ]]; then
+    echo "error: releases must be cut from 'main' (currently on '${branch:-detached HEAD}')" >&2
+    exit 1
+fi
+if [[ -n "$(git status --porcelain)" ]]; then
+    echo "error: working tree is not clean" >&2
+    exit 1
+fi
+if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+    echo "error: tag '$tag' already exists" >&2
+    exit 1
+fi
+
+if ((dry_run)); then
+    echo "dry-run: would bump VERSION to $ver, update CHANGELOG.md, commit 'release: $tag', and tag '$tag'"
+    exit 0
+fi
+
+printf '%s\n' "$ver" >VERSION
+git add VERSION
+
+if command -v git-cliff >/dev/null 2>&1; then
+    git-cliff --config cliff.toml --tag "$tag" --output CHANGELOG.md
+    git add CHANGELOG.md
+else
+    echo "note: git-cliff not installed — update CHANGELOG.md manually if needed before pushing"
+fi
+
+if git diff --cached --quiet; then
+    echo "note: VERSION and CHANGELOG.md already match $ver; tagging current HEAD as $tag"
+else
+    git commit -m "release: $tag"
+fi
+
+git tag -a "$tag" -m "hal $tag"
+echo "Created tag $tag. Review with 'git show $tag', then push:"
+echo "  git push origin main $tag"

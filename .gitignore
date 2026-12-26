@@ -5,6 +5,7 @@
 .fzf.zsh
 node_modules/
 .venv/
+mcp-venv/
 .ruff_cache/
 .env*
 __pycache__

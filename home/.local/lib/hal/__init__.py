@@ -2,7 +2,24 @@
 
 from __future__ import annotations
 
-VERSION = "0.3.0"
+from pathlib import Path
+
+_FALLBACK_VERSION = "0.3.0"
+
+
+def _read_version() -> str:
+    resolved = Path(__file__).resolve()
+    # home/.local/lib/hal/__init__.py -> repo root is 4 parents up.
+    if len(resolved.parents) > 4:
+        version_file = resolved.parents[4] / "VERSION"
+        if version_file.is_file():
+            text = version_file.read_text(encoding="utf-8").strip()
+            if text:
+                return text
+    return _FALLBACK_VERSION
+
+
+VERSION = _read_version()
 DESTRUCTIVE_POWER = {"suspend", "logout", "reboot", "poweroff"}
 
 

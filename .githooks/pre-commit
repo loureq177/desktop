@@ -4,16 +4,33 @@
 # On with: git config core.hooksPath .githooks
 set -euo pipefail
 
-GIT_DIR="$(git rev-parse --absolute-git-dir)"
-GIT_INDEX_FILE="$(realpath "${GIT_INDEX_FILE:-$GIT_DIR/index}")"
-GIT_WORK_TREE="$(mktemp -d)"
-export GIT_DIR GIT_INDEX_FILE GIT_WORK_TREE
-trap 'rm -rf "$GIT_WORK_TREE"' EXIT
+# Never recurse if a test runs git commit inside a temporary repository.
+[[ -z "${HAL_PRE_COMMIT_RUNNING:-}" ]] || exit 0
+export HAL_PRE_COMMIT_RUNNING=1
 
-git checkout-index --all --prefix="$GIT_WORK_TREE/"
-"$GIT_WORK_TREE/tests/run" >"$GIT_WORK_TREE.log" 2>&1 || {
-    awk '/^not ok/ { p = 1 } /^ok / { p = 0 } p' "$GIT_WORK_TREE.log" >&2
-    echo "pre-commit: tests failed on the staged files (full log: $GIT_WORK_TREE.log)" >&2
+real_git_dir="$(git rev-parse --absolute-git-dir)"
+real_common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+real_index="$(realpath "${GIT_INDEX_FILE:-$real_git_dir/index}")"
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+
+GIT_DIR="$real_git_dir" GIT_INDEX_FILE="$real_index" GIT_WORK_TREE="$stage" \
+    git checkout-index --all --prefix="$stage/"
+
+# Give the staged snapshot a self-contained .git (copied HEAD/index, read-only links
+# to objects/refs, no repo config) so tests/run never inherits GIT_DIR/GIT_INDEX_FILE
+# or core.hooksPath into temporary git repos created by unit tests.
+mkdir -p "$stage/.git"
+cp "$real_git_dir/HEAD" "$stage/.git/HEAD"
+cp "$real_index" "$stage/.git/index"
+for item in objects refs packed-refs info; do
+    [[ -e "$real_common_dir/$item" ]] && ln -s "$real_common_dir/$item" "$stage/.git/$item"
+done
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+
+"$stage/tests/run" >"$stage.log" 2>&1 || {
+    awk '/^not ok/ { p = 1 } /^ok / { p = 0 } p' "$stage.log" >&2
+    echo "pre-commit: tests failed on the staged files (full log: $stage.log)" >&2
     exit 1
 }
-rm -f "$GIT_WORK_TREE.log"
+rm -f "$stage.log"

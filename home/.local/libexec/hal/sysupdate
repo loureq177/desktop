@@ -1,27 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+HAL_ONLY=0
 case "${1:-}" in
 -h | --help)
-    echo "usage: sysupdate"
-    echo "Update pacman packages, Flatpak, firmware, zsh/nvim plugins, uv tools, tldr, containers, and user hooks."
+    echo "usage: sysupdate [--self]"
+    echo "Update hal, pacman packages, Flatpak, firmware, zsh/nvim plugins, uv tools, tldr, containers, and user hooks."
+    echo "  --self    update only hal"
     exit 0
     ;;
+--self) HAL_ONLY=1 ;;
 "") ;;
 *)
-    echo "usage: sysupdate" >&2
+    echo "usage: sysupdate [--self]" >&2
     exit 2
     ;;
 esac
 
-source "$HOME/.local/lib/dotfiles/common.sh"
+_LIB_DIR="$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")/lib/dotfiles"
+source "$([[ -f "$_LIB_DIR/common.sh" ]] && echo "$_LIB_DIR/common.sh" || echo "$HOME/.local/lib/dotfiles/common.sh")"
+source "$([[ -f "$_LIB_DIR/hal-update.sh" ]] && echo "$_LIB_DIR/hal-update.sh" || echo "$HOME/.local/lib/dotfiles/hal-update.sh")"
 
 STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysupdate"
 mkdir -p "$STATE"
 TASKS_LOG="$STATE/last.log"
 : >"$TASKS_LOG"
 
-source "$HOME/.local/lib/dotfiles/tasks.sh"
+source "$([[ -f "$_LIB_DIR/tasks.sh" ]] && echo "$_LIB_DIR/tasks.sh" || echo "$HOME/.local/lib/dotfiles/tasks.sh")"
 
 PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
 ATTENTION=()
@@ -364,78 +369,112 @@ check_session() {
     fi
 }
 
-if [[ -t 0 ]]; then
-    sudo -v || exit 1
-fi
-RUN_START=${EPOCHREALTIME/[.,]/}
-
-pacman_log_start=0
-[[ -f "$PACMAN_LOG" ]] && pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
-
-task "System packages" step_pacman
-run_tasks "System packages"
-
-queue "Flatpak apps" flatpak step_flatpak
-queue "Firmware" fwupdmgr step_firmware
-queue "Zsh plugins" zsh step_zsh
-[[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim" ]] && queue "Neovim plugins" nvim step_nvim
-queue "uv tools" uv step_uv
-queue "tldr pages" tldr step_tldr
-if command -v podman >/dev/null 2>&1 && command -v podman-compose >/dev/null 2>&1 &&
-    [[ -n "$(podman ps --filter "label=com.docker.compose.project.working_dir" -q 2>/dev/null)" ]]; then
-    task "Containers" step_containers
-fi
-# Executable hooks run as parallel tasks; last stdout line is the summary (prefix ⚠ to warn).
-shopt -s nullglob
-for hook in "${XDG_CONFIG_HOME:-$HOME/.config}/sysupdate.d"/*.sh; do
-    if [[ ! -x "$hook" ]]; then
-        ATTENTION+=("Ignored non-executable hook: ${hook/#$HOME/\~} (run chmod +x)")
-        continue
+# Main body is a function so bash parses the whole script before hal_self_update can
+# pull a newer copy of this file on disk.
+main() {
+    local hal_repo="" line
+    hal_repo=$(hal_find_repo 2>/dev/null || true)
+    if ((HAL_ONLY)) && [[ -z "$hal_repo" ]]; then
+        _log_error "hal git checkout not found (install hal via git clone or set HAL_REPO)"
+        exit 1
     fi
-    hook_name=${hook##*/}
-    task "${hook_name%.sh}" "$hook"
-done
-shopt -u nullglob
-run_tasks "Updating"
 
-pacman_rc=0
-[[ -f "$TASKS_DIR/pacman.rc" ]] && pacman_rc=$(<"$TASKS_DIR/pacman.rc")
-
-command -v pacdiff >/dev/null 2>&1 && check_pacnew
-check_session
-
-reboot_reasons=()
-[[ -d "/usr/lib/modules/$(uname -r)" ]] || reboot_reasons+=("running kernel $(uname -r) was replaced")
-if [[ -f "$PACMAN_LOG" ]] && ((pacman_log_start > 0)); then
-    upgraded=$(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
-        grep -E "\[ALPM\] upgraded (linux|linux-zen|linux-lts|linux-firmware|nvidia|nvidia-dkms|nvidia-open|nvidia-open-dkms|nvidia-utils|mesa|systemd|glibc|amd-ucode|intel-ucode) \(" |
-        sed -E 's/.*upgraded ([^ ]+) .*/\1/' | sort -u | tr '\n' ' ' || true)
-    if [[ -n "$upgraded" ]]; then
-        read -ra critical <<<"$upgraded"
-        reboot_reasons+=("$(_join ", " "${critical[@]}") updated")
+    if ((HAL_ONLY == 0)) && [[ -t 0 ]]; then
+        sudo -v || exit 1
     fi
-fi
+    RUN_START=${EPOCHREALTIME/[.,]/}
 
-if ((${#reboot_reasons[@]})); then
-    ATTENTION+=("Restart: $(_join "; " "${reboot_reasons[@]}")")
-    notify system-reboot critical "Reboot recommended" "$(printf '%s\n' "${reboot_reasons[@]}")"
-else
-    notify archlinux normal "Update complete" "The system is up to date"
-fi
+    if [[ -n "$hal_repo" ]]; then
+        task "hal" hal_self_update
+        run_tasks "hal"
+        if [[ -f "$TASKS_DIR/hal.attention" ]]; then
+            while IFS= read -r line; do
+                [[ -n "$line" ]] && ATTENTION+=("$line")
+            done <"$TASKS_DIR/hal.attention"
+        fi
+    fi
 
-if ((${#ATTENTION[@]})); then
-    _log_info "Needs you"
-    for item in "${ATTENTION[@]}"; do
-        _log_warn "$item"
-    done
-fi
+    local pacman_log_start=0 pacman_rc=0
+    if ((HAL_ONLY == 0)); then
+        [[ -f "$PACMAN_LOG" ]] && pacman_log_start=$(wc -l <"$PACMAN_LOG" 2>/dev/null || echo 0)
 
-elapsed=$(_elapsed "$RUN_START")
-if ((TASKS_FAILED)); then
-    printf '\n%s✗ Finished in %s (%d step(s) failed)%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$TASKS_FAILED" "$_C_NC"
-else
-    _log_total "System updated" "$elapsed"
-fi
-printf '  %sLog: %s%s\n' "$_C_DIM" "$(_file_link "$TASKS_LOG" "${TASKS_LOG/#$HOME/\~}")" "$_C_NC"
+        task "System packages" step_pacman
+        run_tasks "System packages"
 
-exit "$pacman_rc"
+        queue "Flatpak apps" flatpak step_flatpak
+        queue "Firmware" fwupdmgr step_firmware
+        queue "Zsh plugins" zsh step_zsh
+        [[ -d "${XDG_DATA_HOME:-$HOME/.local/share}/nvim/lazy/lazy.nvim" ]] && queue "Neovim plugins" nvim step_nvim
+        queue "uv tools" uv step_uv
+        queue "tldr pages" tldr step_tldr
+        if command -v podman >/dev/null 2>&1 && command -v podman-compose >/dev/null 2>&1 &&
+            [[ -n "$(podman ps --filter "label=com.docker.compose.project.working_dir" -q 2>/dev/null)" ]]; then
+            task "Containers" step_containers
+        fi
+        # Executable hooks run as parallel tasks; last stdout line is the summary (prefix ⚠ to warn).
+        shopt -s nullglob
+        for hook in "${XDG_CONFIG_HOME:-$HOME/.config}/sysupdate.d"/*.sh; do
+            if [[ ! -x "$hook" ]]; then
+                ATTENTION+=("Ignored non-executable hook: ${hook/#$HOME/\~} (run chmod +x)")
+                continue
+            fi
+            hook_name=${hook##*/}
+            task "${hook_name%.sh}" "$hook"
+        done
+        shopt -u nullglob
+        run_tasks "Updating"
+
+        [[ -f "$TASKS_DIR/pacman.rc" ]] && pacman_rc=$(<"$TASKS_DIR/pacman.rc")
+        command -v pacdiff >/dev/null 2>&1 && check_pacnew
+    fi
+
+    check_session
+
+    if ((HAL_ONLY == 0)); then
+        local -a reboot_reasons=()
+        [[ -d "/usr/lib/modules/$(uname -r)" ]] || reboot_reasons+=("running kernel $(uname -r) was replaced")
+        if [[ -f "$PACMAN_LOG" ]] && ((pacman_log_start > 0)); then
+            local upgraded
+            upgraded=$(tail -n "+$((pacman_log_start + 1))" "$PACMAN_LOG" 2>/dev/null |
+                grep -E "\[ALPM\] upgraded (linux|linux-zen|linux-lts|linux-firmware|nvidia|nvidia-dkms|nvidia-open|nvidia-open-dkms|nvidia-utils|mesa|systemd|glibc|amd-ucode|intel-ucode) \(" |
+                sed -E 's/.*upgraded ([^ ]+) .*/\1/' | sort -u | tr '\n' ' ' || true)
+            if [[ -n "$upgraded" ]]; then
+                local -a critical=()
+                read -ra critical <<<"$upgraded"
+                reboot_reasons+=("$(_join ", " "${critical[@]}") updated")
+            fi
+        fi
+
+        if ((${#reboot_reasons[@]})); then
+            ATTENTION+=("Restart: $(_join "; " "${reboot_reasons[@]}")")
+            notify system-reboot critical "Reboot recommended" "$(printf '%s\n' "${reboot_reasons[@]}")"
+        else
+            notify archlinux normal "Update complete" "The system is up to date"
+        fi
+    fi
+
+    if ((${#ATTENTION[@]})); then
+        _log_info "Needs you"
+        for item in "${ATTENTION[@]}"; do
+            _log_warn "$item"
+        done
+    fi
+
+    local elapsed summary_label="System updated"
+    ((HAL_ONLY)) && summary_label="hal updated"
+    elapsed=$(_elapsed "$RUN_START")
+    if ((TASKS_FAILED)); then
+        printf '\n%s✗ Finished in %s (%d step(s) failed)%s\n' "$_C_RED$_C_BOLD" "$elapsed" "$TASKS_FAILED" "$_C_NC"
+    else
+        _log_total "$summary_label" "$elapsed"
+    fi
+    printf '  %sLog: %s%s\n' "$_C_DIM" "$(_file_link "$TASKS_LOG" "${TASKS_LOG/#$HOME/\~}")" "$_C_NC"
+
+    if ((HAL_ONLY)); then
+        ((TASKS_FAILED == 0)) || exit 1
+        exit 0
+    fi
+    exit "$pacman_rc"
+}
+
+main "$@"

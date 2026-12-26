@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a bug or regression in hal
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run ...
+        2. Press ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Version & diagnostics
+      description: Paste output from `hal --version` and `hal health`.
+      render: shell
+  - type: input
+    id: hardware
+    attributes:
+      label: Environment
+      description: Laptop/desktop, GPU(s), and monitor setup if relevant.
+      placeholder: e.g. Arch Linux, AMD iGPU + NVIDIA dGPU, dual 1440p

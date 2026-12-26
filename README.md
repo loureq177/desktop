@@ -87,7 +87,7 @@ dependencies and symlinks.
 ## Install
 
 ```sh
-git clone https://github.com/loureq177/hal.git ~/Projects/hal && ~/Projects/hal/install.sh
+git clone https://github.com/loureq177/hal.git ~/.local/share/hal && ~/.local/share/hal/install.sh
 ```
 
 It first shows what it will do; Enter starts it, Ctrl+C stops it. Then the sudo
@@ -119,6 +119,34 @@ by git and stow) to set machine-local keyboard `layout`/`variant`/`options`,
 monitor positions, GPU env overrides, autostart commands, or hardware-specific
 keybinds.
 
+## Updating
+
+```sh
+hal update
+```
+
+`hal update` pulls the latest `hal` changes from `main`, re-links `home/`, syncs any changed packages, `/etc` files, themes, apps, or systemd user units, reloads Hyprland and Quickshell when needed, and then updates Arch packages, Flatpaks, firmware, plugins, `uv` tools, and running containers.
+
+To update only `hal` without running a full system upgrade:
+
+```sh
+hal update --self
+```
+
+If your `hal` checkout has local uncommitted edits or is checked out on a feature branch, `hal update` warns and skips updating `hal` so it never overwrites local work.
+
+## Uninstall
+
+To remove `hal`'s symlinks and user units without touching your personal files:
+
+```sh
+HAL_DIR=$(realpath "$(dirname "$(readlink -f ~/.local/bin/hal)")/../../..")
+stow -D -t ~ -d "$HAL_DIR" home
+systemctl --user daemon-reload
+```
+
+If you also want to remove the system configs installed by `install/system.sh`, review and delete the files mirrored from `$HAL_DIR/etc/` under `/etc` (and `/etc/systemd/system/getty@tty1.service.d/autologin.conf` if enabled), then delete `$HAL_DIR`.
+
 ## Keys
 
 | Keys                     | Action        |
@@ -134,3 +162,11 @@ keybinds.
 | `SUPER + E`              | Emoji         |
 | `SUPER + Escape`         | Lock screen   |
 | `SUPER + SHIFT + Escape` | Power menu    |
+
+## Project
+
+- [Changelog](CHANGELOG.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
+- [License (GPL-3.0)](LICENSE)

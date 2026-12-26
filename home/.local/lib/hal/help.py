@@ -11,7 +11,7 @@ from hal.fmt import Style
 
 # Direct bash-dispatched libexec tools (kept in sync with home/.local/bin/hal).
 LIBEXEC_PASSTHROUGH: dict[str, tuple[str, str, list[str]]] = {
-    "update": ("sysupdate", "Update Arch, Flatpak, firmware, Neovim, uv, and zsh packages", ["sysupdate"]),
+    "update": ("sysupdate", "Update hal, Arch, Flatpak, firmware, Neovim, uv, and zsh", ["sysupdate"]),
     "clean": ("sysclean", "Clean package caches, orphans, logs, clipboard, and trash", ["sysclean"]),
     "screenshot": ("screenshot", "Interactive screenshot capture (region, fullscreen)", []),
     "record-screen": ("record-screen", "Screen recording capture and controls", []),
@@ -50,7 +50,7 @@ _CMD_ROWS: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     ("sys", (), "hal sys [info|battery|updates|reload] [TARGET]", "System info, updates & reloads"),
     ("reload", ("r",), "hal reload [quickshell|hyprland|all]", "Reload Quickshell, Hyprland, or both"),
     ("power", (), "hal power <lock|screensaver|suspend|logout|reboot|poweroff> [--confirm]", "Session & power actions"),
-    ("update", ("sysupdate",), "hal update [ARGS...]", "Update Arch, Flatpak, firmware, Neovim, uv & zsh"),
+    ("update", ("sysupdate",), "hal update [--self]", "Update hal, Arch, Flatpak, firmware, Neovim, uv & zsh"),
     ("clean", ("sysclean",), "hal clean [--auto]", "Clean caches, orphans, logs, clipboard & trash"),
     ("events", (), "hal events [--count N]", "Stream Hyprland socket2 events as NDJSON"),
     ("eval", (), "hal eval <LUA>", "Evaluate Lua inside running Hyprland"),
