@@ -154,6 +154,10 @@ function hyprColorInput(reported) {
 	return m ? "rgba(" + m[2] + m[1] + ")" : String(reported);
 }
 
+function isFractionPercent(e) {
+	return !!(e && e.unit === "%" && (e.kind === "int" || e.kind === "float") && e.max !== null && e.max !== undefined && e.max <= 1);
+}
+
 function display(e) {
 	if (e.valueText !== undefined)
 		return e.valueText;
@@ -162,7 +166,7 @@ function display(e) {
 	if (e.kind === "enum")
 		return String((e.choices ?? []).find(c => c.value === e.value)?.label ?? e.value);
 	if (e.unit === "%" && (e.kind === "int" || e.kind === "float"))
-		return Math.round(Number(e.value) * (e.max !== null && e.max <= 1 ? 100 : 1)) + "%";
+		return Math.round(Number(e.value) * (isFractionPercent(e) ? 100 : 1)) + "%";
 	if (e.unit && (e.kind === "int" || e.kind === "float"))
 		return Number(Number(e.value).toFixed(3)) + (/^[a-z]/.test(e.unit) ? " " : "") + e.unit;
 	if (e.kind === "float")
@@ -173,11 +177,21 @@ function display(e) {
 }
 
 function inputText(e) {
-	return e.kind === "color" && e.source === "hyprland" ? hyprColorInput(e.value) : String(e.value);
+	if (e.kind === "color" && e.source === "hyprland")
+		return hyprColorInput(e.value);
+	if (isFractionPercent(e))
+		return Math.round(Number(e.value) * 100) + "%";
+	if (e.kind === "float")
+		return String(Number(Number(e.value).toFixed(4)));
+	return String(e.value);
 }
 
 function range(e) {
-	return e && e.min !== null && e.min !== undefined && e.max !== null && e.max !== undefined ? " (" + e.min + "–" + e.max + ")" : "";
+	if (!e || e.min === null || e.min === undefined || e.max === null || e.max === undefined)
+		return "";
+	if (isFractionPercent(e))
+		return " (" + Math.round(e.min * 100) + "–" + Math.round(e.max * 100) + "%)";
+	return " (" + e.min + "–" + e.max + ")";
 }
 
 function describe(e) {
@@ -204,12 +218,22 @@ function parse(e, text) {
 	var t = String(text).trim();
 	if (e.kind !== "int" && e.kind !== "float")
 		return t;
+	var hasPercent = e.unit === "%" && t.endsWith("%");
+	if (e.unit) {
+		if (t.endsWith(e.unit))
+			t = t.slice(0, -e.unit.length).trim();
+		else if (e.unit === "×" && /[xX]$/.test(t))
+			t = t.slice(0, -1).trim();
+	}
 	var n = Number(t.replace(",", "."));
 	if (t === "" || isNaN(n))
 		return undefined;
-	if ((e.min !== null && e.min !== undefined && n < e.min) || (e.max !== null && e.max !== undefined && n > e.max))
+	if (isFractionPercent(e) && (hasPercent || (n > e.max && n <= 100 && /^\d+$/.test(t))))
+		n = n / 100;
+	var out = e.kind === "int" ? Math.round(n) : Number(n.toFixed(4));
+	if ((e.min !== null && e.min !== undefined && out < e.min) || (e.max !== null && e.max !== undefined && out > e.max))
 		return undefined;
-	return e.kind === "int" ? Math.round(n) : Number(n.toFixed(4));
+	return out;
 }
 
 function clamp(e, n) {

@@ -420,15 +420,35 @@ test("SettingsModel formats, parses, clamps, steps, and describes settings entri
 
 	const num = { kind: "float", min: 0, max: 1, step: 0.1, unit: "%", value: 0.5 };
 	assert.equal(SettingsModel.display(num), "50%");
+	assert.equal(SettingsModel.inputText(num), "50%");
+	assert.equal(SettingsModel.range(num), " (0–100%)");
 	assert.equal(SettingsModel.parse(num, "0,75"), 0.75);
+	assert.equal(SettingsModel.parse(num, "75%"), 0.75);
+	assert.equal(SettingsModel.parse(num, "75"), 0.75);
 	assert.equal(SettingsModel.parse(num, "1.5"), undefined);
+	assert.equal(SettingsModel.parse(num, "101%"), undefined);
 	assert.equal(SettingsModel.stepped(num, 1), 0.6);
 	assert.equal(SettingsModel.stepped({ kind: "float", min: 0, max: 1, step: 0.5, value: 0.8 }, 1), 1);
 	assert.equal(SettingsModel.stepped({ kind: "bool", value: false }, 1), true);
 
+	const scroll = { kind: "float", min: 0.2, max: 5, step: 0.1, unit: "×", value: 0.20000000298023224 };
+	assert.equal(SettingsModel.inputText(scroll), "0.2");
+	assert.equal(SettingsModel.parse(scroll, "1.5"), 1.5);
+	assert.equal(SettingsModel.parse(scroll, "1.5×"), 1.5);
+	assert.equal(SettingsModel.parse(scroll, "1.5x"), 1.5);
+	assert.equal(SettingsModel.parse(scroll, "0.1"), undefined);
+
+	const sens = { kind: "float", min: -1, max: 1, step: 0.05, value: 0 };
+	assert.equal(SettingsModel.parse(sens, "-0.35"), -0.35);
+	assert.equal(SettingsModel.parse(sens, "0.2"), 0.2);
+
+	const boundedInt = { kind: "int", min: 1, max: 10, step: 1, value: 5 };
+	assert.equal(SettingsModel.parse(boundedInt, "0.4"), undefined);
+
 	const pct = { kind: "int", min: 0, max: 100, step: 3, unit: "%", value: 33 };
 	assert.equal(SettingsModel.display(pct), "33%");
 	assert.equal(SettingsModel.parse(pct, "50"), 50);
+	assert.equal(SettingsModel.parse(pct, "50%"), 50);
 	assert.equal(SettingsModel.parse(pct, "101"), undefined);
 	assert.equal(SettingsModel.stepped(pct, 1), 36);
 	assert.equal(SettingsModel.stepped({ ...pct, value: 1 }, -1), 0);
