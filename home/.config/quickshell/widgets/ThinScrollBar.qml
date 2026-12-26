@@ -3,34 +3,49 @@ import QtQuick
 import QtQuick.Controls
 
 // Only while there is something to scroll: a view a pixel short of its rows (rounding) has nothing.
-// Seen only while the view scrolls or the bar is dragged, gone the moment it stops.
+// Appears while scrolling or hovering the right-edge gutter, and stays grabbable until the fade-out delay expires.
 ScrollBar {
 	id: bar
 
 	// The view's offset in its own heights: unlike position, still when rows come or go.
 	readonly property real offset: size > 0 ? position / size : 0
 	property bool scrolling: false
+	readonly property bool shown: scrolling || hovered || pressed
 
 	visible: size < 0.99
 	policy: ScrollBar.AlwaysOn
-	// Unseen, it lets clicks through to the rows under it.
-	interactive: scrolling || pressed
+	hoverEnabled: true
+	// Keep the 10px gutter interactive so hovering reveals and grabs the thumb even after it fades.
+	interactive: true
+	minimumSize: height > 0 ? Math.min(1, 36 / height) : 0.08
+	implicitWidth: 10
+	leftPadding: hovered || pressed ? 1 : 3
+	rightPadding: 1
 	onOffsetChanged: {
 		scrolling = true;
 		still.restart();
 	}
 
-	// Between a touchpad's events and a glide's frames: longer than either's gap.
 	Timer {
 		id: still
-		interval: 100
+		interval: 1000
 		onTriggered: bar.scrolling = false
 	}
 
+	background: Item {
+		implicitWidth: 10
+	}
+
 	contentItem: Rectangle {
-		implicitWidth: 4
-		radius: Theme.roundingSubtle
-		color: bar.pressed ? Theme.textDim : Theme.border
-		opacity: bar.scrolling || bar.pressed ? 1 : 0
+		implicitWidth: bar.hovered || bar.pressed ? 8 : 6
+		radius: width / 2
+		color: bar.pressed ? Theme.textDim : bar.hovered ? Theme.textMuted : Theme.border
+		opacity: bar.shown ? 1 : 0
+
+		Behavior on opacity {
+			NumberAnimation {
+				duration: Theme.animFast
+			}
+		}
 	}
 }
