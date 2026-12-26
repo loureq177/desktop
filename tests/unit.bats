@@ -887,3 +887,173 @@ EOF
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "unexpected Edited notification on unchanged file:" "$(cat "$notify_log")"
     [[ "$(cat "$clip_log")" == "original-png" ]] || fail "unexpected second wl-copy on unchanged file:" "$(cat "$clip_log")"
 }
+
+@test "hal update --self fast-forwards origin/main, restows, syncs changed targets, and guards dev state" {
+    need stow
+    # Isolate temp repos when tests run inside .githooks/pre-commit (which exports GIT_DIR/GIT_INDEX_FILE).
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    local origin="$BATS_TEST_TMPDIR/origin.git"
+    local work="$BATS_TEST_TMPDIR/work"
+    local live="$BATS_TEST_TMPDIR/live"
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local fakebin="$BATS_TEST_TMPDIR/bin"
+    local calls="$BATS_TEST_TMPDIR/calls.log"
+    mkdir -p "$fakehome" "$fakebin"
+    : >"$calls"
+
+    # Build a minimal hal git remote + live clone stowed into fakehome.
+    git init --bare --initial-branch=main "$origin" >/dev/null
+    git clone -q "$origin" "$work"
+    git -C "$work" config user.email "test@example.com"
+    git -C "$work" config user.name "Test"
+    git -C "$work" config core.hooksPath /dev/null
+    mkdir -p "$work/home/.local/bin" "$work/home/.local/lib/dotfiles" "$work/home/.local/libexec/hal" \
+        "$work/home/.config/hypr" "$work/home/.config/quickshell" "$work/install"
+    printf '0.3.0\n' >"$work/VERSION"
+    printf 'pkg-a\n' >"$work/packages.txt"
+    cp "$REPO/.stowrc" "$work/.stowrc"
+    cp "$REPO/home/.local/bin/hal" "$work/home/.local/bin/hal"
+    cp "$REPO/home/.local/lib/dotfiles/common.sh" "$work/home/.local/lib/dotfiles/common.sh"
+    cp "$REPO/home/.local/lib/dotfiles/tasks.sh" "$work/home/.local/lib/dotfiles/tasks.sh"
+    cp "$REPO/home/.local/lib/dotfiles/hal-update.sh" "$work/home/.local/lib/dotfiles/hal-update.sh"
+    cp "$REPO/home/.local/libexec/hal/sysupdate" "$work/home/.local/libexec/hal/sysupdate"
+    cat >"$work/install/system.sh" <<EOF
+#!/usr/bin/env bash
+printf 'system.sh %s\n' "\$*" >>"$calls"
+EOF
+    chmod +x "$work/install/system.sh" "$work/home/.local/bin/hal" "$work/home/.local/libexec/hal/sysupdate"
+    git -C "$work" add -A
+    git -C "$work" commit -q -m "hal: initial snapshot"
+    git -C "$work" push -q -u origin main
+
+    git clone -q "$origin" "$live"
+    git -C "$live" config user.email "test@example.com"
+    git -C "$live" config user.name "Test"
+    git -C "$live" config core.hooksPath /dev/null
+    stow --target "$fakehome" -d "$live" home
+
+    cat >"$fakebin/sudo" <<EOF
+#!/usr/bin/env bash
+[[ "\$1" == "-n" ]] && shift
+[[ "\$1" == "true" ]] && exit 0
+[[ "\$1" == "env" ]] && shift
+while [[ "\${1:-}" == *=* ]]; do export "\$1"; shift; done
+exec "\$@"
+EOF
+    cat >"$fakebin/hyprctl" <<EOF
+#!/usr/bin/env bash
+[[ "\$1" == "reload" ]] && printf 'hyprctl reload\n' >>"$calls"
+exit 0
+EOF
+    cat >"$fakebin/systemctl" <<EOF
+#!/usr/bin/env bash
+[[ "\$*" == *"restart quickshell.service"* ]] && printf 'restart quickshell\n' >>"$calls"
+exit 0
+EOF
+    chmod +x "$fakebin"/{sudo,hyprctl,systemctl}
+
+    # 1. Up to date.
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+        HYPRLAND_INSTANCE_SIGNATURE="test-sig" \
+        "$fakehome/.local/bin/hal" update --self
+    assert_status 0
+    [[ "$output" == *"Up to date (v0.3.0)"* ]] || fail "expected up to date with version:" "$output"
+
+    # 2. Upstream commit bumps VERSION, adds a stowed file, and updates packages.txt, hypr, and quickshell.
+    # Run from /tmp so stow must load .stowrc from the repo directory (not PWD).
+    printf '0.3.1\n' >"$work/VERSION"
+    printf 'pkg-b\n' >>"$work/packages.txt"
+    printf '# new hypr file\n' >"$work/home/.config/hypr/extra.conf"
+    printf '// new qml\n' >"$work/home/.config/quickshell/extra.qml"
+    printf '# should stay ignored by .stowrc\n' >"$work/home/README.md"
+    git -C "$work" add -A
+    git -C "$work" commit -q -m "hal: bump to 0.3.1 and add extra config"
+    git -C "$work" push -q origin main
+
+    run bash -c 'cd /tmp && env PATH="$1" HOME="$2" XDG_CONFIG_HOME="$2/.config" XDG_STATE_HOME="$3" XDG_DATA_HOME="$2/.local/share" HYPRLAND_INSTANCE_SIGNATURE="test-sig" "$2/.local/bin/hal" update --self' _ "$fakebin:/usr/bin:/bin" "$fakehome" "$BATS_TEST_TMPDIR/state"
+    assert_status 0
+    [[ "$output" == *"v0.3.0 → v0.3.1 (1 commit)"* ]] || fail "missing version transition summary:" "$output"
+    [[ "$output" == *"hal: bump to 0.3.1 and add extra config"* ]] || fail "missing commit detail:" "$output"
+    [[ -L "$fakehome/.config/hypr/extra.conf" ]] || fail "new file was not restowed into HOME"
+    [[ ! -e "$fakehome/README.md" ]] || fail ".stowrc was ignored when running outside repo dir"
+    grep -q "system.sh --user .* --no-upgrade --no-autologin" "$calls" || fail "system.sh was not called:" "$(cat "$calls")"
+    grep -q "hyprctl reload" "$calls" || fail "hyprctl reload was not called:" "$(cat "$calls")"
+    grep -q "restart quickshell" "$calls" || fail "quickshell was not restarted:" "$(cat "$calls")"
+
+    # 2b. Stow conflict fails loudly with non-zero exit status (never silently exits 0).
+    printf '# conflict file\n' >"$work/home/.config/hypr/conflict.conf"
+    git -C "$work" add -A
+    git -C "$work" commit -q -m "hal: add conflict target"
+    git -C "$work" push -q origin main
+    printf '# user-owned file\n' >"$fakehome/.config/hypr/conflict.conf"
+    run bash -c 'cd /tmp && env PATH="$1" HOME="$2" XDG_CONFIG_HOME="$2/.config" XDG_STATE_HOME="$3" XDG_DATA_HOME="$2/.local/share" "$2/.local/bin/hal" update --self' _ "$fakebin:/usr/bin:/bin" "$fakehome" "$BATS_TEST_TMPDIR/state"
+    assert_status 1
+    [[ "$output" == *"stow conflict"* ]] || fail "expected loud stow conflict failure:" "$output"
+    rm -f "$fakehome/.config/hypr/conflict.conf"
+
+    # 3. Dirty working tree skips cleanly.
+    printf 'dirty\n' >>"$live/packages.txt"
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+        "$fakehome/.local/bin/hal" update --self
+    assert_status 0
+    [[ "$output" == *"dirty working tree (skipped)"* ]] || fail "dirty tree should warn and skip:" "$output"
+    git -C "$live" checkout -- packages.txt
+
+    # 4. Non-main branch skips cleanly.
+    git -C "$live" checkout -q -b feat/dev-test
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+        "$fakehome/.local/bin/hal" update --self
+    assert_status 0
+    [[ "$output" == *"on feat/dev-test (skipped)"* ]] || fail "feature branch should warn and skip:" "$output"
+    git -C "$live" checkout -q main
+
+    # 5. Diverged local main skips cleanly without force-merging.
+    printf 'local-only\n' >>"$live/packages.txt"
+    git -C "$live" commit -q -am "hal: local-only commit"
+    printf 'upstream-only\n' >>"$work/VERSION"
+    git -C "$work" commit -q -am "hal: upstream diverge"
+    git -C "$work" push -q origin main
+    run env PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" XDG_CONFIG_HOME="$fakehome/.config" \
+        XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
+        "$fakehome/.local/bin/hal" update --self
+    assert_status 0
+    [[ "$output" == *"local main diverged (skipped)"* ]] || fail "diverged main should warn and skip:" "$output"
+}
+
+@test "scripts/release validates SemVer, bumps VERSION, commits under repo hook rules, and tags" {
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    local repo="$BATS_TEST_TMPDIR/rel"
+    mkdir -p "$repo/scripts"
+    git init -q --initial-branch=main "$repo"
+    git -C "$repo" config user.email "test@example.com"
+    git -C "$repo" config user.name "Test"
+    git -C "$repo" config core.hooksPath /dev/null
+    cp "$REPO/scripts/release" "$repo/scripts/release"
+    cp "$REPO/cliff.toml" "$repo/cliff.toml"
+    printf '0.3.0\n' >"$repo/VERSION"
+    git -C "$repo" add -A
+    git -C "$repo" commit -q -m "hal: initial"
+
+    run "$repo/scripts/release" bad-ver
+    assert_status 2
+
+    run "$repo/scripts/release" 0.3.1 --dry-run
+    assert_status 0
+    [[ "$output" == *"dry-run:"* ]] || fail "expected dry-run output:" "$output"
+    [[ "$(cat "$repo/VERSION")" == "0.3.0" ]] || fail "dry-run modified VERSION"
+
+    run "$repo/scripts/release" 0.3.1
+    assert_status 0
+    [[ "$(cat "$repo/VERSION")" == "0.3.1" ]] || fail "VERSION not bumped"
+    [[ "$(git -C "$repo" tag -l v0.3.1)" == "v0.3.1" ]] || fail "tag v0.3.1 not created"
+
+    git -C "$repo" log -1 --format=%B >"$BATS_TEST_TMPDIR/rel-msg"
+    run "$REPO/.githooks/commit-msg" "$BATS_TEST_TMPDIR/rel-msg"
+    assert_status 0
+
+    run "$repo/scripts/release" 0.3.1
+    assert_status 1
+}

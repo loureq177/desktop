@@ -43,7 +43,7 @@ _hal() {
     'sys:System info, pending updates, battery details & reloads'
     'reload:Reload HAL (Quickshell), Hyprland, or both'
     'power:Lock, screensaver, suspend, logout, reboot, or poweroff'
-    'update:Update Arch, Flatpak, firmware, Neovim, uv, and zsh packages'
+    'update:Update hal, Arch, Flatpak, firmware, Neovim, uv, and zsh'
     'clean:Clean package caches, orphans, logs, clipboard, and trash'
     'events:Stream live Hyprland socket2 events as NDJSON'
     'eval:Evaluate a Lua expression inside running Hyprland'
@@ -349,6 +349,9 @@ _hal() {
     wallpaper)
       (( ${#pos} == 1 )) && compadd list set init thumbs
       (( ${#pos} == 2 && "$sub" == "set" )) && _hal_dyn wallpapers 'wallpaper'
+      ;;
+    update)
+      compadd -- --self -h --help
       ;;
     clean)
       compadd -- --auto -h --help

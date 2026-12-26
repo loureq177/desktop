@@ -389,3 +389,13 @@ listed_packages() {
         git -C "$REPO" check-ignore -q "$real" || fail "$real would be committed (not in .gitignore), but $example suggests it is machine-local"
     done < <(repo_files '*.example')
 }
+
+@test "VERSION is valid SemVer and matches hal --version" {
+    local ver
+    [[ -s "$REPO/VERSION" ]] || fail "missing root VERSION file"
+    ver="$(tr -d '[:space:]' <"$REPO/VERSION")"
+    [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "VERSION is not valid SemVer: $ver"
+    run "$REPO/home/.local/bin/hal" --version
+    assert_status 0
+    [[ "$output" == "hal $ver" ]] || fail "hal --version ($output) != hal $ver"
+}

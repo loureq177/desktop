@@ -1,0 +1,51 @@
+# git-cliff configuration matched to hal's `area: summary` commit convention (.githooks/commit-msg).
+
+[changelog]
+header = """
+# Changelog
+
+All notable changes to `hal` are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+"""
+body = """
+{%- macro remote_url() -%}
+  https://github.com/loureq177/hal
+{%- endmacro -%}
+
+{% if version -%}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## [Unreleased]
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {{ commit.message | split(pat="\n") | first | trim }} ([{{ commit.id | truncate(length=7, end="") }}]({{ self::remote_url() }}/commit/{{ commit.id }}))
+{%- endfor %}
+{% endfor %}
+"""
+footer = ""
+trim = true
+
+[git]
+conventional_commits = false
+filter_unconventional = false
+split_commits = false
+commit_parsers = [
+  { message = "^Merge ", skip = true },
+  { message = "^release:", skip = true },
+  { message = "^Revert ", group = "Reverted" },
+  { message = "^(cli|mcp|hal)[^:]*:", group = "CLI & MCP" },
+  { message = "^(quickshell|shell|bar|launcher|osd|panel|settings|notifications|weather|lock|screensaver|ui|themes?)[^:]*:", group = "Shell & UI" },
+  { message = "^(hypr|hyprland|displays?|workspaces?|specials?|quickapps?)[^:]*:", group = "Hyprland & Displays" },
+  { message = "^(audio|media|brightness|dictation|record-screen|screenshot|ocr|capture|battery|net|network|wifi|bluetooth|cloud|timer|clipboard)[^:]*:", group = "Media, Capture & System" },
+  { message = "^(sysupdate|sysclean|install|pkgbuilds?|systemd)[^:]*:", group = "Install & Maintenance" },
+  { message = "^(docs|readme)[^:]*:", group = "Documentation" },
+  { message = "^(tests?|ci|hooks)[^:]*:", group = "Tests & CI" },
+  { message = ".*", group = "Other" },
+]
+filter_commits = false
+tag_pattern = "v[0-9].*"
+sort_commits = "newest"
