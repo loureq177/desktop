@@ -391,7 +391,8 @@ LauncherPane {
 			var all = pane.section === "" ? Settings.entries
 				: pane.section === "changed" ? pane.changedEntries
 				: Settings.pageEntries(pane.section);
-			var shown = pane.mode === "type" || pane.mode === "arrange" ? (pane.editing ? [pane.editing] : []) : Search.rank(all, e => pane.score(e));
+			var liveEdit = pane.editing ? (Settings.entries.find(e => e.id === pane.editing.id) ?? pane.editing) : null;
+			var shown = pane.mode === "type" || pane.mode === "arrange" ? (liveEdit ? [liveEdit] : []) : Search.rank(all, e => pane.score(e));
 			// On a page, with nothing typed, what it has besides its settings.
 			var pages = pane.mode === "browse" && pane.section !== "" && pane.q === "" ? pane.extraRows() : [];
 			var links = pane.mode === "browse" && pane.section === "" && pane.q !== "" ? Search.rank(pane.actionLinks, l => Search.itemScore(l, pane.q)) : [];

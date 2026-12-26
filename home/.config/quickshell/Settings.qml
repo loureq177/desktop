@@ -83,7 +83,7 @@ Singleton {
 		"input:repeat_delay": { section: "keyboard", sub: "Typing", label: "Repeat after", icon: "clock", unit: "ms", min: 100, max: 1000, step: 25, desc: "How long a key is held before it repeats" },
 		"input:repeat_rate": { section: "keyboard", sub: "Typing", label: "Repeat speed", icon: "repeat", unit: "/s", min: 1, max: 100, step: 5, desc: "Repeats a second while a key is held" },
 		"input:numlock_by_default": { section: "keyboard", sub: "Typing", label: "Num Lock on at start", icon: "keyboard" },
-		"input:sensitivity": { section: "mouse", sub: "Mouse", label: "Pointer speed", icon: "gauge", desc: "Slower below 0, faster above; the touchpad's too" },
+		"input:sensitivity": { section: "mouse", sub: "Mouse", label: "Pointer speed", icon: "gauge", min: -1, max: 1, step: 0.05, desc: "Slower below 0, faster above; the touchpad's too" },
 		"input:accel_profile": { section: "mouse", sub: "Mouse", label: "Acceleration", icon: "mouse-pointer-2",
 			choices: [["", "Default"], ["adaptive", "Faster as it moves faster"], ["flat", "The same at any speed"]] },
 		"input:natural_scroll": { section: "mouse", sub: "Mouse", label: "Natural scrolling", icon: "arrow-down-up", desc: "The page moves with the wheel, as on a phone" },
@@ -259,7 +259,7 @@ Singleton {
 			: number && Array.isArray(o.map) && o.map.length > 0
 			? o.map.map(m => ({ label: Object.keys(m)[0], value: m[Object.keys(m)[0]] })).sort((a, b) => a.value - b.value)
 			: null;
-		var float = number && ([o.default, o.current, o.min, o.max].some(n => typeof n === "number" && !Number.isInteger(n))
+		var float = number && ([o.default, o.current, o.min, o.max, cur?.min, cur?.max, cur?.step].some(n => typeof n === "number" && !Number.isInteger(n))
 			|| (typeof o.min === "number" && typeof o.max === "number" && o.max - o.min <= 1));
 		if (o.name === "input:kb_layout" && root.layouts.length > 0)
 			choices = (root.layouts.some(l => l.value === o.current) ? [] : [{ label: String(o.current), value: o.current }]).concat(root.layouts);
