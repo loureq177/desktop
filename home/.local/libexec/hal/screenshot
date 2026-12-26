@@ -8,7 +8,7 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
 fi
 
 source "$HOME/.local/lib/dotfiles/capture.sh"
-single_instance screenshot_slurp
+single_instance slurp
 
 DIR="$HOME/Pictures/Screenshots"
 mkdir -p "$DIR"
