@@ -738,9 +738,10 @@ test("AudioModel singleton playback seeds startup without pausing and pauses pre
 	same(r.toPause, []);
 });
 
-test("AudioModel singleton playback avoids duplicate pauses and ping-pong loops on slow or flickering players", () => {
+test("AudioModel singleton playback avoids duplicate pauses on slow players and handles rapid toggling", () => {
 	const spotify = (playing) => mkPlayer("org.mpris.MediaPlayer2.spotify", "Spotify", "spotify", playing);
 	const firefox = (playing) => mkPlayer("org.mpris.MediaPlayer2.firefox.instance42", "Mozilla Firefox", "firefox", playing);
+	const vlc = (playing) => mkPlayer("org.mpris.MediaPlayer2.vlc", "VLC media player", "vlc", playing);
 
 	let st = AudioModel.createSingletonState();
 	st = AudioModel.reconcileSingletonPlayback(st, [spotify(true)], [], 1000, false).nextState;
@@ -755,17 +756,24 @@ test("AudioModel singleton playback avoids duplicate pauses and ping-pong loops 
 	same(r.toPause, []);
 	st = r.nextState;
 
-	// Spotify flickers false -> true within cooldown -> ignored, does NOT ping-pong and pause Firefox.
+	// Once Spotify stops, rapid A -> B -> A toggling within < 1000ms clears cooldown on stop and
+	// pauses the other player instead of leaving both playing.
 	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(false)], [], 2200, false);
 	same(r.toPause, []);
 	st = r.nextState;
 	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 2400, false);
-	same(r.toPause, []);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
 	st = r.nextState;
 
-	// After Spotify settles and cooldown expires, genuine user play on Spotify pauses Firefox.
-	st = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(false)], [], 2600, false).nextState;
-	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(true)], [], 3500, false);
+	r = AudioModel.reconcileSingletonPlayback(st, [spotify(true), firefox(false)], [], 2500, false);
+	same(r.toPause, []);
+	st = r.nextState;
+	r = AudioModel.reconcileSingletonPlayback(st, [firefox(true), spotify(true)], [], 2700, false);
+	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.spotify"]);
+	st = r.nextState;
+
+	// Third player starting while Spotify is still pausing only pauses Firefox (no duplicate pause to Spotify).
+	r = AudioModel.reconcileSingletonPlayback(st, [vlc(true), firefox(true), spotify(true)], [], 2800, false);
 	same(r.toPause.map((p) => p.dbusName), ["org.mpris.MediaPlayer2.firefox.instance42"]);
 });
 

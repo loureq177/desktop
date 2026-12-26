@@ -32,9 +32,9 @@ var MIC_IGNORED_RE = /^pw-record$|^quickshell|^echo[-_]cancel|^effect_input\.|lo
 var AUDIBLE_PEAK_THRESHOLD = 0.05;
 var QUALIFY_MS = 2200;
 var SILENCE_GRACE_MS = 350;
-// Cooldown after pausing a player so slow/flickering MPRIS status updates cannot ping-pong back
-// and pause the newly-started media, and continuous silence before an active non-MPRIS stream
-// (e.g. a paused game keeping its PipeWire link Active) resets as stopped.
+// Dedupe window while a paused player still reports Playing so rapid state bursts do not send
+// duplicate pauses, and continuous silence before an active non-MPRIS stream (e.g. a paused game
+// keeping its PipeWire link Active) resets as stopped.
 var SINGLETON_PAUSE_COOLDOWN_MS = 1000;
 var EXTERNAL_SILENCE_MS = 2500;
 
@@ -235,13 +235,14 @@ function createSingletonState() {
 	};
 }
 
-function prunePausedAt(pausedAt, nowMs) {
+function prunePausedAt(pausedAt, prevPlayingMpris, nextPlayingMpris, nowMs) {
 	var next = {};
 	var keys = Object.keys(pausedAt || {});
 	for (var i = 0; i < keys.length; i++) {
 		var dbus = keys[i];
 		var ts = pausedAt[dbus];
-		if (nowMs >= ts && nowMs - ts < SINGLETON_PAUSE_COOLDOWN_MS)
+		// Clear as soon as the player stops so restarting it within the window pauses the other player.
+		if (prevPlayingMpris[dbus] && nextPlayingMpris[dbus] && nowMs >= ts && nowMs - ts < SINGLETON_PAUSE_COOLDOWN_MS)
 			next[dbus] = ts;
 	}
 	return next;
@@ -250,10 +251,11 @@ function prunePausedAt(pausedAt, nowMs) {
 // Enforces singleton media playback across MPRIS players and qualified non-MPRIS PipeWire streams.
 // On first call (or while seedOnly is true during startup discovery), records active playback
 // without pausing anything. Thereafter, when a newcomer starts playing, returns the other
-// already-playing pausable MPRIS players to pause while guarding against duplicate pauses and
-// ping-pong loops from slow/flickering status transitions.
+// already-playing pausable MPRIS players to pause while suppressing duplicate pauses until a slow
+// player reports stopped.
 function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seedOnly) {
 	var prev = state || createSingletonState();
+	var prevPlayingMpris = prev.playingMpris || {};
 	var now = typeof nowMs === "number" && isFinite(nowMs) ? nowMs : 0;
 	var allPlayers = [];
 	var playingPlayers = [];
@@ -282,7 +284,7 @@ function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seed
 			newExternalIds.push(key);
 	}
 
-	var nextPausedAt = prunePausedAt(prev.pausedAt, now);
+	var nextPausedAt = prunePausedAt(prev.pausedAt, prevPlayingMpris, nextPlayingMpris, now);
 	if (!prev.initialized || seedOnly) {
 		return {
 			toPause: [],
@@ -298,7 +300,7 @@ function reconcileSingletonPlayback(state, players, externalStreams, nowMs, seed
 	var newMpris = [];
 	for (var m = 0; m < playingPlayers.length; m++) {
 		var candidate = playingPlayers[m];
-		if (!prev.playingMpris[candidate.dbusName] && nextPausedAt[candidate.dbusName] === undefined)
+		if (!prevPlayingMpris[candidate.dbusName])
 			newMpris.push(candidate);
 	}
 
