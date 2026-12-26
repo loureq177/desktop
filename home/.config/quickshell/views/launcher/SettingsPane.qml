@@ -10,7 +10,7 @@ LauncherPane {
 	id: pane
 
 	// "browse" the settings, "choose" from the choices of `editing`, "type" a value for it,
-	// or "arrange" the screens.
+	// "bind" a Quick App shortcut key, or "arrange" the screens.
 	property string mode: "browse"
 	property var editing: null
 	// The page browsed: "" the first, a page's key, or "changed": what was set here.
@@ -29,10 +29,11 @@ LauncherPane {
 	readonly property var changedEntries: visible ? Settings.entries.filter(e => Settings.changed(e)) : []
 	readonly property string sectionLabel: section === "changed" ? "Changed settings" : Settings.page(section)?.label ?? ""
 
-	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : "pencil"
-	grid: mode !== "type"
-	editable: mode !== "arrange"
+	icon: mode === "browse" ? "settings" : mode === "arrange" ? "monitor" : mode === "bind" ? "keyboard" : "pencil"
+	grid: mode !== "type" && mode !== "bind"
+	editable: mode !== "arrange" && mode !== "bind"
 	placeholder: mode === "arrange" ? (arrangement.dirty ? "Enter: apply the arrangement · Esc: cancel" : "Arrange the screens")
+		: mode === "bind" ? "Press A–Z for " + (editing?.label ?? "shortcut") + " · Esc: cancel"
 		: mode === "choose" ? "Pick " + (editing?.label ?? "").toLowerCase() + (editing?.customHint ? ", " + editing.customHint : "") + "…"
 		: mode === "type" ? "A value for " + (editing?.label ?? "").toLowerCase() + (editing ? Settings.range(editing) : "")
 		: !Settings.loaded ? "Loading settings…"
@@ -188,6 +189,30 @@ LauncherPane {
 		removal.reset();
 	}
 
+	function captureKey(event): bool {
+		if (mode !== "bind")
+			return false;
+		if (event.key === Qt.Key_Escape) {
+			Settings.clearError();
+			leave();
+			return true;
+		}
+		if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier))
+			return true;
+		if (event.key >= Qt.Key_A && event.key <= Qt.Key_Z) {
+			var letter = String.fromCharCode(65 + (event.key - Qt.Key_A));
+			if (letter === String(editing?.value ?? "").toUpperCase()) {
+				Settings.clearError();
+				leave();
+				return true;
+			}
+			if (Settings.bindQuickAppKey(editing.name, letter))
+				leave();
+			return true;
+		}
+		return true;
+	}
+
 	function enter(e: var): void {
 		removal.reset();
 		if (mode === "type") {
@@ -223,6 +248,14 @@ LauncherPane {
 			Panels.open("look", lookMode, {
 				back: { panel: "launcher", mode: "settings", params: { section: section || "appearance" } }
 			});
+			return;
+		}
+		if (e.kind === "shortcut") {
+			browseQuery = query;
+			browseIndex = list.currentIndex;
+			editing = e;
+			mode = "bind";
+			Settings.clearError();
 			return;
 		}
 		browseQuery = query;
@@ -395,21 +428,28 @@ LauncherPane {
 			// On a page, with nothing typed, what it has besides its settings.
 			var pages = pane.mode === "browse" && pane.section !== "" && pane.q === "" ? pane.extraRows() : [];
 			var links = pane.mode === "browse" && pane.section === "" && pane.q !== "" ? Search.rank(pane.actionLinks, l => Search.itemScore(l, pane.q)) : [];
-			return links.concat(pages, shown.map(e => ({
-				label: e.label,
-				subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
-				desc: pane.mode === "browse" ? Settings.describe(e) : "",
-				alwaysDesc: pane.mode === "browse",
-				heading: pane.q !== "" || pane.mode !== "browse" ? "" : pane.section === "changed" ? e.group : e.sub,
-				lineIcon: e.icon,
-				armId: e.id,
-				entry: e,
-				setting: Settings.rowValue(e),
-				run: () => {
-					pane.enter(e);
-					return false;
-				}
-			})));
+			return links.concat(pages, shown.map(e => {
+				var binding = pane.mode === "bind" && pane.editing?.id === e.id;
+				var rv = Settings.rowValue(e);
+				if (binding)
+					rv = Object.assign({}, rv, { display: "Press key…", changed: true });
+				return {
+					label: e.label,
+					subtitle: pane.section === "" && pane.mode === "browse" ? e.group : "",
+					desc: pane.mode === "browse" || binding ? Settings.describe(e) : "",
+					alwaysDesc: pane.mode === "browse" || binding,
+					heading: pane.q !== "" || (pane.mode !== "browse" && pane.mode !== "bind") ? "" : pane.section === "changed" ? e.group : e.sub,
+					icon: e.appIcon ?? "",
+					lineIcon: e.icon,
+					armId: e.id,
+					entry: e,
+					setting: rv,
+					run: () => {
+						pane.enter(e);
+						return false;
+					}
+				};
+			}));
 		}
 
 		emptyText: !Settings.loaded ? "Loading settings…" : pane.section === "changed" && pane.q === "" ? "Nothing changed" : "Nothing matches"

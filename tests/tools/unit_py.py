@@ -663,7 +663,12 @@ class TestApplyApps(unittest.TestCase):
     def test_rendered_exes_reads_apps_json(self):
         with (self.cfg / "apps/catalog.toml").open("rb") as f:
             catalog = tomllib.load(f)
-        choices = {"browser": catalog["browsers"][0]["id"], "special": self.apps.standard(catalog)}
+        choices = {
+            "browser": catalog["browsers"][0]["id"],
+            "special": self.apps.standard(catalog) + [
+                {"name": "calendar", "key": "C", "title": "Calendar", "app": "Google Calendar", "url": "https://calendar.google.com", "icon": "googlecalendar", "app_icon": "icons/google-calendar.svg"},
+            ],
+        }
         self.apps.render(catalog, choices)
         exes = self.apps.rendered_exes()
         self.assertEqual(set(exes), {s["name"] for s in choices["special"]})
@@ -671,9 +676,9 @@ class TestApplyApps(unittest.TestCase):
         data = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
         by_name = {s["name"]: s for s in data["specials"]}
         self.assertEqual(by_name["calendar"]["host"], "calendar.google.com")
-        self.assertEqual(by_name["mail"]["host"], "mail.google.com")
-        self.assertEqual(by_name["messages"]["host"], "web.whatsapp.com")
-        self.assertNotIn("host", by_name["music"])
+        self.assertEqual(by_name["calendar"]["icon"], "calendar")
+        self.assertEqual(by_name["calendar"]["appIcon"], "")
+        self.assertNotIn("host", by_name["files"])
         self.assertIn("application/pdf=", (self.cfg / "hyprland-mimeapps.list").read_text(encoding="utf-8"))
 
     def test_render_preserves_user_pdf_default_in_mimeapps(self):
@@ -752,50 +757,50 @@ class TestApplyApps(unittest.TestCase):
         self.assertNotIn("R", dump["freeKeys"])  # fixed activity key
         self.assertNotIn("B", dump["freeKeys"])  # reserved browser key
         avail_ids = {c["id"] for c in dump["available"]}
-        self.assertIn("tasks", avail_ids)
+        self.assertIn("files", avail_ids)
         self.assertNotIn("calendar", avail_ids)
         self.assertNotIn("activity", avail_ids)
 
         # --add-special adds a catalog preset with explicit app and default free key.
-        r_add = self.run_apply_apps("--no-reload", "--add-special", "tasks", "--app", "Linear")
+        r_add = self.run_apply_apps("--no-reload", "--add-special", "files", "--app", "Yazi")
         self.assertEqual(r_add.returncode, 0, r_add.stderr)
         with (self.cfg / "apps/apps.toml").open("rb") as f:
             toml_after_add = tomllib.load(f)
         self.assertEqual(toml_after_add["browser"], "firefox")
         names_after_add = {s["name"]: s for s in toml_after_add["special"]}
-        self.assertEqual(names_after_add["tasks"]["app"], "Linear")
-        self.assertEqual(names_after_add["tasks"]["key"], "T")
+        self.assertEqual(names_after_add["files"]["app"], "Yazi")
+        self.assertEqual(names_after_add["files"]["key"], "F")
         self.assertEqual(names_after_add["scratch"]["exec"], "mytool")
 
         # --set-key rebinds lowercase input to uppercase and re-renders apps.lua + apps.json.
-        r_key = self.run_apply_apps("--no-reload", "--set-key", "tasks", "u")
+        r_key = self.run_apply_apps("--no-reload", "--set-key", "files", "u")
         self.assertEqual(r_key.returncode, 0, r_key.stderr)
         apps_json = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
         json_by_name = {s["name"]: s for s in apps_json["specials"]}
-        self.assertEqual(json_by_name["tasks"]["key"], "U")
+        self.assertEqual(json_by_name["files"]["key"], "U")
         apps_lua = (self.cfg / "apps/apps.lua").read_text(encoding="utf-8")
         self.assertIn('key = "U"', apps_lua)
         if shutil.which("luac"):
             self.assertEqual(subprocess.run(["luac", "-p", str(self.cfg / "apps/apps.lua")], capture_output=True).returncode, 0)
 
         # --set-app switches a category's app while keeping its custom key.
-        r_app = self.run_apply_apps("--no-reload", "--set-app", "tasks", "Todoist")
+        r_app = self.run_apply_apps("--no-reload", "--set-app", "files", "Nautilus")
         self.assertEqual(r_app.returncode, 0, r_app.stderr)
         with (self.cfg / "apps/apps.toml").open("rb") as f:
             toml_after_app = tomllib.load(f)
-        tasks_entry = next(s for s in toml_after_app["special"] if s["name"] == "tasks")
-        self.assertEqual(tasks_entry["app"], "Todoist")
-        self.assertEqual(tasks_entry["key"], "U")
+        files_entry = next(s for s in toml_after_app["special"] if s["name"] == "files")
+        self.assertEqual(files_entry["app"], "Nautilus")
+        self.assertEqual(files_entry["key"], "U")
 
         # --remove-special drops only the target while preserving browser and remaining specials.
-        r_rm = self.run_apply_apps("--no-reload", "--remove-special", "tasks")
+        r_rm = self.run_apply_apps("--no-reload", "--remove-special", "files")
         self.assertEqual(r_rm.returncode, 0, r_rm.stderr)
         with (self.cfg / "apps/apps.toml").open("rb") as f:
             toml_after_rm = tomllib.load(f)
         self.assertEqual(toml_after_rm["browser"], "firefox")
         self.assertEqual([s["name"] for s in toml_after_rm["special"]], ["calendar", "scratch"])
         apps_json_after_rm = json.loads((self.cfg / "apps/apps.json").read_text(encoding="utf-8"))
-        self.assertNotIn("tasks", {s["name"] for s in apps_json_after_rm["specials"]})
+        self.assertNotIn("files", {s["name"] for s in apps_json_after_rm["specials"]})
 
     def test_cli_validation_rejects_duplicate_reserved_fixed_and_unknown_inputs(self):
         self.apps.save(
@@ -830,24 +835,56 @@ class TestApplyApps(unittest.TestCase):
             self.assertEqual((self.cfg / "apps/apps.toml").read_text(encoding="utf-8"), orig_toml)
 
     def test_add_special_falls_back_to_free_key_when_catalog_default_taken_and_writes_atomically(self):
-        # Occupy Tasks' default key "T" with calendar, and symlink apps.toml to verify symlink replacement.
+        # Occupy Files' default key "F" with calendar, and symlink apps.toml to verify symlink replacement.
         repo_target = self.tmp / "orig_apps.toml"
         repo_target.write_text(
-            'browser = "ardia"\n\n[[special]]\nname = "calendar"\nkey = "T"\ntitle = "Calendar"\napp = "Google Calendar"\nurl = "https://calendar.google.com"\n',
+            'browser = "ardia"\n\n[[special]]\nname = "calendar"\nkey = "F"\ntitle = "Calendar"\napp = "Google Calendar"\nurl = "https://calendar.google.com"\n',
             encoding="utf-8",
         )
         orig = repo_target.read_text(encoding="utf-8")
         (self.cfg / "apps/apps.toml").symlink_to(repo_target)
 
-        r = self.run_apply_apps("--no-reload", "--add-special", "tasks")
+        r = self.run_apply_apps("--no-reload", "--add-special", "files")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse((self.cfg / "apps/apps.toml").is_symlink())
         self.assertEqual(repo_target.read_text(encoding="utf-8"), orig)
         with (self.cfg / "apps/apps.toml").open("rb") as f:
             parsed = tomllib.load(f)
-        tasks_entry = next(s for s in parsed["special"] if s["name"] == "tasks")
-        self.assertNotEqual(tasks_entry["key"], "T")
-        self.assertRegex(tasks_entry["key"], r"^[A-Z]$")
+        files_entry = next(s for s in parsed["special"] if s["name"] == "files")
+        self.assertNotEqual(files_entry["key"], "F")
+        self.assertRegex(files_entry["key"], r"^[A-Z]$")
+
+    def test_add_desktop_pins_installed_app_or_pwa_with_native_icon(self):
+        data_dir = self.tmp / "data"
+        apps_dir = data_dir / "applications"
+        apps_dir.mkdir(parents=True)
+        (apps_dir / "pwa-linear.desktop").write_text(
+            "[Desktop Entry]\nName=Linear\nExec=ardia --app=https://linear.app %U\nIcon=linear-pwa\nStartupWMClass=chrome-linear.app__-Default\n",
+            encoding="utf-8",
+        )
+        self.apps.save({"browser": "ardia", "special": []})
+        r = subprocess.run(
+            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", "pwa-linear"],
+            env={**os.environ, "XDG_CONFIG_HOME": str(self.cfg), "XDG_DATA_HOME": str(data_dir)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with (self.cfg / "apps/apps.toml").open("rb") as f:
+            parsed = tomllib.load(f)
+        added = next(s for s in parsed["special"] if s["name"] == "linear")
+        self.assertEqual(added["desktop"], "pwa-linear")
+        self.assertEqual(added["app_icon"], "linear-pwa")
+        self.assertEqual(added["exec"], "ardia --app=https://linear.app")
+        self.assertIn("chrome-linear", added["class"])
+        # Duplicate pin is rejected cleanly.
+        r2 = subprocess.run(
+            [sys.executable, str(LIBEXEC_DIR / "apply-apps"), "--no-reload", "--add-desktop", "pwa-linear"],
+            env={**os.environ, "XDG_CONFIG_HOME": str(self.cfg), "XDG_DATA_HOME": str(data_dir)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(r2.returncode, 0)
 
 
 class TestBtAgent(unittest.TestCase):

@@ -1,14 +1,5 @@
-# What `apply-apps` renders: browsers, and per category one app on a special
-# workspace (SUPER + SHIFT + its key).
-#
-# An app is a web app (`url`), a terminal program (`term`, started in `dir` when
-# given) or a program of its own (`exec`, with the window `class` it opens). `icon` is
-# the bar's (LineIcons.js, the category's when left out), `app_icon` the launcher's
-# (icons/ or a theme icon), `desktop` the desktop entry the launcher lists as the
-# special instead, `title` what the web app's window title has in it (its name when
-# left out), `player` the MPRIS player it plays through. `pacman` and `flatpak` are
-# what it needs, `pkgbuild` what is built for it from home/.local/share/pkgbuilds
-# (only once it is picked).
+# What `apply-apps` renders: browsers, and local default special workspaces (SUPER + SHIFT + key).
+# Users can pin any installed desktop app or browser PWA from Settings › Quick Apps.
 
 # Taken by other SUPER + SHIFT binds (binds.lua): the browser, moving windows, killing one.
 reserved = ["B", "H", "J", "K", "L", "Q"]
@@ -27,60 +18,11 @@ browsers = [
 # bar's row of specials.
 
 [[category]]
-id = "calendar"
-title = "Calendar"
-key = "C"
-icon = "calendar"
-standard = true
-apps = [
-	{ name = "Google Calendar", url = "https://calendar.google.com", title = "Calendar", icon = "googlecalendar", app_icon = "icons/google-calendar.svg" },
-	{ name = "Outlook Calendar", url = "https://outlook.live.com/calendar", title = "Outlook", app_icon = "outlook-for-linux" },
-	{ name = "Proton Calendar", url = "https://calendar.proton.me", title = "Proton Calendar", app_icon = "org.gnome.Calendar" },
-]
-
-[[category]]
-id = "mail"
-title = "Mail"
-key = "E"
-icon = "mail"
-standard = true
-apps = [
-	{ name = "Gmail", url = "https://mail.google.com", icon = "gmail", app_icon = "icons/gmail.svg" },
-	{ name = "Outlook", url = "https://outlook.live.com/mail", app_icon = "outlook-for-linux" },
-	{ name = "Proton Mail", url = "https://mail.proton.me", app_icon = "proton-mail" },
-]
-
-[[category]]
-id = "messages"
-title = "Messages"
-key = "W"
-icon = "message-circle"
-standard = true
-apps = [
-	{ name = "WhatsApp", url = "https://web.whatsapp.com", icon = "whatsapp", app_icon = "icons/whatsapp.svg" },
-	{ name = "Messenger", url = "https://www.messenger.com", app_icon = "messengerfordesktop" },
-	{ name = "Telegram", url = "https://web.telegram.org/a", app_icon = "telegram" },
-	{ name = "Google Messages", url = "https://messages.google.com/web", title = "Messages" },
-]
-
-[[category]]
-id = "music"
-title = "Music"
-key = "S"
-icon = "music"
-standard = true
-apps = [
-	{ name = "Spotify", exec = "com.spotify.Client", class = "spotify", icon = "spotify", app_icon = "spotify-client", desktop = "com.spotify.Client", player = "spotify", flatpak = ["com.spotify.Client"] },
-	{ name = "YouTube Music", url = "https://music.youtube.com", app_icon = "youtube-music" },
-	{ name = "Apple Music", url = "https://music.apple.com", app_icon = "apple-music" },
-]
-
-[[category]]
 id = "activity"
 title = "Activity Monitor"
 desc = "Processes, memory, CPU"
 key = "R"
-icon = "memory-stick"
+icon = "activity"
 fixed = true
 bar = false
 apps = [
@@ -97,111 +39,4 @@ standard = true
 apps = [
 	{ name = "Nautilus", exec = "nautilus --new-window", class = "org.gnome.Nautilus", app_icon = "org.gnome.Nautilus", desktop = "org.gnome.Nautilus", pacman = ["nautilus"] },
 	{ name = "Yazi", term = "yazi", app_icon = "system-file-manager", desktop = "yazi", pacman = ["yazi"] },
-]
-
-[[category]]
-id = "ai"
-title = "AI"
-key = "A"
-icon = "sparkles"
-apps = [
-	{ name = "Antigravity CLI", term = "agy", dir = "~/Projects", app_icon = "antigravity" },
-	{ name = "ChatGPT", url = "https://chatgpt.com" },
-	{ name = "Gemini", url = "https://gemini.google.com" },
-]
-
-[[category]]
-id = "notes"
-title = "Notes"
-key = "N"
-icon = "pencil"
-standard = true
-apps = [
-	{ name = "Notion", url = "https://www.notion.so", app_icon = "notion" },
-	{ name = "Google Keep", url = "https://keep.google.com", title = "Keep", app_icon = "google-keep" },
-	{ name = "Obsidian", exec = "obsidian", class = "obsidian", app_icon = "obsidian", desktop = "obsidian", pacman = ["obsidian"] },
-]
-
-[[category]]
-id = "tasks"
-title = "Tasks"
-key = "T"
-icon = "square-kanban"
-apps = [
-	{ name = "Todoist", url = "https://app.todoist.com", app_icon = "todoist" },
-	{ name = "Linear", url = "https://linear.app", app_icon = "linear" },
-	{ name = "Google Tasks", url = "https://tasks.google.com" },
-]
-
-[[category]]
-id = "social"
-title = "Social"
-key = "X"
-icon = "message-square"
-apps = [
-	{ name = "X", url = "https://x.com", title = " X", app_icon = "twitter-x" },
-	{ name = "Bluesky", url = "https://bsky.app" },
-	{ name = "Reddit", url = "https://www.reddit.com", app_icon = "reddit" },
-	{ name = "LinkedIn", url = "https://www.linkedin.com" },
-]
-
-[[category]]
-id = "video"
-title = "Video"
-key = "Y"
-icon = "video"
-apps = [
-	{ name = "YouTube", url = "https://www.youtube.com", app_icon = "youtube" },
-	{ name = "Twitch", url = "https://www.twitch.tv" },
-	{ name = "Netflix", url = "https://www.netflix.com", app_icon = "netflix" },
-]
-
-[[category]]
-id = "photos"
-title = "Photos"
-key = "I"
-icon = "image"
-apps = [
-	{ name = "Google Photos", url = "https://photos.google.com", app_icon = "google-photos" },
-]
-
-[[category]]
-id = "maps"
-title = "Maps"
-key = "M"
-icon = "map-pin"
-apps = [
-	{ name = "Google Maps", url = "https://maps.google.com", app_icon = "google-maps" },
-	{ name = "OpenStreetMap", url = "https://www.openstreetmap.org", app_icon = "maps" },
-]
-
-[[category]]
-id = "code"
-title = "Code"
-key = "G"
-icon = "code"
-apps = [
-	{ name = "GitHub", url = "https://github.com", app_icon = "github" },
-	{ name = "GitLab", url = "https://gitlab.com", app_icon = "gitlab" },
-]
-
-[[category]]
-id = "work"
-title = "Work Chat"
-key = "D"
-icon = "message-square"
-apps = [
-	{ name = "Slack", url = "https://app.slack.com/client", app_icon = "slack" },
-	{ name = "Microsoft Teams", url = "https://teams.microsoft.com", title = "Teams", app_icon = "teams" },
-	{ name = "Discord", url = "https://discord.com/app", app_icon = "discord" },
-]
-
-[[category]]
-id = "meetings"
-title = "Meetings"
-key = "V"
-icon = "webcam"
-apps = [
-	{ name = "Google Meet", url = "https://meet.google.com", title = "Meet", app_icon = "google-meet" },
-	{ name = "Zoom", url = "https://app.zoom.us/wc", app_icon = "Zoom" },
 ]

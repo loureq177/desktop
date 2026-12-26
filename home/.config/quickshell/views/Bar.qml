@@ -321,7 +321,6 @@ PanelWindow {
 		property bool custom: false
 		property bool interactive: true
 		property bool shown: true
-		property int iconDay: 0
 		property int inset: 7
 		property bool edgeLeft: false
 		property bool edgeRight: false
@@ -385,7 +384,6 @@ PanelWindow {
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
 					name: pill.icon
-					day: pill.iconDay
 					color: pill.textColor
 				}
 
@@ -729,7 +727,7 @@ PanelWindow {
 					shown: Hypr.specials.includes("activity")
 					edgeLeft: !Prefs.values.barLauncher && !Prefs.values.barWorkspaces
 					interactive: Prefs.findSpecial("activity") !== null
-					icon: "memory-stick"
+					icon: "activity"
 					isActive: bar.visibleSpecial === "activity"
 					textColor: isActive ? Theme.accentBlue : Theme.textDim
 					onReleased: Hypr.toggleSpecial("activity", bar.screenName)
@@ -737,8 +735,7 @@ PanelWindow {
 					hoverHint: Prefs.findSpecial("activity")?.title ?? "Activity Monitor"
 				}
 
-				// The app's mark (LineIcons.brands), as the tray shows its apps:
-				// blue while it is on screen, green while it plays something.
+				// Open special workspaces: generic line icon or native .desktop icon tinted to the bar colour.
 				Repeater {
 					model: ScriptModel {
 						values: specialIcons.shown
@@ -750,11 +747,9 @@ PanelWindow {
 						readonly property var special: Prefs.findSpecial(modelData)
 						readonly property var player: special?.player ? bar.playerFor(special.player) : null
 
-						// An app of your own has no mark: its theme icon, in the bar's colour.
 						readonly property string themeIcon: icon === "" && special?.appIcon !== "web-browser" ? Quickshell.iconPath(special?.appIcon ?? "", true) : ""
 
 						icon: special?.icon ?? ""
-						iconDay: Panels.now.getDate()
 						custom: themeIcon !== ""
 						shown: specialIcons.values.includes(modelData)
 						value: icon === "" && themeIcon === "" ? modelData.charAt(0).toUpperCase() : ""

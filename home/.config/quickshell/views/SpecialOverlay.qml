@@ -108,7 +108,6 @@ PanelWindow {
 				LineIcon {
 					anchors.verticalCenter: parent.verticalCenter
 					name: overlay.shownSpecial?.icon ?? ""
-					day: Panels.now.getDate()
 					size: 14
 					color: Theme.accentBlue
 				}

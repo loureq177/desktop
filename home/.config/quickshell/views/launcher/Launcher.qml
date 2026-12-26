@@ -238,6 +238,10 @@ StandbyWindow {
 							clip: true
 
 							Keys.onPressed: event => {
+								if (root.pane.captureKey(event)) {
+									event.accepted = true;
+									return;
+								}
 								var ctrl = event.modifiers & Qt.ControlModifier;
 								var vim = ctrl ? [Qt.Key_H, Qt.Key_J, Qt.Key_K, Qt.Key_L].indexOf(event.key) : -1;
 								var key = vim < 0 ? event.key : [Qt.Key_Left, Qt.Key_Down, Qt.Key_Up, Qt.Key_Right][vim];

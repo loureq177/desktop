@@ -412,12 +412,12 @@ function nextPowerProfile(current, order) {
 
 // --- Quick Apps (special workspaces) -----------------------------------------
 
-function quickAppKeys(currentKey, freeKeys) {
-	var cur = String(currentKey || "").toUpperCase();
-	var keys = Array.isArray(freeKeys) ? freeKeys.slice() : [];
-	if (cur && !keys.includes(cur))
-		keys.push(cur);
-	return keys.sort();
+function quickAppKeyConflict(data, name, key) {
+	var norm = String(key || "").toUpperCase();
+	if ((data?.reserved ?? []).includes(norm))
+		return "SUPER+SHIFT+" + norm + " is reserved";
+	var taken = (data?.specials ?? []).find(s => s.name !== name && String(s.key || "").toUpperCase() === norm);
+	return taken ? "Used by " + taken.title : "";
 }
 
 function quickAppWithKey(data, name, nextKey) {
