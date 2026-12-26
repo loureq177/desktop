@@ -1,1 +1,8 @@
-<!-- Plain English, no section headers, as few words as possible: explain why the change exists, how it works (mental model for reviewing the diff), how you verified it live, and copy-pasteable commands for any contributor to run and try to break it live. Omit test-suite/CI boilerplate. -->
+<!-- Short plain sentences, no markdown headings, no second person ("you/your"), no private links, omit test-suite/CI boilerplate. -->
+Ticket: HAL-___
+
+Why:
+
+What:
+
+Try live:
