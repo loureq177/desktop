@@ -887,3 +887,55 @@ EOF
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "unexpected Edited notification on unchanged file:" "$(cat "$notify_log")"
     [[ "$(cat "$clip_log")" == "original-png" ]] || fail "unexpected second wl-copy on unchanged file:" "$(cat "$clip_log")"
 }
+
+@test "tests/sandbox parses monitor specs, fails cleanly without WAYLAND_DISPLAY, and seeds isolated fixtures" {
+    run "$REPO/tests/sandbox" --help
+    assert_status 0
+    [[ "$output" == *"isolated headless Hyprland"* ]] || fail "unexpected --help:" "$output"
+
+    run env -u WAYLAND_DISPLAY "$REPO/tests/sandbox" -- true
+    assert_status 2
+    [[ "$output" == *"WAYLAND_DISPLAY"* ]] || fail "expected WAYLAND_DISPLAY error:" "$output"
+
+    run "$REPO/tests/sandbox" --monitors "bad-spec" -- true
+    assert_status 2
+    [[ "$output" == *"invalid monitor spec"* ]] || fail "expected monitor validation error:" "$output"
+
+    python3 - "$REPO" "$BATS_TEST_TMPDIR/sb" <<'PY'
+import importlib.machinery, importlib.util, json, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+root = Path(sys.argv[2])
+loader = importlib.machinery.SourceFileLoader("sandbox", str(repo / "tests/sandbox"))
+spec = importlib.util.spec_from_loader("sandbox", loader)
+mod = importlib.util.module_from_spec(spec)
+sys.modules["sandbox"] = mod
+loader.exec_module(mod)
+
+specs = mod.parse_monitors("1920x1080@60,2560x1440@120@1.25")
+assert [(s.width, s.height, s.refresh, s.scale) for s in specs] == [
+    (1920, 1080, 60, 1.0),
+    (2560, 1440, 120, 1.25),
+]
+
+paths = mod._make_paths(root)
+mod._seed_shims(paths.shims)
+mod._seed_desktop_entries(paths)
+mod._seed_configs(repo, paths, mod.DEFAULT_WALLPAPER, None)
+
+# Guardrails: no host local.lua or /usr/share/applications leak into the sandbox.
+assert not (paths.config / "hypr/local.lua").exists()
+assert not (paths.sys_data / "applications").exists()
+assert (paths.data / "applications/demo-browser.desktop").is_file()
+assert (paths.shims / "nmcli").is_file()
+assert "disable_watchdog_warning" in (paths.config / "hypr/settings.lua").read_text(encoding="utf-8")
+
+weather = json.loads((paths.cache / "quickshell/weather.json").read_text(encoding="utf-8"))
+assert weather["location"] == "Demo City"
+assert weather["report"]["current"]["temperature_2m"] == 18.4
+
+png = mod._demo_png_bytes()
+assert png.startswith(b"\x89PNG\r\n\x1a\n")
+PY
+}

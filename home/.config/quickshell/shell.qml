@@ -71,7 +71,7 @@ ShellRoot {
 	// Stops with the main thread, and systemd then restarts the shell (WatchdogSec=30).
 	Timer {
 		interval: 12000
-		running: true
+		running: Quickshell.env("HAL_SANDBOX") !== "1"
 		repeat: true
 		onTriggered: Quickshell.execDetached(["systemd-notify", "WATCHDOG=1"])
 	}

@@ -29,6 +29,9 @@ Rules & Conventions:
   `poweroff`) unless the user explicitly asked for that action.
 - For visual or UI verification: open/toggle panels with `hal_panel`, capture PNGs or OCR text
   with `hal_capture`, and confirm zero runtime/Lua/QML regressions with `hal_health`.
+- Privacy: `hal_capture` captures the live desktop (clipboard, Wi-Fi SSID, notifications, background
+  windows, hardware serials, running processes). Keep `hal_capture` outputs strictly local — never
+  upload them to public PRs, issues, or gists. Use `tests/sandbox` for public PR visual proofs.
 """
 
 _READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
@@ -180,7 +183,7 @@ def hal_capture(
     lang: str | None = None,
     clipboard: bool = False,
 ) -> dict[str, Any]:
-    """Non-blocking screenshot (screen, window, region) or OCR via grim + tesseract. Returns saved PNG path or extracted text."""
+    """Local-only non-blocking screenshot (screen, window, region) or OCR via grim + tesseract. Contains live private desktop state; never upload outputs publicly (use tests/sandbox for PR proofs)."""
     return _call(system.op_capture, kind, geom=geom, monitor=monitor, window=window, output=output, lang=lang, to_clipboard=clipboard)
 
 

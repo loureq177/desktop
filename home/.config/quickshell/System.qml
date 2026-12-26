@@ -10,6 +10,8 @@ import QtQuick
 Singleton {
 	id: root
 
+	readonly property bool sandbox: Quickshell.env("HAL_SANDBOX") === "1"
+
 	// --- Memory (/proc/meminfo: 5 s while Actions is open or RAM > 70%, 15 s idle) -
 	property int memoryPercent: -1
 	// Notify once at >= 90% RAM; re-arm once usage drops back to <= 80%.
@@ -60,7 +62,8 @@ Singleton {
 	readonly property bool btEnabled: btAdapter?.enabled ?? false
 	readonly property var btConnected: (btAdapter?.devices?.values ?? []).filter(d => d.connected)
 	readonly property string btIcon: !btEnabled ? "bluetooth-off" : btConnected.length > 0 ? "bluetooth-connected" : "bluetooth"
-	readonly property string btStatus: !btAdapter ? "No adapter"
+	readonly property string btStatus: sandbox ? "Not connected"
+		: !btAdapter ? "No adapter"
 		: !btEnabled ? ""
 		: btConnected.length > 1 ? btConnected.length + " connected"
 		: btConnected.length === 1 ? btName(btConnected[0])
@@ -98,18 +101,19 @@ Singleton {
 	}
 
 	// --- Network (Wi-Fi and wired) -------------------------------------------
-	readonly property var wifi: netDevice(DeviceType.Wifi)
-	readonly property var wired: netDevice(DeviceType.Wired)
-	readonly property bool wifiUp: wifi?.connected ?? false
-	readonly property bool wiredUp: wired?.connected ?? false
+	readonly property var wifi: sandbox ? ({ connected: true }) : netDevice(DeviceType.Wifi)
+	readonly property var wired: sandbox ? null : netDevice(DeviceType.Wired)
+	readonly property bool wifiUp: sandbox ? true : (wifi?.connected ?? false)
+	readonly property bool wiredUp: sandbox ? false : (wired?.connected ?? false)
 	readonly property bool online: wifiUp || wiredUp
-	readonly property bool wifiOn: Networking.wifiEnabled
+	readonly property bool wifiOn: sandbox ? true : Networking.wifiEnabled
 	readonly property string netIcon: wifiUp ? "wifi" : wiredUp ? "ethernet-port" : !wifi ? "ethernet-port" : "wifi-off"
-	readonly property var wifiNetwork: (wifi?.networks?.values ?? []).find(n => n?.connected) ?? null
-	readonly property string wifiStatus: !Networking.wifiHardwareEnabled ? "Blocked"
+	readonly property var wifiNetwork: sandbox ? null : ((wifi?.networks?.values ?? []).find(n => n?.connected) ?? null)
+	readonly property string wifiStatus: sandbox ? "Demo-WiFi"
+		: !Networking.wifiHardwareEnabled ? "Blocked"
 		: !Networking.wifiEnabled ? "Off"
 		: wifiNetwork?.name || (wifiUp ? "On" : "No connection")
-	readonly property int wifiSignal: Math.round(signalPercent(wifiNetwork)) || -1
+	readonly property int wifiSignal: sandbox ? 85 : (Math.round(signalPercent(wifiNetwork)) || -1)
 
 	function netDevice(type): var {
 		return Networking.devices.values.find(d => d.type === type) ?? null;
@@ -173,7 +177,7 @@ Singleton {
 	// or a udev symlink (/dev/dri/amd-igpu), and simpledrm leaves the iGPU at card1.
 	Process {
 		id: findGpuLevel
-		running: true
+		running: !root.sandbox
 		command: [
 			"sh", "-c",
 			"first=\"${AQ_DRM_DEVICES%%:*}\"\n" +

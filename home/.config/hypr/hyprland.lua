@@ -144,12 +144,19 @@ end
 
 -- --- Autostart ---------------------------------------------------------------
 
+local sandbox = os.getenv("HAL_SANDBOX") == "1"
+
 -- Xwayland is off (xwayland-satellite owns :0); Hyprland drops DISPLAY on reload.
 hl.on("config.reloaded", function()
-	hl.env("DISPLAY", ":0")
+	if not sandbox then
+		hl.env("DISPLAY", ":0")
+	end
 end)
 
 hl.on("hyprland.start", function()
+	if sandbox then
+		return
+	end
 	env("DISPLAY", ":0")
 	-- Write the boot-lock marker synchronously before starting hyprland-session.target so
 	-- Quickshell locks on frame 0 with zero race against an async shell fork.

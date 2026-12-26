@@ -1,0 +1,585 @@
+#!/usr/bin/env python3
+"""Run a command inside an isolated headless Hyprland + Quickshell capture sandbox.
+
+Guarantees zero host personal state can enter the capture process:
+- Private Linux PID and network namespaces (only sandbox PIDs and loopback exist).
+- Private session and empty system D-Bus daemons (no real Wi-Fi, Bluetooth, UPower, or notifications).
+- Ephemeral HOME/XDG dirs seeded with synthetic clipboard, weather, wallpaper, and .desktop fixtures.
+- Virtual HEADLESS-* outputs with empty hardware metadata (nested WAYLAND-1 removed right after boot).
+
+Examples:
+  tests/sandbox -- sh -c 'hal panel open launcher clipboard; sleep 0.4; grim /tmp/clip.png'
+  tests/sandbox --monitors 1920x1080,1920x1080 -- sh -c 'hyprctl monitors -j'
+  tests/sandbox --no-shell -- sh -c 'ghostty -e nvim /tmp/demo.md &'
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime as dt
+import json
+import os
+import shutil
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import zlib
+from pathlib import Path
+
+DEFAULT_WALLPAPER = "dark-waters.jpg"
+DEFAULT_MONITORS = "1920x1080"
+READY_TIMEOUT_SEC = 15.0
+
+SAFE_SYSTEM_DATA_DIRS = (
+    "icons",
+    "pixmaps",
+    "themes",
+    "mime",
+    "glib-2.0",
+    "fonts",
+    "fontconfig",
+    "color-schemes",
+    "X11",
+    "xkeyboard-config-2",
+)
+
+DEMO_DESKTOP_ENTRIES: tuple[tuple[str, str, str, str], ...] = (
+    ("demo-browser", "Browser", "web-browser", "Web browser"),
+    ("demo-terminal", "Terminal", "utilities-terminal", "Terminal emulator"),
+    ("demo-files", "Files", "system-file-manager", "File manager"),
+    ("demo-editor", "Text Editor", "accessories-text-editor", "Plain text editor"),
+    ("demo-calc", "Calculator", "accessories-calculator", "Desktop calculator"),
+    ("demo-music", "Music", "audio-x-generic", "Music player"),
+    ("demo-calendar", "Calendar", "x-office-calendar", "Schedule and events"),
+    ("demo-notes", "Notes", "accessories-notes", "Markdown notes"),
+)
+
+DEMO_CLIPBOARD_TEXTS: tuple[str, ...] = (
+    "https://example.org/docs/quickshell-layout",
+    "#58a6ff",
+    '{"theme": "github", "barPosition": "top", "scale": 1.0}',
+    "def clamp(value: float, low: float, high: float) -> float:\n    return max(low, min(high, value))",
+    "Quarterly architecture review moved to Thursday 10:00 in Room B.",
+    "git rebase -i origin/main",
+)
+
+SHIM_SCRIPTS: dict[str, str] = {
+    "nmcli": "#!/usr/bin/env sh\nexit 0\n",
+    "bluetoothctl": "#!/usr/bin/env sh\nexit 0\n",
+    "tailscale": '#!/usr/bin/env sh\nprintf \'{"BackendState":"Stopped"}\\n\'\n',
+    "brightnessctl": (
+        "#!/usr/bin/env sh\n"
+        'for arg in "$@"; do\n'
+        '  [ "$arg" = "-m" ] && { printf "demo_bl0,backlight,180,70%%,255\\n"; exit 0; }\n'
+        "done\n"
+        "exit 0\n"
+    ),
+    "systemctl": (
+        "#!/usr/bin/env sh\n"
+        'for arg in "$@"; do\n'
+        '  [ "$arg" = "is-active" ] && exit 3\n'
+        "done\n"
+        "exit 0\n"
+    ),
+}
+
+
+@dataclasses.dataclass(frozen=True)
+class MonitorSpec:
+    width: int
+    height: int
+    refresh: int
+    scale: float
+
+
+@dataclasses.dataclass(frozen=True)
+class SandboxPaths:
+    root: Path
+    home: Path
+    runtime: Path
+    config: Path
+    cache: Path
+    data: Path
+    state: Path
+    sys_data: Path
+    shims: Path
+
+
+def parse_monitors(raw: str) -> list[MonitorSpec]:
+    specs: list[MonitorSpec] = []
+    for item in (part.strip() for part in raw.split(",") if part.strip()):
+        tokens = item.split("@")
+        if len(tokens) > 3 or "x" not in tokens[0]:
+            raise ValueError(f"invalid monitor spec '{item}' (expected WxH[@Hz][@scale])")
+        w_str, h_str = tokens[0].split("x", 1)
+        width, height = int(w_str), int(h_str)
+        refresh = int(tokens[1]) if len(tokens) >= 2 and tokens[1] else 60
+        scale = float(tokens[2]) if len(tokens) == 3 and tokens[2] else 1.0
+        if width < 320 or height < 240 or refresh <= 0 or scale <= 0:
+            raise ValueError(f"out-of-range monitor spec '{item}'")
+        specs.append(MonitorSpec(width=width, height=height, refresh=refresh, scale=scale))
+    if not specs:
+        raise ValueError("at least one monitor spec is required")
+    return specs
+
+
+def _png_chunk(tag: bytes, payload: bytes) -> bytes:
+    crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+    return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+
+def _demo_png_bytes(width: int = 240, height: int = 80) -> bytes:
+    rows = bytearray()
+    for y in range(height):
+        rows.append(0)
+        for x in range(width):
+            r = 24 + (x * 70) // width
+            g = 36 + (y * 90) // height
+            b = 64 + ((x + y) * 110) // (width + height)
+            rows.extend((r, g, b, 255))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), level=6))
+        + _png_chunk(b"IEND", b"")
+    )
+
+
+def _demo_weather_payload() -> dict[str, object]:
+    now = dt.datetime.now().replace(minute=0, second=0, microsecond=0)
+    hourly_times = [(now + dt.timedelta(hours=i)).strftime("%Y-%m-%dT%H:00") for i in range(24)]
+    hourly_temps = [18 + round(3 * ((i % 12) - 4) / 8) for i in range(24)]
+    hourly_codes = [1 if 6 <= (now.hour + i) % 24 <= 19 else 0 for i in range(24)]
+    hourly_pop = [5 if i % 6 == 0 else 0 for i in range(24)]
+    daily_dates = [(now.date() + dt.timedelta(days=i)).isoformat() for i in range(4)]
+    return {
+        "time": int(time.time() * 1000),
+        "location": "Demo City",
+        "report": {
+            "current": {
+                "temperature_2m": 18.4,
+                "apparent_temperature": 17.9,
+                "relative_humidity_2m": 48,
+                "wind_speed_10m": 11.2,
+                "weather_code": 1,
+                "is_day": 1,
+            },
+            "hourly": {
+                "time": hourly_times,
+                "temperature_2m": hourly_temps,
+                "precipitation_probability": hourly_pop,
+                "weather_code": hourly_codes,
+                "is_day": [1 if c == 1 else 0 for c in hourly_codes],
+            },
+            "daily": {
+                "time": daily_dates,
+                "weather_code": [1, 2, 0, 3],
+                "temperature_2m_max": [21.0, 22.0, 20.0, 19.0],
+                "temperature_2m_min": [12.0, 13.0, 11.0, 12.0],
+            },
+        },
+    }
+
+
+def _make_paths(root: Path) -> SandboxPaths:
+    home = root / "h"
+    runtime = root / "r"
+    paths = SandboxPaths(
+        root=root,
+        home=home,
+        runtime=runtime,
+        config=home / ".config",
+        cache=home / ".cache",
+        data=home / ".local/share",
+        state=home / ".local/state",
+        sys_data=root / "xdg-data",
+        shims=root / "shims",
+    )
+    for directory in (paths.home, paths.config, paths.cache, paths.data, paths.state, paths.sys_data, paths.shims):
+        directory.mkdir(parents=True, exist_ok=True)
+    paths.runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return paths
+
+
+def _link_dir_entries(src: Path, dst: Path, *, skip: set[str] | None = None) -> None:
+    dst.mkdir(parents=True, exist_ok=True)
+    excluded = skip or set()
+    for entry in sorted(src.iterdir()):
+        if entry.name in excluded:
+            continue
+        (dst / entry.name).symlink_to(entry)
+
+
+def _seed_shims(shims_dir: Path) -> None:
+    for name, body in SHIM_SCRIPTS.items():
+        path = shims_dir / name
+        path.write_text(body, encoding="utf-8")
+        path.chmod(0o755)
+
+
+def _seed_desktop_entries(paths: SandboxPaths) -> None:
+    for subdir in SAFE_SYSTEM_DATA_DIRS:
+        sys_dir = Path("/usr/share") / subdir
+        if sys_dir.exists():
+            (paths.sys_data / subdir).symlink_to(sys_dir)
+    apps_dir = paths.data / "applications"
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    for desktop_id, name, icon, comment in DEMO_DESKTOP_ENTRIES:
+        content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            f"Name={name}\n"
+            f"Comment={comment}\n"
+            f"Icon={icon}\n"
+            "Exec=/usr/bin/true\n"
+            "Categories=Utility;\n"
+        )
+        (apps_dir / f"{desktop_id}.desktop").write_text(content, encoding="utf-8")
+
+
+def _seed_clipboard(paths: SandboxPaths) -> None:
+    cliphist = shutil.which("cliphist")
+    if not cliphist:
+        return
+    env = {"PATH": os.environ["PATH"], "HOME": str(paths.home), "XDG_CACHE_HOME": str(paths.cache)}
+    for entry in DEMO_CLIPBOARD_TEXTS:
+        subprocess.run([cliphist, "store"], input=entry.encode("utf-8"), env=env, check=False)
+    subprocess.run([cliphist, "store"], input=_demo_png_bytes(), env=env, check=False)
+
+
+def _seed_configs(repo: Path, paths: SandboxPaths, wallpaper: str, theme: str | None) -> None:
+    repo_home = repo / "home"
+    # Link .local binaries/libs/libexec from the target repo checkout.
+    local_dir = paths.home / ".local"
+    local_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("bin", "lib", "libexec"):
+        src = repo_home / ".local" / name
+        if src.exists():
+            (local_dir / name).symlink_to(src)
+
+    # Link config subtrees cleanly without letting sandbox writes touch the repo.
+    repo_cfg = repo_home / ".config"
+    for entry in sorted(repo_cfg.iterdir()):
+        if entry.name in {"hypr", "quickshell", "apps", "ui"}:
+            continue
+        (paths.config / entry.name).symlink_to(entry)
+
+    _link_dir_entries(repo_cfg / "hypr", paths.config / "hypr", skip={"local.lua", "settings.lua", "displays.lua"})
+    (paths.config / "hypr/settings.lua").write_text('return { ["misc:disable_watchdog_warning"] = true }\n', encoding="utf-8")
+    _link_dir_entries(repo_cfg / "quickshell", paths.config / "quickshell", skip={"prefs.json", "ui.json"})
+    shutil.copy2(repo_cfg / "quickshell/ui.json", paths.config / "quickshell/ui.json")
+    (paths.config / "quickshell/prefs.json").write_text('{"barPosition": "top"}\n', encoding="utf-8")
+    shutil.copytree(repo_cfg / "ui", paths.config / "ui")
+
+    apps_cfg = paths.config / "apps"
+    apps_cfg.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(repo_cfg / "apps/catalog.toml", apps_cfg / "catalog.toml")
+
+    base_env = _base_env(paths)
+    apply_apps = repo_home / ".local/libexec/hal/apply-apps"
+    if apply_apps.is_file():
+        subprocess.run([str(apply_apps)], env=base_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+    if theme:
+        apply_ui = repo_home / ".local/libexec/hal/apply-ui"
+        if apply_ui.is_file():
+            subprocess.run(
+                [str(apply_ui), "--theme", theme, "--no-reload"],
+                env=base_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+
+    if wallpaper and wallpaper.lower() != "none":
+        wp_path = paths.config / "hypr/wallpapers" / wallpaper
+        if wp_path.is_file():
+            wp_cache = paths.cache / "wallpaper"
+            wp_cache.mkdir(parents=True, exist_ok=True)
+            (wp_cache / "current").write_text(f"{wp_path}\n", encoding="utf-8")
+
+    qs_cache = paths.cache / "quickshell"
+    qs_cache.mkdir(parents=True, exist_ok=True)
+    (qs_cache / "weather.json").write_text(json.dumps(_demo_weather_payload()), encoding="utf-8")
+
+
+def _read_icon_theme(config_dir: Path) -> str:
+    ui_path = config_dir / "quickshell/ui.json"
+    try:
+        data = json.loads(ui_path.read_text(encoding="utf-8"))
+        return str(data.get("theme", {}).get("icon") or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def _base_env(paths: SandboxPaths) -> dict[str, str]:
+    path_parts = [str(paths.shims), str(paths.home / ".local/bin"), os.environ.get("PATH", "/usr/bin")]
+    env = {
+        "PATH": ":".join(path_parts),
+        "HOME": str(paths.home),
+        "USER": "demo",
+        "LOGNAME": "demo",
+        "TERM": os.environ.get("TERM", "xterm-256color"),
+        "LANG": os.environ.get("LANG", "C.UTF-8"),
+        "XDG_RUNTIME_DIR": str(paths.runtime),
+        "XDG_CONFIG_HOME": str(paths.config),
+        "XDG_CACHE_HOME": str(paths.cache),
+        "XDG_DATA_HOME": str(paths.data),
+        "XDG_STATE_HOME": str(paths.state),
+        "XDG_DATA_DIRS": f"{paths.data}:{paths.sys_data}",
+        "XDG_CURRENT_DESKTOP": "Hyprland",
+        "XDG_SESSION_DESKTOP": "Hyprland",
+        "XDG_SESSION_TYPE": "wayland",
+        "QT_QPA_PLATFORM": "wayland",
+        "HAL_SANDBOX": "1",
+        "HYPRLAND_NO_SD_NOTIFY": "1",
+        "HYPRLAND_NO_CRASHREPORTER": "1",
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    icon_theme = _read_icon_theme(paths.config)
+    if icon_theme:
+        env["QS_ICON_THEME"] = icon_theme
+    return env
+
+
+def _resolve_host_wayland_socket() -> Path:
+    wl = os.environ.get("WAYLAND_DISPLAY", "")
+    if not wl:
+        raise RuntimeError("WAYLAND_DISPLAY is not set (Aquamarine requires a parent Wayland session for GPU allocation)")
+    candidate = Path(wl) if os.path.isabs(wl) else Path(os.environ.get("XDG_RUNTIME_DIR", "")) / wl
+    if not candidate.exists():
+        raise RuntimeError(f"host Wayland socket not found: {candidate}")
+    return candidate
+
+
+def _start_private_dbus(socket_path: Path) -> tuple[subprocess.Popen[bytes], str]:
+    address = f"unix:path={socket_path}"
+    proc = subprocess.Popen(
+        ["dbus-daemon", "--session", "--nofork", "--nopidfile", f"--address={address}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if socket_path.exists():
+            return proc, address
+        if proc.poll() is not None:
+            break
+        time.sleep(0.05)
+    raise RuntimeError(f"private dbus-daemon failed to bind {socket_path}")
+
+
+def _wait_hyprland(runtime: Path, proc: subprocess.Popen[bytes], base_env: dict[str, str]) -> tuple[str, str]:
+    deadline = time.monotonic() + READY_TIMEOUT_SEC
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"sandbox Hyprland exited early (code {proc.returncode})")
+        hypr_dir = runtime / "hypr"
+        sigs = [p.name for p in hypr_dir.iterdir() if p.is_dir() and (p / ".socket.sock").exists()] if hypr_dir.is_dir() else []
+        socks = [p.name for p in runtime.iterdir() if p.name.startswith("wayland-") and not p.name.endswith(".lock")]
+        if sigs and socks:
+            probe_env = dict(base_env, HYPRLAND_INSTANCE_SIGNATURE=sigs[0], WAYLAND_DISPLAY=sorted(socks)[0])
+            probe = subprocess.run(["hyprctl", "monitors", "-j"], env=probe_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            if probe.returncode == 0:
+                return sigs[0], sorted(socks)[0]
+        time.sleep(0.1)
+    raise RuntimeError("timed out waiting for sandbox Hyprland socket")
+
+
+def _configure_headless_monitors(specs: list[MonitorSpec], env: dict[str, str]) -> None:
+    x_offset = 0
+    for idx, spec in enumerate(specs, start=1):
+        name = f"HEADLESS-{idx}"
+        subprocess.run(["hyprctl", "output", "create", "headless", name], env=env, check=True, stdout=subprocess.DEVNULL)
+        lua = (
+            f'hl.monitor({{ output = "{name}", mode = "{spec.width}x{spec.height}@{spec.refresh}", '
+            f'position = "{x_offset}x0", scale = {spec.scale:g} }})'
+        )
+        subprocess.run(["hyprctl", "eval", lua], env=env, check=True, stdout=subprocess.DEVNULL)
+        x_offset += round(spec.width / spec.scale)
+    subprocess.run(["hyprctl", "output", "remove", "WAYLAND-1"], env=env, check=False, stdout=subprocess.DEVNULL)
+    time.sleep(0.2)
+
+
+def _wait_quickshell(env: dict[str, str], proc: subprocess.Popen[bytes]) -> None:
+    deadline = time.monotonic() + READY_TIMEOUT_SEC
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"sandbox Quickshell exited early (code {proc.returncode})")
+        res = subprocess.run(
+            ["qs", "ipc", "call", "hal", "state"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3.0,
+            check=False,
+        )
+        if res.returncode == 0:
+            return
+        time.sleep(0.15)
+    raise RuntimeError("timed out waiting for sandbox Quickshell IPC")
+
+
+def _terminate_all(procs: list[subprocess.Popen[bytes]]) -> None:
+    for proc in reversed(procs):
+        if proc.poll() is None:
+            proc.terminate()
+    deadline = time.monotonic() + 2.0
+    for proc in reversed(procs):
+        remaining = max(0.05, deadline - time.monotonic())
+        if proc.poll() is None:
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+def _run_inner(args: argparse.Namespace) -> int:
+    paths = _make_paths(Path(args.root))
+    specs = parse_monitors(args.monitors)
+    env = _base_env(paths)
+    procs: list[subprocess.Popen[bytes]] = []
+    hypr_log = (paths.root / "hyprland.log").open("wb")
+    qs_log = (paths.root / "quickshell.log").open("wb")
+
+    def _on_signal(_signum: int, _frame: object) -> None:
+        _terminate_all(procs)
+        raise SystemExit(130)
+
+    signal.signal(signal.SIGTERM, _on_signal)
+    signal.signal(signal.SIGINT, _on_signal)
+
+    try:
+        session_bus, session_addr = _start_private_dbus(paths.runtime / "bus")
+        procs.append(session_bus)
+        sys_bus, sys_addr = _start_private_dbus(paths.runtime / "sysbus")
+        procs.append(sys_bus)
+
+        env["DBUS_SESSION_BUS_ADDRESS"] = session_addr
+        env["DBUS_SYSTEM_BUS_ADDRESS"] = sys_addr
+
+        hypr_env = dict(env, WAYLAND_DISPLAY=args.host_wayland)
+        hypr_cfg = paths.config / "hypr/hyprland.lua"
+        hypr_proc = subprocess.Popen(
+            ["Hyprland", "--config", str(hypr_cfg)],
+            env=hypr_env,
+            stdout=hypr_log,
+            stderr=subprocess.STDOUT,
+        )
+        procs.append(hypr_proc)
+
+        sig, sock = _wait_hyprland(paths.runtime, hypr_proc, env)
+        inner_env = dict(env, HYPRLAND_INSTANCE_SIGNATURE=sig, WAYLAND_DISPLAY=sock)
+        _configure_headless_monitors(specs, inner_env)
+
+        if not args.no_shell:
+            qs_proc = subprocess.Popen(
+                ["qs", "-p", str(paths.config / "quickshell/shell.qml")],
+                env=inner_env,
+                stdout=qs_log,
+                stderr=subprocess.STDOUT,
+            )
+            procs.append(qs_proc)
+            _wait_quickshell(inner_env, qs_proc)
+
+        cmd = args.cmd
+        if cmd and cmd[0] == "--":
+            cmd = cmd[1:]
+        res = subprocess.run(cmd, env=inner_env, check=False)
+        return res.returncode
+    finally:
+        _terminate_all(procs)
+        hypr_log.close()
+        qs_log.close()
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="tests/sandbox",
+        description="Run a command inside an isolated headless Hyprland + Quickshell capture sandbox.",
+    )
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1], help="Path to hal checkout")
+    parser.add_argument("--monitors", default=DEFAULT_MONITORS, help="Comma-separated WxH[@Hz][@scale] specs")
+    parser.add_argument("--wallpaper", default=DEFAULT_WALLPAPER, help="Bundled wallpaper filename or 'none'")
+    parser.add_argument("--theme", default=None, help="Optional theme name to render inside the sandbox")
+    parser.add_argument("--no-shell", action="store_true", help="Start isolated Hyprland without Quickshell")
+    parser.add_argument("--keep", action="store_true", help="Keep temporary sandbox directory after exit")
+    parser.add_argument("--_inner", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--root", default="", help=argparse.SUPPRESS)
+    parser.add_argument("--host-wayland", default="", help=argparse.SUPPRESS)
+    parser.add_argument("cmd", nargs=argparse.REMAINDER, help="Command to execute inside the sandbox (after --)")
+    return parser
+
+
+def _validate_cmd(cmd: list[str]) -> list[str]:
+    clean = cmd[1:] if cmd and cmd[0] == "--" else cmd
+    if not clean:
+        raise ValueError("a command is required after '--' (see --help)")
+    return clean
+
+
+def main(argv: list[str]) -> int:
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+    if args._inner:
+        return _run_inner(args)
+
+    try:
+        cmd = _validate_cmd(args.cmd)
+        parse_monitors(args.monitors)
+        host_wayland = _resolve_host_wayland_socket()
+    except (ValueError, RuntimeError) as exc:
+        print(f"tests/sandbox: {exc}", file=sys.stderr)
+        return 2
+
+    repo = args.repo.resolve()
+    if not (repo / "home/.config/hypr/hyprland.lua").is_file():
+        print(f"tests/sandbox: not a hal repo checkout: {repo}", file=sys.stderr)
+        return 2
+
+    root = Path(tempfile.mkdtemp(prefix="hs-"))
+    try:
+        paths = _make_paths(root)
+        _seed_shims(paths.shims)
+        _seed_desktop_entries(paths)
+        _seed_configs(repo, paths, args.wallpaper, args.theme)
+        _seed_clipboard(paths)
+
+        inner_cmd = [
+            "unshare",
+            "--user",
+            "--map-current-user",
+            "--net",
+            "--pid",
+            "--fork",
+            "--mount-proc",
+            sys.executable,
+            str(Path(__file__).resolve()),
+            "--_inner",
+            "--root",
+            str(root),
+            "--host-wayland",
+            str(host_wayland),
+            "--monitors",
+            args.monitors,
+        ]
+        if args.no_shell:
+            inner_cmd.append("--no-shell")
+        inner_cmd.extend(["--", *cmd])
+
+        proc = subprocess.run(inner_cmd, check=False)
+        if args.keep:
+            print(f"tests/sandbox: kept {root}", file=sys.stderr)
+        return proc.returncode
+    finally:
+        if not args.keep:
+            shutil.rmtree(root, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

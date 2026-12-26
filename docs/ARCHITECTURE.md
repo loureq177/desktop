@@ -42,4 +42,5 @@ A 1-page map of `hal`'s subsystems, IPC seams, and source-of-truth files. Update
 
 ### 5. Verification (`tests/`)
 - `tests/run`: parallel Bats runner (`static.bats`, `consistency.bats`, `unit.bats`, `hooks.bats`) with isolated temporary `HOME`.
+- `tests/sandbox`: isolated headless Hyprland + Quickshell runner (`unshare` PID/net namespaces, private D-Bus, synthetic clipboard/weather/apps/radio fixtures) for sanitized PR screenshots and recordings.
 - `tests/tools/qml_check.py`: `qmllint` + hygiene (`lint`), singleton/icon refs (`refs`), Hyprland↔Quickshell↔`hal` contracts (`seam`), dead code (`dead`), and catalog (`apps`).
