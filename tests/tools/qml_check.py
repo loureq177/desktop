@@ -461,10 +461,11 @@ def check_dead(repo: Path) -> list[str]:
             if local_counts[member] <= line_hits:
                 problems.append(f"{rel}:{lineno}: unused singleton member '{sname}.{member}'")
 
-    # 3. Unused LineIcons.js entries (scoped to Quickshell + catalog.toml) and icons/ files
+    # 3. Unused LineIcons.js entries (scoped to Quickshell + catalog.toml + apply-apps) and icons/ files
     icons_js = qs / "widgets/LineIcons.js"
     catalog_txt = read_text(repo / "home/.config/apps/catalog.toml") or ""
-    icon_corpus = "\n".join(t for p, t in qs_all.items() if p != icons_js) + "\n" + catalog_txt
+    apply_apps_txt = read_text(repo / "home/.local/libexec/hal/apply-apps") or ""
+    icon_corpus = "\n".join(t for p, t in qs_all.items() if p != icons_js) + "\n" + catalog_txt + "\n" + apply_apps_txt
     for lineno, name in line_icons(qs):
         if f'"{name}"' not in icon_corpus and f"'{name}'" not in icon_corpus:
             problems.append(f"{icons_js.relative_to(repo)}:{lineno}: unused line icon '{name}'")

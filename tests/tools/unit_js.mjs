@@ -900,17 +900,20 @@ test("BatteryModel tracks unplug settling and suppresses low-battery alerts whil
 	assert.equal(BatteryModel.rearmWarnedAt(11, 5), 101);
 });
 
-test("SettingsModel manages quick app key choices and optimistic rebind/removal", () => {
-	same(SettingsModel.quickAppKeys("c", ["A", "D", "T"]), ["A", "C", "D", "T"]);
-	same(SettingsModel.quickAppKeys("C", ["A", "C", "T"]), ["A", "C", "T"]);
-
+test("SettingsModel manages quick app press-to-bind conflict checks and optimistic rebind/removal", () => {
 	const data = {
+		reserved: ["B", "H", "J", "K", "L", "Q", "R"],
 		freeKeys: ["A", "D", "T"],
 		specials: [
-			{ name: "calendar", key: "C", app: "Google Calendar" },
-			{ name: "mail", key: "E", app: "Gmail" },
+			{ name: "calendar", title: "Calendar", key: "C", app: "Google Calendar" },
+			{ name: "mail", title: "Mail", key: "E", app: "Gmail" },
 		],
 	};
+	assert.equal(SettingsModel.quickAppKeyConflict(data, "calendar", "b"), "SUPER+SHIFT+B is reserved");
+	assert.equal(SettingsModel.quickAppKeyConflict(data, "calendar", "e"), "Used by Mail");
+	assert.equal(SettingsModel.quickAppKeyConflict(data, "calendar", "c"), "");
+	assert.equal(SettingsModel.quickAppKeyConflict(data, "calendar", "t"), "");
+
 	const rebound = SettingsModel.quickAppWithKey(data, "calendar", "t");
 	same(rebound.specials.find((s) => s.name === "calendar").key, "T");
 	same(rebound.freeKeys, ["A", "C", "D"]);

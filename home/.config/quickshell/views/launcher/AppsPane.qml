@@ -2,7 +2,6 @@ import "../.."
 import "../../widgets"
 import "../../Search.js" as Search
 import Quickshell
-import Quickshell.Io
 import QtQuick
 
 // The apps, specials and commands by name, then settings and files; arithmetic. "/" lists only
@@ -58,27 +57,9 @@ LauncherPane {
 		id: removal
 	}
 
-	// Today, for the calendar's icon: set as the launcher opens.
-	property int day: new Date().getDate()
-
 	function opened(): void {
-		day = new Date().getDate();
 		allFiles = false;
 		list.rewind();
-	}
-
-	// The icon with today's date in its <text id="day">.
-	function dated(icon: string): string {
-		if (icon !== "icons/google-calendar.svg" || calendarIcon.text() === "")
-			return icon;
-		return "data:image/svg+xml;utf8," + encodeURIComponent(calendarIcon.text().replace(/(id="day"[^>]*>)\d+</, "$1" + day + "<"));
-	}
-
-	FileView {
-		id: calendarIcon
-		path: Quickshell.shellDir + "/icons/google-calendar.svg"
-		blockLoading: true
-		printErrors: false
 	}
 
 	// Desktop entries a special workspace stands for are listed as that special
@@ -99,7 +80,7 @@ LauncherPane {
 	}).concat(Prefs.specials.map(sp => ({
 		label: sp.app,
 		subtitle: sp.app !== sp.title ? sp.title : "",
-		icon: (sp.appIcon || "").startsWith("icons/") ? pane.dated(sp.appIcon) : (sp.desktop ? DesktopEntries.byId(sp.desktop)?.icon : "") || sp.appIcon || "",
+		icon: (sp.desktop ? DesktopEntries.byId(sp.desktop)?.icon : "") || ((sp.appIcon || "").startsWith("icons/") ? "" : sp.appIcon || ""),
 		lineIcon: sp.icon,
 		usage: "special:" + sp.name,
 		keywords: [sp.name, sp.title, sp.keywords].join(" "),

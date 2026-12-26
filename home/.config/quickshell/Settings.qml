@@ -578,14 +578,15 @@ Singleton {
 		quickAppsApply.run([Commands.libexec + "apply-apps", "--set-key", name, key], { key: "key:" + name });
 	}
 
-	function setQuickAppApp(name: string, appName: string): void {
-		var cur = (root.quickAppsData.specials ?? []).find(s => s.name === name);
-		if (cur && cur.app === appName)
-			return;
-		root.quickAppsData = Object.assign({}, root.quickAppsData, {
-			specials: (root.quickAppsData.specials ?? []).map(s => s.name === name ? Object.assign({}, s, { app: appName }) : s)
-		});
-		quickAppsApply.run([Commands.libexec + "apply-apps", "--set-app", name, appName], { key: "app:" + name });
+	function bindQuickAppKey(name: string, key: string): bool {
+		var conflict = M.quickAppKeyConflict(root.quickAppsData, name, key);
+		if (conflict !== "") {
+			root.lastError = conflict;
+			return false;
+		}
+		root.lastError = "";
+		setQuickAppKey(name, key);
+		return true;
 	}
 
 	function addQuickApp(catId: string, appName: string): void {
@@ -593,6 +594,10 @@ Singleton {
 		if (appName)
 			argv.push("--app", appName);
 		quickAppsApply.run(argv, { key: "add:" + catId });
+	}
+
+	function addDesktopQuickApp(desktopId: string): void {
+		quickAppsApply.run([Commands.libexec + "apply-apps", "--add-desktop", desktopId], { key: "desktop:" + desktopId });
 	}
 
 	function removeQuickApp(name: string): void {
@@ -603,13 +608,13 @@ Singleton {
 	readonly property var quickAppEntries: {
 		var specials = quickAppsData.specials ?? [];
 		var available = quickAppsData.available ?? [];
-		var freeKeys = quickAppsData.freeKeys ?? [];
+		var pinnedDesktops = {};
+		for (const s of specials) {
+			if (s.desktop)
+				pinnedDesktops[s.desktop] = true;
+		}
 		var configured = specials.map(s => {
-			var keys = s.fixed ? [] : M.quickAppKeys(s.key, freeKeys);
-			var keyChoices = keys.map(k => ({ label: "SUPER+SHIFT+" + k, value: k, matchKey: k }));
-			var appChoices = !s.fixed && Array.isArray(s.apps) && s.apps.length > 1
-				? s.apps.map(a => ({ label: a, value: "app:" + a, active: a === s.app, heading: "App" }))
-				: [];
+			var desktopIcon = s.desktop ? (DesktopEntries.byId(s.desktop)?.icon ?? "") : "";
 			return {
 				id: "quickapp:" + s.name,
 				source: "quickapp",
@@ -618,27 +623,20 @@ Singleton {
 				sub: "Configured",
 				group: "Quick Apps › Configured",
 				label: s.title,
-				desc: s.fixed ? s.app + " · fixed" : s.app + " · Delete to remove",
+				desc: s.fixed ? s.app + " · fixed" : (s.app !== s.title ? s.app : ""),
 				keywords: "quick app special workspace shortcut " + s.name + " " + s.app.toLowerCase() + " " + s.key.toLowerCase(),
 				icon: s.icon || "app-window",
-				kind: "enum",
-				stepless: !!s.fixed,
+				appIcon: desktopIcon || s.appIcon || "",
+				kind: "shortcut",
+				stepless: true,
 				readOnly: !!s.fixed,
 				value: s.key,
-				valueText: s.fixed ? "SUPER+SHIFT+" + s.key : undefined,
-				choices: s.fixed ? null : keyChoices,
-				extraChoices: appChoices,
+				valueText: "SUPER+SHIFT+" + s.key,
 				remove: s.fixed ? null : () => root.removeQuickApp(s.name),
-				apply: v => {
-					var val = String(v);
-					if (val.startsWith("app:"))
-						root.setQuickAppApp(s.name, val.slice(4));
-					else
-						root.setQuickAppKey(s.name, val);
-				}
+				apply: v => root.setQuickAppKey(s.name, String(v))
 			};
 		});
-		var addable = available.map(c => {
+		var presetAddable = available.map(c => {
 			var apps = Array.isArray(c.apps) ? c.apps : [];
 			var singleApp = apps.length <= 1;
 			return {
@@ -648,21 +646,48 @@ Singleton {
 				section: "quickapps",
 				sub: "Add",
 				group: "Quick Apps › Add",
-				label: "Add " + c.title,
+				label: c.title,
 				desc: apps.join(", ") + (c.key ? " · SUPER+SHIFT+" + c.key : ""),
-				keywords: "add quick app special workspace preset catalog " + c.id + " " + apps.join(" ").toLowerCase(),
+				keywords: "add quick app special workspace preset " + c.id + " " + apps.join(" ").toLowerCase(),
 				icon: c.icon || "app-window",
 				kind: "enum",
 				stepless: true,
 				value: "",
-				valueText: singleApp ? "Add" : apps.length + " apps",
+				valueText: singleApp ? "" : apps.length + " apps",
 				choices: singleApp ? null : apps.map(a => ({ label: a, value: a })),
 				directAdd: singleApp,
 				directValue: apps[0] ?? c.id,
 				apply: v => root.addQuickApp(c.id, singleApp ? (apps[0] ?? "") : String(v))
 			};
 		});
-		return configured.concat(addable);
+		var desktopAddable = (DesktopEntries.applications.values ?? [])
+			.filter(e => e && e.id && !pinnedDesktops[e.id])
+			.slice()
+			.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id))
+			.map(e => {
+				var label = e.name || e.id;
+				return {
+					id: "quickapp:desktop:" + e.id,
+					source: "quickapp",
+					name: e.id,
+					section: "quickapps",
+					sub: "Add",
+					group: "Quick Apps › Add",
+					label: label,
+					desc: e.genericName && e.genericName !== label ? e.genericName : "",
+					keywords: "add quick app special workspace installed pwa " + e.id.toLowerCase() + " " + label.toLowerCase(),
+					icon: "app-window",
+					appIcon: e.icon || "",
+					kind: "enum",
+					stepless: true,
+					value: "",
+					valueText: "",
+					directAdd: true,
+					directValue: e.id,
+					apply: () => root.addDesktopQuickApp(e.id)
+				};
+			});
+		return configured.concat(presetAddable, desktopAddable);
 	}
 
 	property bool powerProfilesAvailable: false

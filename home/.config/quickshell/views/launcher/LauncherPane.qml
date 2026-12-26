@@ -36,6 +36,10 @@ Item {
 		return false;
 	}
 
+	function captureKey(event): bool {
+		return false;
+	}
+
 	function home(): bool {
 		if (query === "")
 			return false;
