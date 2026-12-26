@@ -39,13 +39,20 @@ Singleton {
 	}
 
 	function read(): void {
-		if (!query.running)
+		if (writer.busy) {
+			readAfterWrite = true;
+			return;
+		}
+		if (!query.running) {
+			queryGen = writeGen;
 			query.running = true;
+		}
 	}
 
 	function setPercent(value: real): void {
 		if (percent < 0)
 			return;
+		writeGen++;
 		percent = Math.max(0, Math.min(100, Math.round(value)));
 		var watched = Object.keys(watchers);
 		if (watched.length > 0) {
@@ -69,6 +76,9 @@ Singleton {
 
 	// What the backlight was last told.
 	property int written: -1
+	property int writeGen: 0
+	property int queryGen: 0
+	property bool readAfterWrite: false
 
 	// One brightnessctl at a time: a level set meanwhile (a slider drag, a held key) goes
 	// out as it ends, so the last one sticks.
@@ -88,6 +98,8 @@ Singleton {
 		stdout: StdioCollector {
 			// "amdgpu_bl1,backlight,128,50%,255"
 			onStreamFinished: {
+				if (writer.busy || root.queryGen !== root.writeGen)
+					return;
 				var value = parseInt(this.text.split("\n")[0].split(",")[3]);
 				if (!isNaN(value))
 					root.percent = root.written = Math.max(0, Math.min(100, value));
@@ -97,6 +109,12 @@ Singleton {
 
 	CommandRunner {
 		id: writer
+		onSettled: {
+			if (root.readAfterWrite) {
+				root.readAfterWrite = false;
+				root.read();
+			}
+		}
 	}
 
 	// What the keys press (binds.lua): no process for a step. SHIFT: half the step.
