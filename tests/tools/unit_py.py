@@ -117,7 +117,7 @@ class TestDictationModel(unittest.TestCase):
                  contextlib.suppress(ExecStop):
                 self.dm.watch(str(wav_path), str(pid_path), "99999", 4.0, "/fake/dictation")
 
-            self.assertEqual(triggered, ["/fake/dictation", "cancel"])
+            self.assertEqual(triggered, ["/fake/dictation", "cancel", "--pid", "99999"])
             self.assertFalse(bands_path.exists())
 
     def test_watch_does_not_stop_during_continuous_speech_without_silent_prelude(self):
@@ -148,7 +148,7 @@ class TestDictationModel(unittest.TestCase):
         for i in range(sr * 5):
             t = i / sr
             samples.append(int(900 * math.sin(2.0 * math.pi * 25.0 * t)))
-        self.assertEqual(self._run_watch_on_samples(samples, quiet=4.0), ["/fake/dictation", "stop"])
+        self.assertEqual(self._run_watch_on_samples(samples, quiet=4.0), ["/fake/dictation", "stop", "--pid", "99999"])
 
         # Pure 6 s of 25 Hz rumble + initial DC offset pop -> must cancel (no speech).
         rumble = []
@@ -156,7 +156,7 @@ class TestDictationModel(unittest.TestCase):
             t = i / sr
             dc_pop = 8000 * math.exp(-t / 0.3)
             rumble.append(int(max(-32000, min(32000, dc_pop + 900 * math.sin(2.0 * math.pi * 25.0 * t)))))
-        self.assertEqual(self._run_watch_on_samples(rumble, quiet=4.0), ["/fake/dictation", "cancel"])
+        self.assertEqual(self._run_watch_on_samples(rumble, quiet=4.0), ["/fake/dictation", "cancel", "--pid", "99999"])
 
     def test_voice_level_scales_monotonically_from_silence_to_speech(self):
         import math

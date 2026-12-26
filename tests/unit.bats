@@ -887,3 +887,30 @@ EOF
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "unexpected Edited notification on unchanged file:" "$(cat "$notify_log")"
     [[ "$(cat "$clip_log")" == "original-png" ]] || fail "unexpected second wl-copy on unchanged file:" "$(cat "$clip_log")"
 }
+
+@test "dictation ignores stale watcher --pid stop/cancel for a newer recording" {
+    local fakehome="$BATS_TEST_TMPDIR/home"
+    local rundir="$BATS_TEST_TMPDIR/run"
+    mkdir -p "$fakehome/.local/lib/dotfiles" "$rundir"
+    cp "$REPO/home/.local/lib/dotfiles/capture.sh" "$fakehome/.local/lib/dotfiles/capture.sh"
+
+    sleep 30 &
+    local new_pid=$!
+    printf '%s\n' "$new_pid" >"$rundir/dictation.pid"
+    printf 'recording\n' >"$rundir/dictation"
+
+    # A stale watcher firing stop/cancel for an old PID must leave the newer recording untouched.
+    run env HOME="$fakehome" XDG_RUNTIME_DIR="$rundir" \
+        "$REPO/home/.local/libexec/hal/dictation" cancel --pid 999999
+    assert_status 0
+    kill -0 "$new_pid" 2>/dev/null || fail "stale cancel --pid killed newer recording"
+    [[ "$(cat "$rundir/dictation.pid")" == "$new_pid" ]] || fail "stale cancel --pid removed newer PID file"
+    [[ ! -e "$rundir/dictation_cancelled" ]] || fail "stale cancel --pid wrote CANCELLED marker"
+
+    run env HOME="$fakehome" XDG_RUNTIME_DIR="$rundir" \
+        "$REPO/home/.local/libexec/hal/dictation" stop --pid 999999
+    assert_status 0
+    kill -0 "$new_pid" 2>/dev/null || fail "stale stop --pid killed newer recording"
+    kill "$new_pid" 2>/dev/null || true
+    wait "$new_pid" 2>/dev/null || true
+}
