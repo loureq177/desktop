@@ -12,7 +12,7 @@ options=('!strip')
 source=("$pkgname-$pkgver.tar.xz::$url/releases/download/v$pkgver/Bibata.tar.xz")
 sha256sums=('172e33c4ae415278384dcecc7d1a9b7a024266bc944bc751fd86532be1cc6251')
 
-# The newest release (sysupdate asks).
+# The newest release (install/user.sh asks).
 _latest() {
     curl -fsSI --max-time 15 -o /dev/null -w '%{redirect_url}' "$url/releases/latest" | sed -nE 's#.*/tag/v?##p'
 }

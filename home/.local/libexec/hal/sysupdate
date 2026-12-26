@@ -4,7 +4,7 @@ set -euo pipefail
 case "${1:-}" in
 -h | --help)
     echo "usage: sysupdate"
-    echo "Update pacman packages, local PKGBUILDs, Flatpak, firmware, zsh/nvim plugins, uv tools, tldr, containers, and user hooks."
+    echo "Update pacman packages, Flatpak, firmware, zsh/nvim plugins, uv tools, tldr, containers, and user hooks."
     exit 0
     ;;
 "") ;;
@@ -22,11 +22,9 @@ TASKS_LOG="$STATE/last.log"
 : >"$TASKS_LOG"
 
 source "$HOME/.local/lib/dotfiles/tasks.sh"
-source "$HOME/.local/lib/dotfiles/pkgbuilds.sh"
 
 PACMAN_LOG=${PACMAN_LOG:-/var/log/pacman.log}
 ATTENTION=()
-PENDING_BUILDS="$TASKS_DIR/pending_builds"
 
 queue() {
     command -v "$2" >/dev/null 2>&1 || return 0
@@ -87,39 +85,6 @@ step_pacman() {
     else
         echo "Up to date"
     fi
-}
-
-step_check_builds() {
-    task_status "Checking releases"
-    local name installed latest count=0
-    : >"$PENDING_BUILDS"
-    while IFS= read -r name; do
-        installed=$(pacman -Q "$name" 2>/dev/null | awk '{ print $2 }') || true
-        [[ -n "$installed" ]] || continue
-        latest=$(pkgbuild_latest "$name" 2>/dev/null) || continue
-        if (($(vercmp "$(pkgbuild_full "$name" "$latest")" "$installed") > 0)); then
-            printf '%s\t%s\t%s\n' "$name" "$installed" "$latest" >>"$PENDING_BUILDS"
-            count=$((count + 1))
-        fi
-    done < <(pkgbuild_names)
-    if ((count > 0)); then
-        echo "$count to build"
-    else
-        echo "Up to date"
-    fi
-}
-
-step_build_pending() {
-    local name installed latest built=0 rows=""
-    while IFS=$'\t' read -r name installed latest; do
-        [[ -n "$name" ]] || continue
-        task_status "Building $name $latest"
-        pkgbuild_install "$name" "$latest"
-        rows+="${name}"$'\t'"${installed} → ${latest}"$'\n'
-        built=$((built + 1))
-    done <"$PENDING_BUILDS"
-    detail_rows <<<"$rows"
-    echo "$built built"
 }
 
 step_flatpak() {
@@ -410,7 +375,6 @@ pacman_log_start=0
 task "System packages" step_pacman
 run_tasks "System packages"
 
-queue "Local builds" makepkg step_check_builds
 queue "Flatpak apps" flatpak step_flatpak
 queue "Firmware" fwupdmgr step_firmware
 queue "Zsh plugins" zsh step_zsh
@@ -436,13 +400,6 @@ run_tasks "Updating"
 
 pacman_rc=0
 [[ -f "$TASKS_DIR/pacman.rc" ]] && pacman_rc=$(<"$TASKS_DIR/pacman.rc")
-if ((pacman_rc == 0)) && [[ -s "$PENDING_BUILDS" ]]; then
-    if [[ -t 0 ]]; then
-        sudo -v || true
-    fi
-    task "Local builds" step_build_pending
-    run_tasks "Building"
-fi
 
 command -v pacdiff >/dev/null 2>&1 && check_pacnew
 check_session

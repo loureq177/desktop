@@ -15,7 +15,7 @@ options=('!strip' '!debug')
 source=("zen-$pkgver.tar.xz::$url/releases/download/$pkgver/zen.linux-x86_64.tar.xz")
 sha256sums=('bcf7e43160ecfe5f29953ed2a984e7a8028a58f2ec0e3114d36bb904d5f5ce80')
 
-# The newest release, not the twilight builds (sysupdate asks).
+# The newest release, not the twilight builds (install/user.sh asks).
 _latest() {
     curl -fsSI --max-time 15 -o /dev/null -w '%{redirect_url}' "$url/releases/latest" | sed -nE 's#.*/tag/v?##p'
 }
