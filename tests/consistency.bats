@@ -41,7 +41,7 @@ UNITS="home/.config/systemd/user"
 
 # --- script references -------------------------------------------------------
 
-@test "every referenced ~/.local/bin script exists and is executable" {
+@test "every referenced ~/.local/bin and ~/.local/libexec/hal script exists and is executable" {
     local bad=0 file name
     while IFS=: read -r file name; do
         # firefox-apply and ghostty-effects are linked from .files; bedtime and mesa-egl are FreshArchLinux's.
@@ -54,7 +54,47 @@ UNITS="home/.config/systemd/user"
             xargs -0 grep -IoE '\.local/bin/[A-Za-z0-9_-]+' 2>/dev/null |
             sed -E 's|:\.local/bin/|:|' | sort -u
     )
+    while IFS=: read -r file name; do
+        if [[ ! -x "$REPO/home/.local/libexec/hal/$name" ]]; then
+            echo "$file refers to .local/libexec/hal/$name, which does not exist" >&2
+            bad=1
+        fi
+    done < <(
+        cd "$REPO" && repo_files | grep -v '^tests/' | tr '\n' '\0' |
+            xargs -0 grep -IoE '\.local/libexec/hal/[A-Za-z0-9_-]+' 2>/dev/null |
+            sed -E 's|:\.local/libexec/hal/|:|' | sort -u
+    )
     [[ "$bad" -eq 0 ]]
+}
+
+@test "hal bash dispatcher fast-path commands match help.LIBEXEC_PASSTHROUGH and libexec/hal" {
+    run python3 -B - "$REPO" <<'EOF'
+import re, sys
+from pathlib import Path
+repo = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(repo / "home/.local/lib"))
+from hal.help import LIBEXEC_PASSTHROUGH
+
+dispatcher = (repo / "home/.local/bin/hal").read_text(encoding="utf-8")
+# Extract every case label before `mcp)`.
+body = dispatcher.split('case "${1:-}" in', 1)[1].split("mcp)", 1)[0]
+fast_cmds = set()
+for m in re.finditer(r"^\s*([a-z0-9_| -]+)\)\s*$", body, re.M):
+    for tok in m.group(1).split("|"):
+        tok = tok.strip()
+        if tok:
+            fast_cmds.add(tok)
+
+expected = set()
+for cmd, (script, _desc, aliases) in LIBEXEC_PASSTHROUGH.items():
+    expected.add(cmd)
+    expected.update(aliases)
+    target = repo / "home/.local/libexec/hal" / script
+    assert target.is_file() and (target.stat().st_mode & 0o111), f"missing executable {target}"
+
+assert fast_cmds == expected, f"dispatcher {sorted(fast_cmds)} != registry {sorted(expected)}"
+EOF
+    assert_status 0
 }
 
 @test "sourced shell libraries exist" {
@@ -156,6 +196,7 @@ UNITS="home/.config/systemd/user"
     mkdir -p "$HOME/.config/systemd" "$HOME/.local" "$XDG_RUNTIME_DIR"
     cp -r "$REPO/$UNITS" "$HOME/.config/systemd/user"
     cp -r "$REPO/home/.local/bin" "$HOME/.local/bin"
+    cp -r "$REPO/home/.local/libexec" "$HOME/.local/libexec"
     cd "$HOME/.config/systemd/user"
     run systemd-analyze --user verify ./*.service ./*.timer ./*.socket
     [[ "$output" != *"Failed to initialize manager"* ]] || skip "systemd cannot start a user manager here"
@@ -171,7 +212,7 @@ UNITS="home/.config/systemd/user"
     export XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/config"
     mkdir -p "$XDG_CONFIG_HOME"
     cp -r "$REPO/home/.config/ui" "$XDG_CONFIG_HOME/ui"
-    run python3 "$REPO/home/.local/bin/apply-ui" --no-reload
+    run python3 "$REPO/home/.local/libexec/hal/apply-ui" --no-reload
     assert_status 0
     local f found bad=0
     while IFS= read -r f; do

@@ -86,7 +86,7 @@ Singleton {
 		previewWallpaperPath = wallPath ?? "";
 		if (themeName && themeName !== "") {
 			desktopPreviewActive = true;
-			desktopPreview.run([Commands.bin + "apply-ui", "--preview=" + themeName]);
+			desktopPreview.run([Commands.libexec + "apply-ui", "--preview=" + themeName]);
 		}
 	}
 
@@ -136,7 +136,7 @@ Singleton {
 			previewColors = null;
 			if (desktopPreviewActive) {
 				desktopPreviewActive = false;
-				desktopPreview.run([Commands.bin + "apply-ui", "--preview-restore"]);
+				desktopPreview.run([Commands.libexec + "apply-ui", "--preview-restore"]);
 			}
 		}
 		if (committedWallpaper === "")
@@ -299,7 +299,7 @@ Singleton {
 	}
 
 	function setWallpaper(p: string): void {
-		Quickshell.execDetached([Commands.bin + "wallpaper", "set", p]);
+		Quickshell.execDetached([Commands.libexec + "wallpaper", "set", p]);
 	}
 
 	function wallpaperDecodeSize(screen): size {
@@ -310,7 +310,7 @@ Singleton {
 
 	Process {
 		id: wallpaperListProc
-		command: [Commands.bin + "wallpaper", "thumbs"]
+		command: [Commands.libexec + "wallpaper", "thumbs"]
 		stdout: StdioCollector {
 			onStreamFinished: {
 				var list = [];

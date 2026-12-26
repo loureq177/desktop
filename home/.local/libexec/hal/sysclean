@@ -3,7 +3,7 @@ set -euo pipefail
 shopt -s nullglob
 
 SELF="$(readlink -f "$0")"
-source "${SELF%/*}/../lib/dotfiles/common.sh"
+source "${SELF%/*}/../../lib/dotfiles/common.sh"
 
 AUTO=0
 ROOT=0
@@ -79,7 +79,7 @@ STATE="${XDG_STATE_HOME:-$HOME/.local/state}/sysclean"
 mkdir -p "$STATE"
 TASKS_LOG="$STATE/last.log"
 : >"$TASKS_LOG"
-source "${SELF%/*}/../lib/dotfiles/tasks.sh"
+source "${SELF%/*}/../../lib/dotfiles/tasks.sh"
 
 HAS_SUDO=0
 if ((!AUTO)) && sudo -v; then

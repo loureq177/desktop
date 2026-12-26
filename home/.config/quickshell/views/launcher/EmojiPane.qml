@@ -261,7 +261,7 @@ LauncherPane {
 			return;
 		Panels.close("launcher");
 		Prefs.noteUsage("emoji:" + emoji);
-		Quickshell.execDetached([Commands.bin + "clipboard", "type", emoji]);
+		Quickshell.execDetached([Commands.libexec + "clipboard", "type", emoji]);
 	}
 
 	function activate(): void {

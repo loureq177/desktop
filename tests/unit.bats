@@ -59,15 +59,15 @@ load helpers
     export XDG_CACHE_HOME="$BATS_TEST_TMPDIR/cache"
     mkdir -p "$HOME"
     (cd "$REPO" && stow --target "$HOME" home)
-    run "$HOME/.local/bin/wallpaper" list
+    run "$HOME/.local/libexec/hal/wallpaper" list
     assert_status 0
     [[ "$output" == *"hyprland.webp"* ]] || fail "wallpaper list missed stowed default wallpaper:" "$output"
 
-    run "$HOME/.local/bin/wallpaper" set hyprland
+    run "$HOME/.local/libexec/hal/wallpaper" set hyprland
     assert_status 0
     [[ "$(cat "$XDG_CACHE_HOME/wallpaper/current")" == *"hyprland.webp" ]] || fail "wallpaper set stem did not resolve hyprland.webp"
 
-    run "$HOME/.local/bin/wallpaper" thumbs
+    run "$HOME/.local/libexec/hal/wallpaper" thumbs
     assert_status 0
     [[ "$output" == *$'\t'* ]] || fail "wallpaper thumbs did not output tab-separated pairs:" "$output"
     if command -v ffmpeg >/dev/null 2>&1; then
@@ -125,7 +125,7 @@ EOF
     run env PATH="$fakebin:$PATH" HOME="$BATS_TEST_TMPDIR/home" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR/run" \
         bash -c '
             set -euo pipefail
-            source "$1/home/.local/bin/record-screen"
+            source "$1/home/.local/libexec/hal/record-screen"
             echo "full=$(clamp_cam_size 260 260 1920 1046)"
             echo "small=$(clamp_cam_size 300 300 400 400)"
             echo "top_bar=$(region_safe_top "0,0 1920x1080")"
@@ -190,7 +190,7 @@ EOF
     run env -u HYPRLAND_INSTANCE_SIGNATURE PATH="$fakebin:/usr/bin:/bin" HOME="$fakehome" \
         XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" XDG_DATA_HOME="$fakehome/.local/share" \
         PKGBUILDS_DIR="$BATS_TEST_TMPDIR/empty-pkgbuilds" PACMAN_LOG="$BATS_TEST_TMPDIR/no-pacman.log" \
-        "$REPO/home/.local/bin/sysupdate"
+        "$REPO/home/.local/libexec/hal/sysupdate"
     assert_status 0
     [[ "$output" == *"org.mozilla.firefox"* ]] || fail "missing flatpak detail row:" "$output"
     [[ "$output" == *"catppuccin"* && "$output" == *"edefef7 → df22a70"* ]] || fail "missing nvim detail row:" "$output"
@@ -203,7 +203,7 @@ EOF
 @test "core CLI scripts support --help safely without side effects" {
     local script clean_home="$BATS_TEST_TMPDIR/empty-home"
     mkdir -p "$clean_home"
-    for script in "$REPO"/home/.local/bin/*; do
+    for script in "$REPO"/home/.local/bin/* "$REPO"/home/.local/libexec/hal/*; do
         [[ -f "$script" && -x "$script" ]] || continue
         run env HOME="$clean_home" "$script" --help
         assert_status 0
@@ -240,7 +240,7 @@ EOF
     # 1. Repeat action spawns a detached transient unit for the same duration.
     rm -f "$log" "$notify_args"
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION=repeat \
-        "$REPO/home/.local/bin/timer" --ring 90
+        "$REPO/home/.local/libexec/hal/timer" --ring 90
     assert_status 0
     grep -q -- "-A repeat=Repeat" "$notify_args" || fail "missing Repeat action in notify-send args"
     grep -q -- "-A stop=Stop" "$notify_args" || fail "missing Stop action in notify-send args"
@@ -251,14 +251,14 @@ EOF
     # 2. Stop action does not restart the timer.
     rm -f "$log"
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION=stop \
-        "$REPO/home/.local/bin/timer" --ring 90
+        "$REPO/home/.local/libexec/hal/timer" --ring 90
     assert_status 0
     [[ ! -f "$log" ]] || fail "Stop should not invoke systemd-run:" "$(cat "$log")"
 
     # 3. Dismiss/close without action does not restart the timer.
     rm -f "$log"
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" FAKE_ACTION="" \
-        "$REPO/home/.local/bin/timer" --ring 90
+        "$REPO/home/.local/libexec/hal/timer" --ring 90
     assert_status 0
     [[ ! -f "$log" ]] || fail "Close should not invoke systemd-run:" "$(cat "$log")"
 }
@@ -300,7 +300,7 @@ EOF
     run env HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
         bash -c '
             set -euo pipefail
-            source "$1/home/.local/bin/record-screen"
+            source "$1/home/.local/libexec/hal/record-screen"
             a1=$(ask_overlay "countdown 0,0 1920x1080 3")
             a2=$(ask_overlay "countdown 0,0 1920x1080 3")
             a3=$(ask_overlay "place 0,0 1920x1080 34")
@@ -340,7 +340,7 @@ EOF
     run env HOME="$fakehome" PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" PLAYERCTL_LOG="$log" \
         bash -c '
             set -euo pipefail
-            source "$1/home/.local/bin/dictation"
+            source "$1/home/.local/libexec/hal/dictation"
             pause_media
             printf "PAUSED_FILE=%s\n" "$(cat "$PAUSED_MEDIA")"
             resume_media
@@ -391,7 +391,7 @@ EOF
 
     run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
         NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=copy \
-        bash -c 'source "$1/home/.local/bin/record-screen"; notify_saved "$2"' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
+        bash -c 'source "$1/home/.local/libexec/hal/record-screen"; notify_saved "$2"' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
     assert_status 0
     grep -q -- "-A copy=Copy path" "$notify_args" || fail "missing Copy path action:" "$(cat "$notify_args")"
     grep -q -- "-A reveal=Go to file" "$notify_args" || fail "missing Go to file action:" "$(cat "$notify_args")"
@@ -399,7 +399,7 @@ EOF
 
     run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
         NOTIFY_ARGS="$notify_args" CLIP_FILE="$clip" OPEN_LOG="$open_log" FAKE_ACTION=reveal \
-        bash -c 'source "$1/home/.local/bin/record-screen"; notify_saved "$2"; sleep 0.05' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
+        bash -c 'source "$1/home/.local/libexec/hal/record-screen"; notify_saved "$2"; sleep 0.05' _ "$REPO" "$BATS_TEST_TMPDIR/clip.mp4"
     assert_status 0
     grep -q -- "+new-window -e yazi $BATS_TEST_TMPDIR/clip.mp4" "$open_log" || fail "reveal did not launch yazi on file:" "$(cat "$open_log")"
 }
@@ -439,7 +439,7 @@ EOF
         DEFAULT_SOURCE_FILE="$default" CALL_LOG="$log" \
         bash -c '
             set -euo pipefail
-            source "$1/home/.local/bin/record-screen"
+            source "$1/home/.local/libexec/hal/record-screen"
             # At recording start set_mic_audio on runs before wf-recorder exists.
             recorder_running() { return 1; }
             watcher=""
@@ -501,18 +501,18 @@ EOF
     chmod +x "$fakebin"/*
 
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
-        "$REPO/home/.local/bin/battery-care" on
+        "$REPO/home/.local/libexec/hal/battery-care" on
     assert_status 0
     [[ "$(cat "$rundir/battery_care")" == "on" ]] || fail "expected on marker"
 
     # Second 'on' is idempotent (no redundant busctl call).
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
-        "$REPO/home/.local/bin/battery-care" on
+        "$REPO/home/.local/libexec/hal/battery-care" on
     assert_status 0
     [[ "$(wc -l <"$calls")" -eq 1 ]] || fail "expected single busctl call for repeated on:" "$(cat "$calls")"
 
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" STATE_FILE="$state" CALLS_FILE="$calls" \
-        "$REPO/home/.local/bin/battery-care" off
+        "$REPO/home/.local/libexec/hal/battery-care" off
     assert_status 0
     [[ "$(cat "$rundir/battery_care")" == "off" ]] || fail "expected off marker"
 }
@@ -714,7 +714,7 @@ EOF
     : >"$log"
     run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" \
         XDG_RUNTIME_DIR="$rundir" EVENT_LOG="$log" CLIP_OUT="$clip" \
-        "$REPO/home/.local/bin/screenshot" region
+        "$REPO/home/.local/libexec/hal/screenshot" region
     assert_status 0
     [[ "$(cat "$log")" == $'grim:alive\nnotify:dead' ]] || fail "screenshot did not keep freeze across grim and release before notify:" "$(cat "$log")"
 
@@ -722,7 +722,7 @@ EOF
     : >"$clip"
     run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/empty-cfg" \
         XDG_RUNTIME_DIR="$rundir" EVENT_LOG="$log" CLIP_OUT="$clip" \
-        "$REPO/home/.local/bin/ocr"
+        "$REPO/home/.local/libexec/hal/ocr"
     assert_status 0
     [[ "$(cat "$log")" == $'grim:alive\ntesseract:dead\nnotify:dead' ]] || fail "ocr did not keep freeze across grim and release before tesseract:" "$(cat "$log")"
     [[ "$(cat "$clip")" == "hello frozen world" ]] || fail "ocr did not copy recognized text:" "$(cat "$clip")"
@@ -747,7 +747,7 @@ EOF
     chmod +x "$fakebin"/*
 
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" CALLS_FILE="$calls" \
-        "$REPO/home/.local/bin/timer" stop
+        "$REPO/home/.local/libexec/hal/timer" stop
     assert_status 0
     grep -q "CloseNotification 42" "$calls" || fail "timer stop missed CloseNotification 42:" "$(cat "$calls" 2>/dev/null || echo empty)"
 }
@@ -771,7 +771,7 @@ EOF
     chmod +x "$fakebin"/*
 
     run env PATH="$fakebin:$PATH" XDG_RUNTIME_DIR="$rundir" LOG_FILE="$log" \
-        "$REPO/home/.local/bin/awake-toggle"
+        "$REPO/home/.local/libexec/hal/awake-toggle"
     assert_status 0
     grep -q "systemctl --user reset-failed awake-inhibit.service" "$log" || fail "missing reset-failed:" "$(cat "$log")"
 }
@@ -825,7 +825,7 @@ EOF
     : >"$clip_log"
     run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
         SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=1 \
-        "$REPO/home/.local/bin/screenshot" fullscreen
+        "$REPO/home/.local/libexec/hal/screenshot" fullscreen
     assert_status 0
 
     local saved_file
@@ -844,7 +844,7 @@ EOF
     : >"$clip_log"
     run env PATH="$fakebin:$PATH" HOME="$fakehome" XDG_CONFIG_HOME="$BATS_TEST_TMPDIR/cfg" XDG_RUNTIME_DIR="$rundir" \
         SATTY_LOG="$satty_log" NOTIFY_LOG="$notify_log" CLIP_LOG="$clip_log" FAKE_EDIT=0 \
-        "$REPO/home/.local/bin/screenshot" fullscreen
+        "$REPO/home/.local/libexec/hal/screenshot" fullscreen
     assert_status 0
     [[ "$(wc -l <"$notify_log")" -eq 1 ]] || fail "unexpected Edited notification on unchanged file:" "$(cat "$notify_log")"
     [[ "$(cat "$clip_log")" == "original-png" ]] || fail "unexpected second wl-copy on unchanged file:" "$(cat "$clip_log")"

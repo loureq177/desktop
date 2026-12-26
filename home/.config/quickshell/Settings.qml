@@ -155,7 +155,7 @@ Singleton {
 		Theme.refreshWallpapers();
 		if (!bedtimeGet.running)
 			bedtimeGet.running = true;
-		defaultAppsGet.run([Commands.bin + "default-apps", "dump"]);
+		defaultAppsGet.run([Commands.libexec + "default-apps", "dump"]);
 		refreshQuickApps();
 	}
 
@@ -209,7 +209,7 @@ Singleton {
 			presets: !!meta.presets,
 			icon: meta.icon ?? (meta.sub === "Theme colors" ? "droplet" : "app-window"),
 			isChanged: () => v.before !== undefined && v.before !== null,
-			reset: () => uiApply.run([Commands.bin + "apply-ui", "--reset=" + name], { key: name }),
+			reset: () => uiApply.run([Commands.libexec + "apply-ui", "--reset=" + name], { key: name }),
 			apply: val => {
 				if (name === "spacing.edge_gaps" && val) {
 					var curGap = root.uiValues.find(x => x.section === "spacing" && x.key === "gaps_out");
@@ -221,7 +221,7 @@ Singleton {
 								return Object.assign({}, x, { value: 12, before: x.before ?? curGap.value });
 							return x;
 						});
-						uiApply.run([Commands.bin + "apply-ui", "--set=spacing.edge_gaps=true", "--set=spacing.gaps_out=12"], { key: name });
+						uiApply.run([Commands.libexec + "apply-ui", "--set=spacing.edge_gaps=true", "--set=spacing.gaps_out=12"], { key: name });
 						return;
 					}
 				}
@@ -234,7 +234,7 @@ Singleton {
 							return Object.assign({}, x, { value: true, before: x.before ?? false });
 						return x;
 					});
-					var argv = [Commands.bin + "apply-ui"];
+					var argv = [Commands.libexec + "apply-ui"];
 					if (edgeOff && Number(val) > 0)
 						argv.push("--set=spacing.edge_gaps=true");
 					argv.push("--set=" + name + "=" + String(val));
@@ -242,7 +242,7 @@ Singleton {
 					return;
 				}
 				root.uiValues = root.uiValues.map(x => x.section + "." + x.key === name ? Object.assign({}, x, { value: val, before: x.before ?? v.value }) : x);
-				uiApply.run([Commands.bin + "apply-ui", "--set=" + name + "=" + String(val)], { key: name });
+				uiApply.run([Commands.libexec + "apply-ui", "--set=" + name + "=" + String(val)], { key: name });
 			}
 		};
 	})
@@ -520,7 +520,7 @@ Singleton {
 
 	// Machine-local `bedtime` helper, when installed: { at: "21:30", def: "21:30" }.
 	property var bedtime: null
-	readonly property string bedtimeBin: Commands.bin + "bedtime"
+	readonly property string bedtimeBin: Commands.localBin + "bedtime"
 
 	readonly property var bedtimeEntries: {
 		if (!bedtime)
@@ -563,19 +563,19 @@ Singleton {
 		kind: "enum", stepless: true, value: a.value, choices: a.choices, emptyLabel: "Not set",
 		apply: v => {
 			root.defaultApps = root.defaultApps.map(x => x.role === a.role ? Object.assign({}, x, { value: v }) : x);
-			defaultAppsSet.run([Commands.bin + "default-apps", "set", a.role, String(v)], { key: a.role });
+			defaultAppsSet.run([Commands.libexec + "default-apps", "set", a.role, String(v)], { key: a.role });
 		}
 	}))
 
 	property var quickAppsData: ({ specials: [], available: [], freeKeys: [] })
 
 	function refreshQuickApps(): void {
-		quickAppsDump.run([Commands.bin + "apply-apps", "--dump"]);
+		quickAppsDump.run([Commands.libexec + "apply-apps", "--dump"]);
 	}
 
 	function setQuickAppKey(name: string, key: string): void {
 		root.quickAppsData = M.quickAppWithKey(root.quickAppsData, name, key);
-		quickAppsApply.run([Commands.bin + "apply-apps", "--set-key", name, key], { key: "key:" + name });
+		quickAppsApply.run([Commands.libexec + "apply-apps", "--set-key", name, key], { key: "key:" + name });
 	}
 
 	function setQuickAppApp(name: string, appName: string): void {
@@ -585,11 +585,11 @@ Singleton {
 		root.quickAppsData = Object.assign({}, root.quickAppsData, {
 			specials: (root.quickAppsData.specials ?? []).map(s => s.name === name ? Object.assign({}, s, { app: appName }) : s)
 		});
-		quickAppsApply.run([Commands.bin + "apply-apps", "--set-app", name, appName], { key: "app:" + name });
+		quickAppsApply.run([Commands.libexec + "apply-apps", "--set-app", name, appName], { key: "app:" + name });
 	}
 
 	function addQuickApp(catId: string, appName: string): void {
-		var argv = [Commands.bin + "apply-apps", "--add-special", catId];
+		var argv = [Commands.libexec + "apply-apps", "--add-special", catId];
 		if (appName)
 			argv.push("--app", appName);
 		quickAppsApply.run(argv, { key: "add:" + catId });
@@ -597,7 +597,7 @@ Singleton {
 
 	function removeQuickApp(name: string): void {
 		root.quickAppsData = M.quickAppWithout(root.quickAppsData, name);
-		quickAppsApply.run([Commands.bin + "apply-apps", "--remove-special", name], { key: "rm:" + name });
+		quickAppsApply.run([Commands.libexec + "apply-apps", "--remove-special", name], { key: "rm:" + name });
 	}
 
 	readonly property var quickAppEntries: {
@@ -793,13 +793,13 @@ Singleton {
 				if (beforeSize !== null) {
 					var restored = family + " " + beforeSize;
 					root.uiValues = root.uiValues.map(x => x.section === "font" && x.key === "ui" ? Object.assign({}, x, { value: restored }) : x);
-					uiApply.run([Commands.bin + "apply-ui", "--set=font.ui=" + restored], { key: "font.ui" });
+					uiApply.run([Commands.libexec + "apply-ui", "--set=font.ui=" + restored], { key: "font.ui" });
 				}
 			},
 			apply: val => {
 				var next = family + " " + Math.round(val);
 				root.uiValues = root.uiValues.map(x => x.section === "font" && x.key === "ui" ? Object.assign({}, x, { value: next, before: x.before ?? uiFont.value }) : x);
-				uiApply.run([Commands.bin + "apply-ui", "--set=font.ui=" + next], { key: "font.ui" });
+				uiApply.run([Commands.libexec + "apply-ui", "--set=font.ui=" + next], { key: "font.ui" });
 			}
 		}];
 	}
@@ -880,7 +880,7 @@ Singleton {
 			writeIdle();
 		}
 		if (uiEntries.some(e => changed(e)))
-			uiApply.run([Commands.bin + "apply-ui", "--reset-all"], { key: "*" });
+			uiApply.run([Commands.libexec + "apply-ui", "--reset-all"], { key: "*" });
 		if (Modes.nightLightKelvin !== Modes.defaultNightLightKelvin)
 			Modes.resetNightLightKelvin();
 		if (Modes.nightStart !== Modes.defaultNightStart || Modes.dayStart !== Modes.defaultDayStart)
@@ -931,7 +931,7 @@ Singleton {
 			if (code !== 0)
 				root.lastError = (err || out).trim() || "Could not update default app";
 		}
-		onSettled: defaultAppsGet.run([Commands.bin + "default-apps", "dump"])
+		onSettled: defaultAppsGet.run([Commands.libexec + "default-apps", "dump"])
 	}
 
 	CommandRunner {
@@ -1117,7 +1117,7 @@ Singleton {
 	}
 
 	function refreshUi(withChoices: bool): void {
-		uiDump.run([Commands.bin + "apply-ui", withChoices ? "--dump" : "--dump-values"]);
+		uiDump.run([Commands.libexec + "apply-ui", withChoices ? "--dump" : "--dump-values"]);
 	}
 
 	CommandRunner {

@@ -75,13 +75,13 @@ fi
 # Ensure ~/.config/apps/apps.toml exists (or reset on --defaults). apply-apps is Python.
 command -v python3 &>/dev/null || sudo pacman -S --noconfirm --needed python
 if [ "$DEFAULTS" -eq 1 ] || [ ! -f "${XDG_CONFIG_HOME:-$HOME/.config}/apps/apps.toml" ]; then
-    home/.local/bin/apply-apps --defaults --no-reload
+    home/.local/libexec/hal/apply-apps --defaults --no-reload
 fi
 
 system=(--user "$USER")
 [ "$NO_UPGRADE" -eq 0 ] || system+=(--no-upgrade)
 [ "$AUTOLOGIN" -eq 1 ] || system+=(--no-autologin)
-mapfile -t picked < <(home/.local/bin/apply-apps --packages | awk '$1 == "pacman" { print $2 }')
+mapfile -t picked < <(home/.local/libexec/hal/apply-apps --packages | awk '$1 == "pacman" { print $2 }')
 # Root's own config has no theme: the status lines keep yours.
 sudo env XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" install/system.sh "${system[@]}" "${picked[@]}"
 

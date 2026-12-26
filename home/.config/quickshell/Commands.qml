@@ -10,17 +10,18 @@ import "widgets"
 Singleton {
 	id: root
 
-	readonly property string bin: Quickshell.env("HOME") + "/.local/bin/"
+	readonly property string libexec: Quickshell.env("HOME") + "/.local/libexec/hal/"
+	readonly property string localBin: Quickshell.env("HOME") + "/.local/bin/"
 
-	// A script of ~/.local/bin, with its arguments.
+	// A script of ~/.local/libexec/hal, with its arguments.
 	function script(commandLine: string): void {
 		var parts = commandLine.split(/\s+/);
-		Hypr.exec([root.bin + parts[0]].concat(parts.slice(1)));
+		Hypr.exec([root.libexec + parts[0]].concat(parts.slice(1)));
 	}
 
 	// A script in a terminal that stays open on the shell after it, as if typed there.
 	function terminal(name: string): void {
-		Hypr.exec(["ghostty", "+new-window", "-e", "sh", "-c", root.bin + name + '; exec "$SHELL"']);
+		Hypr.exec(["ghostty", "+new-window", "-e", "sh", "-c", root.libexec + name + '; exec "$SHELL"']);
 	}
 
 	// Resolves a data: URI, bundled shell icon ("icons/..."), or freedesktop theme icon name.
@@ -150,7 +151,7 @@ Singleton {
 	// machine's own) keeps it off the sleeping NVIDIA GPU.
 	function shutdown(then: string, label: string): void {
 		const args = ["hyprshutdown", "--top-label", label].concat(then ? ["--post-cmd", then] : []);
-		Hypr.exec(["sh", "-c", 'if [ -x "$0" ]; then exec "$0" "$@"; fi; exec "$@"', root.bin + "mesa-egl", ...args]);
+		Hypr.exec(["sh", "-c", 'if [ -x "$0" ]; then exec "$0" "$@"; fi; exec "$@"', root.localBin + "mesa-egl", ...args]);
 	}
 
 	function open(panel: string, mode): bool {
@@ -179,10 +180,10 @@ Singleton {
 	] : [
 		{ id: "record", group: "capture", name: "Record screen", desc: "Computer audio, microphone, webcam", icon: "video", keywords: "video audio mic microphone webcam camera", run: () => open("actions", "record") }
 	]).concat([
-		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => afterClose([bin + "screenshot", "region"]) },
+		{ id: "screenshot", group: "capture", bind: "Capture: Screenshot", name: "Screenshot", desc: "An area, a window or a click for the screen", icon: "camera", run: () => afterClose([libexec + "screenshot", "region"]) },
 		{ id: "dictation", group: "capture", bind: "Capture: Dictation", name: "Dictation", desc: "Types what you say", icon: "audio-lines", active: Modes.dictation !== "", keywords: "speech voice", run: () => script("dictation") },
 		{ id: "picker", group: "capture", name: "Color picker", desc: "Copies the hex value", icon: "pipette", run: () => afterClose(["hyprpicker", "-a", "--notify"]) },
-		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([bin + "ocr"]) },
+		{ id: "ocr", group: "capture", name: "OCR", desc: "Copies text from the screen", icon: "scan-text", run: () => afterClose([libexec + "ocr"]) },
 
 		{ id: "dnd", group: "modes", name: "Focus", desc: Modes.focusUntil > 0 ? () => Modes.timerText(Modes.focusLeft) + " left" : "Silences notifications", icon: "bell-off", active: Modes.focus, tint: Theme.warning, keywords: "dnd do not disturb silence", argument: Modes.focus ? "" : "duration", hint: "25, 1h 30, 90s", run: () => { Modes.focus = !Modes.focus; } },
 		{ id: "nightlight", group: "modes", name: "Warm light", desc: "Turns on at " + Modes.nightStart, icon: "moon", active: Modes.nightLight, tint: Theme.warning, keywords: "night light blue light warmth redshift", run: () => Modes.toggleNightLight() },

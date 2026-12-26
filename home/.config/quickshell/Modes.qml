@@ -136,7 +136,7 @@ Singleton {
 		var custom = Prefs.values.recordMode === "custom";
 		var useCam = !custom && Prefs.values.recordCam;
 		Commands.afterClose([
-			Commands.bin + "record-screen",
+			Commands.libexec + "record-screen",
 			custom ? "--custom" : "--screen",
 			Prefs.values.recordAudio ? "--audio" : "--no-audio",
 			Prefs.values.recordMic ? "--mic" : "--no-mic",
@@ -153,7 +153,7 @@ Singleton {
 		var key = kind === "audio" ? "recordAudio" : kind === "mic" ? "recordMic" : "recordCam";
 		Prefs.set(key, on);
 		if (recording)
-			recordControl.run([Commands.bin + "record-screen", "set", kind, on ? "on" : "off"]);
+			recordControl.run([Commands.libexec + "record-screen", "set", kind, on ? "on" : "off"]);
 	}
 	// "recording", "transcribing", or "" while it is off.
 	readonly property string dictation: dictationMarker.loaded ? dictationMarker.state : ""
@@ -192,7 +192,7 @@ Singleton {
 				shareStart.start();
 		}
 	}
-	// The countdown of ~/.local/bin/timer: seconds left, 0 while off.
+	// The countdown of ~/.local/libexec/hal/timer: seconds left, 0 while off.
 	readonly property real timerStart: timerMarker.loaded ? timerMarker.start : 0
 	readonly property real timerEnd: timerMarker.loaded ? timerMarker.end : 0
 	property int timerLeft: 0
@@ -579,7 +579,7 @@ Singleton {
 		} else {
 			dimOthers(false);
 		}
-		Quickshell.execDetached([Commands.bin + "battery-care", "--sync"]);
+		Quickshell.execDetached([Commands.libexec + "battery-care", "--sync"]);
 		readNightLight();
 	}
 
@@ -602,6 +602,6 @@ Singleton {
 	Timer {
 		id: effectsSync
 		running: true
-		onTriggered: Quickshell.execDetached(["sh", "-c", '[ -x "$1" ] && exec "$1"', "sh", Commands.bin + "ghostty-effects"])
+		onTriggered: Quickshell.execDetached(["sh", "-c", '[ -x "$1" ] && exec "$1"', "sh", Commands.localBin + "ghostty-effects"])
 	}
 }

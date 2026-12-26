@@ -96,13 +96,10 @@ EOF
     assert_status 0
 }
 
-@test "hal CLI and MCP JSON-RPC dispatch stay under 20 ms" {
+@test "hal CLI and MCP dispatch stay under 20 ms" {
     run python3 -B - "$REPO" <<'EOF'
 import contextlib
-import importlib.machinery
-import importlib.util
 import io
-import json
 import statistics
 import sys
 import time
@@ -110,13 +107,10 @@ from pathlib import Path
 from unittest import mock
 
 repo = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(repo / "home/.local/lib"))
 BUDGET_MS = 20.0
 
-loader = importlib.machinery.SourceFileLoader("hal_perf", str(repo / "home/.local/bin/hal"))
-spec = importlib.util.spec_from_loader("hal_perf", loader)
-assert spec is not None
-hal = importlib.util.module_from_spec(spec)
-loader.exec_module(hal)
+from hal import cli, ipc
 
 def fake_hypr_json(cmd, **_kw):
     if cmd == "monitors":
@@ -136,40 +130,64 @@ def median_ms(fn, runs=5):
         times.append((time.perf_counter() - t0) * 1000.0)
     return statistics.median(times)
 
-session_payload = "\n".join(json.dumps(m) for m in [
-    {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}},
-    {"jsonrpc": "2.0", "method": "notifications/initialized"},
-    {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-    {"jsonrpc": "2.0", "id": 3, "method": "resources/list"},
-    {"jsonrpc": "2.0", "id": 4, "method": "ping"},
-    {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "hal_window", "arguments": {"action": "list"}}},
-    {"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "hal_panel", "arguments": {"action": "status"}}},
-    {"jsonrpc": "2.0", "id": 7, "method": "resources/read", "params": {"uri": "hal://state"}},
-]).encode("utf-8") + b"\n"
-
-with mock.patch.object(hal, "hypr_json", side_effect=fake_hypr_json), \
-     mock.patch.object(hal, "qs_hal", return_value={"panel": "none"}):
-    def run_mcp():
-        fake_in = io.TextIOWrapper(io.BytesIO(session_payload), encoding="utf-8")
-        out_raw = io.BytesIO()
-        fake_out = io.TextIOWrapper(out_raw, encoding="utf-8")
-        with mock.patch.object(hal.sys, "stdin", fake_in), mock.patch.object(hal.sys, "stdout", fake_out):
-            hal.run_mcp_stdio()
-        lines = [json.loads(ln) for ln in out_raw.getvalue().decode("utf-8").splitlines() if ln.strip()]
-        assert len(lines) == 7, f"expected 7 JSON-RPC replies, got {len(lines)}"
-        assert lines[1]["result"]["tools"], "tools/list returned empty tools"
-
+with mock.patch.object(ipc, "hypr_json", side_effect=fake_hypr_json), \
+     mock.patch.object(ipc, "qs_hal", return_value={"panel": "none"}):
     def run_cli():
         for argv in (["--help"], ["state", "--json"], ["window", "list", "--json"], ["completions", "zsh"]):
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = hal.main(argv)
+                rc = cli.main(argv)
             assert rc == 0, f"hal {argv} exited {rc}"
 
-    mcp_ms = median_ms(run_mcp)
     cli_ms = median_ms(run_cli)
-    assert mcp_ms < BUDGET_MS, f"MCP JSON-RPC stdio roundtrip took {mcp_ms:.2f}ms (>= {BUDGET_MS}ms)"
     assert cli_ms < BUDGET_MS, f"hal CLI dispatch took {cli_ms:.2f}ms (>= {BUDGET_MS}ms)"
 EOF
     assert_status 0
+
+    local mcp_py="${HAL_MCP_PYTHON:-${XDG_DATA_HOME:-$HOME/.local/share}/hal/mcp-venv/bin/python}"
+    if [[ -x "$mcp_py" ]]; then
+        run "$mcp_py" -B - "$REPO" <<'EOF'
+import asyncio, statistics, sys, time
+from pathlib import Path
+from unittest import mock
+
+repo = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(repo / "home/.local/lib"))
+BUDGET_MS = 20.0
+
+from hal import ipc, mcp_server
+
+def fake_hypr_json(cmd, **_kw):
+    if cmd == "monitors":
+        return [{"name": "eDP-1", "x": 0, "y": 0, "width": 1920, "height": 1080, "scale": 1, "transform": 0, "focused": True, "dpmsStatus": True, "activeWorkspace": {"name": "1"}}]
+    if cmd == "workspaces":
+        return [{"id": 1, "name": "1", "monitor": "eDP-1", "windows": 1, "hasfullscreen": False}]
+    if cmd == "activewindow":
+        return {"address": "0x1", "class": "com.mitchellh.ghostty", "title": "hal", "workspace": {"name": "1"}, "floating": False, "fullscreen": 0}
+    return [{"address": "0x1", "class": "com.mitchellh.ghostty", "title": "hal", "workspace": {"name": "1"}}]
+
+srv = mcp_server.create_server()
+
+async def bench():
+    with mock.patch.object(ipc, "hypr_json", side_effect=fake_hypr_json), \
+         mock.patch.object(ipc, "qs_hal", return_value={"panel": "none"}):
+        async def once():
+            tools = await srv.list_tools()
+            assert len(tools) == 11
+            await srv.call_tool("hal_window", {"action": "list"})
+            await srv.call_tool("hal_panel", {"action": "status"})
+            await srv.read_resource("hal://state")
+        await once()
+        times = []
+        for _ in range(5):
+            t0 = time.perf_counter()
+            await once()
+            times.append((time.perf_counter() - t0) * 1000.0)
+        med = statistics.median(times)
+        assert med < BUDGET_MS, f"FastMCP dispatch took {med:.2f}ms (>= {BUDGET_MS}ms)"
+
+asyncio.run(bench())
+EOF
+        assert_status 0
+    fi
 }

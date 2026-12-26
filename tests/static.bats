@@ -26,13 +26,13 @@ check_each() {
     return "$bad"
 }
 
-@test "scripts in .local/bin are executable and have a shebang" {
+@test "scripts in .local/bin and .local/libexec/hal are executable and have a shebang" {
     local f first bad=0
     while IFS= read -r f; do
         IFS= read -r first <"$REPO/$f" || true
         [[ -x "$REPO/$f" ]] || { echo "not executable: $f" >&2; bad=1; }
         [[ "$first" == '#!'* ]] || { echo "no shebang: $f" >&2; bad=1; }
-    done < <(repo_files 'home/.local/bin/*' install.sh 'install/*.sh')
+    done < <(repo_files 'home/.local/bin/*' 'home/.local/libexec/hal/*' install.sh 'install/*.sh')
     [[ "$bad" -eq 0 ]]
 }
 
@@ -118,7 +118,7 @@ hypr_lua_verify() {
     python3 -c '
 import importlib.machinery, importlib.util, tomllib
 from pathlib import Path
-p = Path("'"$REPO"'/home/.local/bin/apply-apps")
+p = Path("'"$REPO"'/home/.local/libexec/hal/apply-apps")
 loader = importlib.machinery.SourceFileLoader("apply_apps", str(p))
 spec = importlib.util.spec_from_loader("apply_apps", loader)
 mod = importlib.util.module_from_spec(spec)
@@ -156,6 +156,7 @@ hyprland_verify() {
     mkdir -p "$HOME/.config" "$HOME/.local" "$XDG_RUNTIME_DIR"
     cp -r "$REPO/home/.config/hypr" "$HOME/.config/hypr"
     cp -r "$REPO/home/.local/bin" "$HOME/.local/bin"
+    cp -r "$REPO/home/.local/libexec" "$HOME/.local/libexec"
     rm -f "$HOME/.config/hypr/local.lua"
     [[ -z "${1:-}" ]] || cp "$1" "$HOME/.config/hypr/local.lua"
     # Hyprland 0.57.2's --verify-config segfaults tearing down any hl.timer (and leaves a

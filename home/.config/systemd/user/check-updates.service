@@ -3,4 +3,4 @@ Description=Check for Arch package updates
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/check-updates
+ExecStart=%h/.local/libexec/hal/check-updates

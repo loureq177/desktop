@@ -183,7 +183,7 @@ def list_drives() -> None:
                 f"cloud-drive client {name}"
             )
     if not found:
-        print("No cloud drives configured yet. Run: cloud-drive add")
+        print("No cloud drives configured yet. Run: hal cloud add")
 
 
 def open_page(url: str) -> None:
@@ -199,7 +199,7 @@ def prompt(text: str, default: str = "") -> str:
 
 def ask_google_client(known: tuple[str, str] | None = None) -> tuple[str, str]:
     if not sys.stdin.isatty():
-        die("Google Drive needs your personal OAuth client ID; run 'cloud-drive add' in a terminal")
+        die("Google Drive needs your personal OAuth client ID; run 'hal cloud add' in a terminal")
 
     if known:
         cid, sec = known
@@ -389,7 +389,7 @@ def add(name: str, kind: str = "drive", source: str = "") -> None:
 
         if not done or (kind in OAUTH_TYPES and not remotes().get(name, {}).get("token")):
             subprocess.run(["rclone", "config", "delete", name], capture_output=True)
-            die(f"sign-in did not complete, nothing added (retry: cloud-drive add {name} {kind})")
+            die(f"sign-in did not complete, nothing added (retry: hal cloud add {name} {kind})")
 
     (HOME / name).mkdir(exist_ok=True)
     if not systemctl("enable", "--now", unit(name)):

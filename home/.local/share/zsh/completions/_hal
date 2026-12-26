@@ -19,7 +19,7 @@ _hal() {
   )
   commands=(
     'state:Show full live snapshot of shell & Hyprland'
-    'health:Check Hyprland, Lua, Quickshell IPC, monitors & systemd'
+    'health:Check Hyprland, Lua, Quickshell IPC, runtime logs, monitors & systemd'
     'panel:Open, close, toggle, or inspect Quickshell panels'
     'mode:Control desktop modes (focus, nightlight, awake, battery-care, timer, record, dictation, debug)'
     'audio:Master/mic volume, per-app streams, output & input devices'
@@ -43,10 +43,20 @@ _hal() {
     'sys:System info, pending updates, battery details & reloads'
     'reload:Reload HAL (Quickshell), Hyprland, or both'
     'power:Lock, screensaver, suspend, logout, reboot, or poweroff'
+    'update:Update Arch, Flatpak, firmware, Neovim, uv, and zsh packages'
+    'clean:Clean package caches, orphans, logs, clipboard, and trash'
     'events:Stream live Hyprland socket2 events as NDJSON'
     'eval:Evaluate a Lua expression inside running Hyprland'
     'completions:Print shell completion script (zsh)'
-    'mcp:Run stdio MCP server for AI agents (10 tools + live resources)'
+    'mcp:Run FastMCP stdio server for AI agents (11 tools + live resources)'
+    'screenshot:Interactive screenshot capture (region, fullscreen)'
+    'record-screen:Screen recording capture and controls'
+    'ocr:Interactive screen OCR to clipboard'
+    'wallpaper:List, set, or build thumbnails for wallpapers'
+    'wifi:Join, share, or inspect Wi-Fi networks'
+    'webapp:Launch a browser web app window'
+    'apply-ui:Render theme and ui.toml tokens across apps'
+    'apply-apps:Render apps.toml browser and special workspace configs'
     'help:Show help for a specific command'
     'awake:Shorthand for mode awake'
     'battery-care:Shorthand for mode battery-care'
@@ -91,7 +101,7 @@ _hal() {
     s) cmd=state ;; h) cmd=health ;; p) cmd=panel ;; a) cmd=audio ;;
     bri|b) cmd=brightness ;; w) cmd=window ;; ws) cmd=workspace ;; m) cmd=monitor ;;
     n|notifications) cmd=notif ;; l) cmd=look ;; c) cmd=capture ;; cb) cmd=clipboard ;;
-    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;;
+    k) cmd=keys ;; cfg) cmd=prefs ;; r) cmd=reload ;; sysupdate) cmd=update ;; sysclean) cmd=clean ;;
   esac
 
   case "$cmd" in
@@ -332,6 +342,16 @@ _hal() {
         local -a a=('lock:Lock session' 'screensaver:Start screensaver' 'suspend:Suspend (needs --confirm)' 'logout:Log out (needs --confirm)' 'reboot:Reboot (needs --confirm)' 'poweroff:Power off (needs --confirm)')
         _describe 'action' a
       fi
+      ;;
+    screenshot)
+      (( ${#pos} == 1 )) && compadd region fullscreen
+      ;;
+    wallpaper)
+      (( ${#pos} == 1 )) && compadd list set init thumbs
+      (( ${#pos} == 2 && "$sub" == "set" )) && _hal_dyn wallpapers 'wallpaper'
+      ;;
+    clean)
+      compadd -- --auto -h --help
       ;;
     completions)
       (( ${#pos} == 1 )) && compadd zsh

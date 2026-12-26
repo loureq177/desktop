@@ -150,12 +150,12 @@ end
 
 do
 	local bind = section("Capture")
-	bind("print", "Screenshot", exec("~/.local/bin/screenshot region"))
-	bind("SHIFT + print", "Screenshot of the screen", exec("~/.local/bin/screenshot fullscreen"))
+	bind("print", "Screenshot", exec("~/.local/libexec/hal/screenshot region"))
+	bind("SHIFT + print", "Screenshot of the screen", exec("~/.local/libexec/hal/screenshot fullscreen"))
 	util.machine.binds(bind, exec)
-	bind("SUPER + D", "Dictation", exec("~/.local/bin/dictation"))
+	bind("SUPER + D", "Dictation", exec("~/.local/libexec/hal/dictation"))
 	-- Only while dictation runs: the script turns it on and off (M.dictation_cancel).
-	local cancel = bind("escape", "Cancel dictation", exec("~/.local/bin/dictation cancel"))
+	local cancel = bind("escape", "Cancel dictation", exec("~/.local/libexec/hal/dictation cancel"))
 	if cancel then
 		cancel:set_enabled(false)
 	end

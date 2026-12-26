@@ -4,4 +4,4 @@ ConditionACPower=true
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/sysclean --auto
+ExecStart=%h/.local/libexec/hal/sysclean --auto

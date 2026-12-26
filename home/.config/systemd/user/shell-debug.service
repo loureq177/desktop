@@ -4,7 +4,7 @@ PartOf=hyprland-session.target
 After=hyprland-session.target
 
 [Service]
-ExecStart=%h/.local/bin/shell-debug watch
+ExecStart=%h/.local/libexec/hal/shell-debug watch
 Restart=on-failure
 RestartSec=2
 

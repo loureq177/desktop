@@ -4,7 +4,7 @@ PartOf=hyprland-session.target
 After=hyprland-session.target
 
 [Service]
-ExecStart=%h/.local/bin/bt-agent
+ExecStart=%h/.local/libexec/hal/bt-agent
 Restart=on-failure
 RestartSec=1
 

@@ -185,7 +185,7 @@ Singleton {
 		id: carePrompt
 		onFinished: (code, out) => {
 			if (code === 0 && out.trim() === "enable")
-				Quickshell.execDetached([Commands.bin + "battery-care", "on"]);
+				Quickshell.execDetached([Commands.libexec + "battery-care", "on"]);
 		}
 	}
 

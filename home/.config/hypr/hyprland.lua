@@ -165,8 +165,8 @@ hl.on("hyprland.start", function()
 		"sh -c 'dbus-update-activation-environment --systemd "
 			.. table.concat(exported, " ")
 			.. "; systemctl --user reset-failed; systemctl --user restart hyprland-session.target'",
-		"~/.local/bin/apply-ui --gtk",
-		"~/.local/bin/wallpaper init",
+		"~/.local/libexec/hal/apply-ui --gtk",
+		"~/.local/libexec/hal/wallpaper init",
 	}
 	if apps.browser.exec == "firefox" then
 		table.insert(cmds, "sh -c '[ -x ~/.local/bin/firefox-apply ] && ~/.local/bin/firefox-apply'")

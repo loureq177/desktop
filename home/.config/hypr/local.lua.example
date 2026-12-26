@@ -34,6 +34,6 @@ return {
 
 	-- Hardware-specific binds (e.g. laptop vendor scancodes).
 	-- binds = function(bind, exec)
-	-- 	bind("code:642", "Screenshot", exec("~/.local/bin/screenshot region"))
+	-- 	bind("code:642", "Screenshot", exec("~/.local/libexec/hal/screenshot region"))
 	-- end,
 }
