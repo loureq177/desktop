@@ -170,6 +170,9 @@ function M.create(env)
 	local function rule(m, position, saved, layout_pos)
 		local all = saved or load_displays()
 		local chosen = all[m.output] or {}
+		if chosen.disabled == true then
+			return api.monitor({ output = m.output, disabled = true })
+		end
 		local pos = position
 		if pos ~= PARKED and layout_pos ~= nil then
 			pos = layout_pos
@@ -182,6 +185,7 @@ function M.create(env)
 			scale = chosen.scale or m.scale or 1,
 			transform = chosen.transform or m.transform,
 			vrr = chosen.vrr or m.vrr,
+			disabled = false,
 		})
 	end
 
@@ -189,9 +193,11 @@ function M.create(env)
 		local saved_at_start = load_displays()
 		local active_monitors, active_outputs = {}, {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and m.enabled ~= false and (m.x == nil or m.x > -10000) then
+			local out = monitor_output(m)
+			local disabled = saved_at_start[out] and saved_at_start[out].disabled == true
+			if m.name ~= "FALLBACK" and m.enabled ~= false and not disabled and (m.x == nil or m.x > -10000) then
 				table.insert(active_monitors, m)
-				table.insert(active_outputs, monitor_output(m))
+				table.insert(active_outputs, out)
 			end
 		end
 		local layout = saved_positions_for(saved_at_start, active_outputs)
@@ -250,7 +256,7 @@ function M.create(env)
 	local function externals()
 		local p, out = panel(), {}
 		for _, m in ipairs(api.get_monitors()) do
-			if m.name ~= "FALLBACK" and (p == nil or m.name ~= p.name) then
+			if m.name ~= "FALLBACK" and m.enabled ~= false and (p == nil or m.name ~= p.name) then
 				table.insert(out, m)
 			end
 		end

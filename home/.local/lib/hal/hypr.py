@@ -184,6 +184,24 @@ def op_workspace(action: str = "list", target: str = "", extra: str = "") -> Any
     raise HalError(f"unknown workspace action: {action}")
 
 
+def _resolve_monitor(target: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    if not target:
+        raise HalError("monitor name required")
+    mons = [m for m in (ipc.hypr_json("monitors all") or []) if m.get("name") != "FALLBACK"]
+    needle = target.lower()
+    for m in mons:
+        name = str(m.get("name") or "")
+        desc = str(m.get("description") or "")
+        if needle in {name.lower(), desc.lower(), f"desc:{desc}".lower()}:
+            return m, mons
+    raise HalError(f"monitor not found: {target}")
+
+
+def _monitor_output(mon: dict[str, Any]) -> str:
+    desc = str(mon.get("description") or "")
+    return f"desc:{desc}" if desc else str(mon.get("name") or "")
+
+
 def op_monitor(action: str = "list", target: str = "", extra: str = "") -> Any:
     act = action.lower()
     if act in {"list", "layout"}:
@@ -195,6 +213,25 @@ def op_monitor(action: str = "list", target: str = "", extra: str = "") -> Any:
         mon_part = f", monitor = {ipc.lua_quote(extra)}" if extra else ""
         ipc.hypr_dispatch(f"hl.dsp.dpms({{ action = {ipc.lua_quote(target)}{mon_part} }})")
         return {"dpms": target, "monitor": extra or "all"}
+    if act == "disable":
+        mon, mons = _resolve_monitor(target)
+        active = [m for m in mons if not m.get("disabled") and m.get("x", 0) > -10000]
+        if not mon.get("disabled") and len(active) <= 1:
+            raise HalError("cannot disable the only active display")
+        out = _monitor_output(mon)
+        ipc.hypr_dispatch(f"function() hl.monitor({{ output = {ipc.lua_quote(out)}, disabled = true }}) end")
+        return {"monitor": mon.get("name"), "disabled": True}
+    if act == "enable":
+        mon, _ = _resolve_monitor(target)
+        out = _monitor_output(mon)
+        w, h, hz = mon.get("width") or 0, mon.get("height") or 0, mon.get("refreshRate") or 0
+        mode = f"{w}x{h}@{hz:.2f}" if w > 0 and h > 0 and hz > 0 else "preferred"
+        scale = mon.get("scale") or 1
+        ipc.hypr_dispatch(
+            f"function() hl.monitor({{ output = {ipc.lua_quote(out)}, mode = {ipc.lua_quote(mode)}, "
+            f'position = "auto", scale = {scale}, disabled = false }}) end'
+        )
+        return {"monitor": mon.get("name"), "disabled": False}
     if act == "reload":
         ipc.run([ipc.find_bin("hyprctl"), "reload"], check=True)
         return {"reloaded": True}

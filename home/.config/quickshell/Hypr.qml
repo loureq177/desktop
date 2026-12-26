@@ -17,6 +17,7 @@ Singleton {
 	property var activeSpecials: ({})
 	// The other workspaces, { id, monitor, hasFullscreen, tiled } by id.
 	property var workspaces: []
+	signal monitorsChanged()
 
 	function visibleSpecialOn(screen): string {
 		var name = screen?.name ?? "";
@@ -208,6 +209,10 @@ Singleton {
 			if (ev.name === "changeworkspaceid") {
 				Hyprland.refreshWorkspaces();
 				Hyprland.refreshMonitors();
+			}
+			if (["monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"].includes(ev.name)) {
+				Hyprland.refreshMonitors();
+				root.monitorsChanged();
 			}
 		}
 	}

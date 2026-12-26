@@ -34,7 +34,7 @@ _CMD_ROWS: tuple[tuple[str, tuple[str, ...], str, str], ...] = (
     ("brightness", ("bri", "b"), "hal brightness [status|set|step|<PCT>|±N]", "Display backlight level"),
     ("window", ("w",), "hal window [list|active|focus|close|float|pin|center|swap|fullscreen|move|resize] [ARGS...]", "Manage Hyprland windows"),
     ("workspace", ("ws",), "hal workspace [list|focus|step|special] [ARGS...]", "Switch workspaces & specials"),
-    ("monitor", ("m",), "hal monitor [list|layout|dpms|reload] [ARGS...]", "Inspect monitors & DPMS"),
+    ("monitor", ("m",), "hal monitor [list|layout|dpms|disable|enable|reload] [ARGS...]", "Inspect monitors, disable/enable & DPMS"),
     ("notif", ("n",), "hal notif [list|dismiss|dismiss-app|activate|invoke|clear] [ARGS...]", "Manage desktop notifications"),
     ("look", ("l",), "hal look [status|dump|themes|theme|accent|wallpapers|wallpaper|set|reset] [VAL]", "Themes, accents, wallpapers & ui.toml"),
     ("net", (), "hal net [status|wifi|bt|dns|tailscale|vpn] [ACT] [TARGET]", "Wi-Fi, Bluetooth, DNS, Tailscale & VPN"),

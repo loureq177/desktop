@@ -24,7 +24,8 @@ Singleton {
 	readonly property string configDir: Quickshell.env("XDG_CONFIG_HOME") || Quickshell.env("HOME") + "/.config"
 	readonly property string savedPath: configDir + "/hypr/settings.lua"
 
-	readonly property var monitors: Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK")
+	property var allMonitors: []
+	readonly property var monitors: allMonitors.length > 0 ? allMonitors : Hyprland.monitors.values.map(m => m?.lastIpcObject).filter(m => m && m.name && m.name !== "FALLBACK")
 	property var savedDisplays: ({})
 
 	// Left out: ui.toml-managed look.lua options, Xwayland (xwayland-satellite),
@@ -148,9 +149,10 @@ Singleton {
 	readonly property var accentPresets: uiChoices.accents ?? []
 
 	function refresh(): void {
-		if (!describe.running && hyprOptions.length === 0)
-			describe.running = true;
+		if (!hyprDescribe.running && hyprOptions.length === 0)
+			hyprDescribe.running = true;
 		Hyprland.refreshMonitors();
+		monitorsAllQuery.run();
 		refreshUi(Object.keys(root.uiChoices).length === 0);
 		Theme.refreshWallpapers();
 		if (!bedtimeGet.running)
@@ -372,7 +374,16 @@ Singleton {
 				isChanged: () => root.displayChanged(output, fields),
 				reset: () => root.resetDisplayFields(output, fields)
 			}, extra);
+			var enabledRow = item({
+				id: "display:" + m.name + ":enabled", name: m.name + " enabled", label: "Enabled",
+				keywords: "monitors screens disable enable power off on", kind: "bool",
+				value: !m.disabled, icon: "power",
+				apply: v => root.setDisplayEnabled(m, v)
+			}, ["disabled"]);
+			if (m.disabled)
+				return list.concat([enabledRow]);
 			return list.concat([
+				enabledRow,
 				item({
 					id: "display:" + m.name + ":mode", name: m.name + " mode", label: "Resolution and refresh",
 					value: modeNow, icon: "monitor",
@@ -1002,10 +1013,10 @@ Singleton {
 				root.write();
 			} else {
 				root.lastError = said.replace(/^error: .*?:1: /, "");
-				describe.answer = undefined;
+				hyprDescribe.answer = undefined;
 			}
-			if (!Hypr.evalBusy && !describe.running)
-				describe.running = true;
+			if (!Hypr.evalBusy && !hyprDescribe.running)
+				hyprDescribe.running = true;
 		});
 	}
 
@@ -1015,6 +1026,41 @@ Singleton {
 		root.saved = next;
 		reloadWhenSaved = true;
 		write();
+	}
+
+	function setDisplayEnabled(m: var, enabled: bool): void {
+		var out = M.displayOutput(m);
+		if (!enabled && root.monitors.filter(mon => M.isActiveMonitor(mon)).length <= 1) {
+			root.lastError = "Cannot disable the only active display";
+			return;
+		}
+		if (enabled) {
+			// Clear `disabled` in displays.lua first; displaysFile.onSaved runs workspaces.forget() once flushed.
+			var cleared = Object.assign({}, root.savedDisplays);
+			if (cleared[out]) {
+				var cur = Object.assign({}, cleared[out]);
+				delete cur.disabled;
+				if (Object.keys(cur).length === 0)
+					delete cleared[out];
+				else
+					cleared[out] = cur;
+			}
+			root.savedDisplays = cleared;
+			root.pendingForget = root.pendingForget.concat([out]);
+			root.writeDisplays();
+			return;
+		}
+		Hypr.evalLua(M.monitorCall(m, root.savedDisplays, { disabled: true }), said => {
+			if (said === "ok") {
+				var next = Object.assign({}, root.savedDisplays);
+				next[out] = Object.assign({}, next[out], { disabled: true });
+				root.savedDisplays = next;
+				root.writeDisplays();
+			} else {
+				root.lastError = said.replace(/^error: .*?:1: /, "");
+			}
+			monitorsAfter.restart();
+		});
 	}
 
 	function setDisplay(m: var, change: var): void {
@@ -1099,20 +1145,41 @@ Singleton {
 	}
 
 	Process {
-		id: describe
+		id: hyprDescribe
 		property var answer
 		command: ["hyprctl", "descriptions", "-j"]
 		stdout: StdioCollector {
 			onStreamFinished: {
-				if (this.text === describe.answer)
+				if (this.text === hyprDescribe.answer)
 					return;
 				try {
 					root.hyprOptions = JSON.parse(this.text);
-					describe.answer = this.text;
+					hyprDescribe.answer = this.text;
 				} catch (e) {
 					root.lastError = "hyprctl descriptions: " + e;
 				}
 			}
+		}
+	}
+
+	CommandRunner {
+		id: monitorsAllQuery
+		command: ["hyprctl", "monitors", "all", "-j"]
+		onFinished: (code, out) => {
+			if (code !== 0)
+				return;
+			try {
+				var list = JSON.parse(out);
+				if (Array.isArray(list))
+					root.allMonitors = list.filter(m => m && m.name && m.name !== "FALLBACK");
+			} catch (e) {}
+		}
+	}
+
+	Connections {
+		target: Hypr
+		function onMonitorsChanged() {
+			monitorsAllQuery.run();
 		}
 	}
 
@@ -1143,7 +1210,10 @@ Singleton {
 	Timer {
 		id: monitorsAfter
 		interval: 300
-		onTriggered: Hyprland.refreshMonitors()
+		onTriggered: {
+			Hyprland.refreshMonitors();
+			monitorsAllQuery.run();
+		}
 	}
 
 	FileView {
@@ -1169,7 +1239,7 @@ Singleton {
 		onSaved: {
 			if (root.reloadWhenSaved) {
 				root.reloadWhenSaved = false;
-				Hypr.reload(() => { if (!describe.running) describe.running = true; });
+				Hypr.reload(() => { if (!hyprDescribe.running) hyprDescribe.running = true; });
 			}
 		}
 		onLoaded: root.saved = M.parseTable(this.text(), true)

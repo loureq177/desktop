@@ -1805,6 +1805,26 @@ asyncio.run(run())
             with self.assertRaises(self.hal_pkg.HalError):
                 self.hypr.op_window("float", "bogus", "firefox")
 
+    def test_op_monitor_disable_and_enable_guards_last_active(self):
+        dispatches: list[str] = []
+        two = [
+            {"name": "eDP-1", "description": "Panel", "x": 0, "y": 0, "width": 1920, "height": 1080, "refreshRate": 60, "scale": 1, "disabled": False},
+            {"name": "DP-7", "description": "Ext", "x": 1920, "y": 0, "width": 1920, "height": 1080, "refreshRate": 60, "scale": 0.9, "disabled": False},
+        ]
+        one = [two[0], {**two[1], "disabled": True}]
+        with mock.patch.object(self.ipc, "hypr_json", return_value=two), \
+             mock.patch.object(self.ipc, "hypr_dispatch", side_effect=dispatches.append):
+            res = self.hypr.op_monitor("disable", "DP-7")
+            self.assertTrue(res["disabled"])
+            self.assertIn("disabled = true", dispatches[-1])
+        with mock.patch.object(self.ipc, "hypr_json", return_value=one), \
+             mock.patch.object(self.ipc, "hypr_dispatch", side_effect=dispatches.append):
+            with self.assertRaises(self.hal_pkg.HalError):
+                self.hypr.op_monitor("disable", "eDP-1")
+            res_en = self.hypr.op_monitor("enable", "DP-7")
+            self.assertFalse(res_en["disabled"])
+            self.assertIn("disabled = false", dispatches[-1])
+
     def test_op_sys_updates_queries_checkupdates_and_pacdiff(self):
         def fake_run(argv, **_kw):
             if argv == ["checkupdates"]:

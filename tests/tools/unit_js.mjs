@@ -368,6 +368,13 @@ test("SettingsModel quotes, formats, and round-trips flat, raw, and nested Lua t
 		SettingsModel.monitorCall(mon, { "desc:Monitor B": { vrr: 2 } }, { scale: 1.25 }),
 		'hl.monitor({ output = "desc:Monitor B", mode = "2560x1440@60.00", position = "0x0", scale = 1.25, transform = 0, vrr = 2 })'
 	);
+	assert.equal(
+		SettingsModel.monitorCall(mon, {}, { disabled: true }),
+		'hl.monitor({ output = "desc:Monitor B", disabled = true })'
+	);
+	assert.equal(SettingsModel.isActiveMonitor({ x: 0, disabled: false }), true);
+	assert.equal(SettingsModel.isActiveMonitor({ x: 0, disabled: true }), false);
+	assert.equal(SettingsModel.isActiveMonitor({ x: -20000, disabled: false }), false);
 });
 
 test("SettingsModel parses idle.conf, XKB layouts, and display 1/120 scales", () => {
