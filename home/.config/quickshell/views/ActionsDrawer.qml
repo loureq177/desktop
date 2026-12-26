@@ -195,6 +195,15 @@ Drawer {
 		}
 	}
 
+	function insertActiveTile(id: string, toIdx: int): void {
+		var ids = activeTileSpecs.map(t => t.id);
+		if (ids.includes(id))
+			return;
+		var clamped = Math.max(0, Math.min(ids.length, toIdx));
+		ids.splice(clamped, 0, id);
+		saveQuickActions(ids);
+	}
+
 	function moveActiveTile(fromIdx: int, toIdx: int): void {
 		var ids = activeTileSpecs.map(t => t.id);
 		if (fromIdx < 0 || fromIdx >= ids.length)
@@ -1020,37 +1029,128 @@ Drawer {
 			onPageRequested: Panels.open("launcher", "settings", { section: "displays", back: { panel: "actions" } })
 		}
 
-		// Live 2-column tile grid with inline drag-and-drop overlay in edit mode.
+		// Live 2-column tile grid and available shelf under one drag-and-drop overlay in edit mode.
 		Item {
 			id: gridHost
 			Layout.fillWidth: true
-			implicitHeight: tileGrid.implicitHeight
+			implicitHeight: editCol.implicitHeight
 
-			GridLayout {
-				id: tileGrid
+			ColumnLayout {
+				id: editCol
 				anchors.left: parent.left
 				anchors.right: parent.right
-				columns: 2
-				columnSpacing: 8
-				rowSpacing: 8
+				spacing: 10
 
-				Repeater {
-					id: tileRepeater
-					model: win.activeTileSpecs
+				GridLayout {
+					id: tileGrid
+					Layout.fillWidth: true
+					columns: 2
+					columnSpacing: 8
+					rowSpacing: 8
 
-					delegate: Tile {
-						required property var modelData
-						required property int index
-						tileIndex: index
-						tileId: modelData.id
-						key: modelData.key
-						title: modelData.title
-						icon: modelData.icon
-						subtitle: modelData.subtitle
-						active: modelData.active
-						tint: modelData.tint
-						page: modelData.page
-						toggle: modelData.toggle
+					Repeater {
+						id: tileRepeater
+						model: win.activeTileSpecs
+
+						delegate: Tile {
+							required property var modelData
+							required property int index
+							tileIndex: index
+							tileId: modelData.id
+							key: modelData.key
+							title: modelData.title
+							icon: modelData.icon
+							subtitle: modelData.subtitle
+							active: modelData.active
+							tint: modelData.tint
+							page: modelData.page
+							toggle: modelData.toggle
+						}
+					}
+				}
+
+				// Available tiles shelf shown directly below the active grid during live edit.
+				Rectangle {
+					visible: win.editing && win.inactiveTileSpecs.length > 0
+					Layout.fillWidth: true
+					Layout.preferredHeight: 1
+					color: Theme.border
+				}
+
+				StyledText {
+					visible: win.editing && win.inactiveTileSpecs.length > 0
+					text: "AVAILABLE"
+					font.pixelSize: Theme.fontSizeTiny
+					font.bold: true
+					font.letterSpacing: 0.8
+					color: Theme.textMuted
+				}
+
+				GridLayout {
+					id: availGrid
+					visible: win.editing && win.inactiveTileSpecs.length > 0
+					Layout.fillWidth: true
+					columns: 2
+					columnSpacing: 8
+					rowSpacing: 6
+
+					Repeater {
+						model: win.inactiveTileSpecs
+
+						delegate: Rectangle {
+							id: availTile
+							required property var modelData
+							required property int index
+							readonly property bool selected: win.editing && win.editInAvailable && win.editIndex === index
+
+							Layout.fillWidth: true
+							Layout.preferredWidth: 1
+							Layout.preferredHeight: 46
+							radius: Theme.roundingElement
+							opacity: win.dragId === availTile.modelData.id ? 0.25 : 1
+							color: availTile.selected ? Theme.hoverBg : Theme.raised
+							border.color: availTile.selected ? Theme.accentBlue : Theme.tileBorder
+							border.width: availTile.selected ? Theme.borderSize : Theme.hairline
+
+							Behavior on color { ColorAnimation { duration: Theme.animFast } }
+							Behavior on opacity { NumberAnimation { duration: Theme.animFast } }
+
+							RowLayout {
+								anchors.fill: parent
+								anchors.leftMargin: 10
+								anchors.rightMargin: 10
+								spacing: 8
+
+								Rectangle {
+									Layout.preferredWidth: 28
+									Layout.preferredHeight: 28
+									radius: Theme.roundingSubtle
+									color: Theme.raisedBg
+
+									LineIcon {
+										anchors.centerIn: parent
+										name: availTile.modelData.icon
+										size: 15
+										color: availTile.selected ? Theme.textMain : Theme.textDim
+									}
+								}
+
+								StyledText {
+									Layout.fillWidth: true
+									text: availTile.modelData.title
+									font.pixelSize: Theme.fontSizeSmall
+									color: availTile.selected ? Theme.textMain : Theme.textDim
+									elide: Text.ElideRight
+								}
+
+								StyledText {
+									text: "+"
+									font.pixelSize: Theme.fontSizeLarge
+									font.bold: true
+									color: availTile.selected ? Theme.accentBlue : Theme.textMuted
+								}
+							}
+						}
 					}
 				}
 			}
@@ -1058,13 +1158,14 @@ Drawer {
 			// Drag & remove overlay active only in edit mode so mid-drag model updates never drop the pointer.
 			MouseArea {
 				id: dragOverlay
-				anchors.fill: tileGrid
+				anchors.fill: editCol
 				visible: win.editing
 				hoverEnabled: true
 				z: 10
 				cursorShape: win.dragId !== "" ? Qt.ClosedHandCursor : Qt.OpenHandCursor
 
 				property int pressIdx: -1
+				property bool pressFromAvailable: false
 				property real pressX: 0
 				property real pressY: 0
 				property real grabOffX: 0
@@ -1075,11 +1176,21 @@ Drawer {
 				readonly property real cellW: (tileGrid.width - 8) / 2
 				readonly property real cellStrideX: cellW + 8
 				readonly property real cellStrideY: win.tileHeight + 8
+				readonly property real availStrideY: 46 + 6
 
 				function cellAt(px: real, py: real): int {
 					var col = px >= cellStrideX ? 1 : 0;
 					var row = Math.max(0, Math.floor(py / cellStrideY));
 					return row * 2 + col;
+				}
+
+				function availCellAt(px: real, py: real): int {
+					if (!availGrid.visible || py < availGrid.y || py > availGrid.y + availGrid.height)
+						return -1;
+					var col = px >= cellStrideX ? 1 : 0;
+					var row = Math.max(0, Math.floor((py - availGrid.y) / availStrideY));
+					var idx = row * 2 + col;
+					return idx >= 0 && idx < win.inactiveTileSpecs.length ? idx : -1;
 				}
 
 				function isOnRemove(px: real, py: real, idx: int): bool {
@@ -1092,32 +1203,70 @@ Drawer {
 					return localX >= cellW - 30 && localX <= cellW && localY >= 0 && localY <= 30;
 				}
 
+				function resetDrag(): void {
+					win.dragId = "";
+					pressIdx = -1;
+					pressFromAvailable = false;
+					hitRemove = false;
+					dragSpec = null;
+				}
+
 				onPressed: mouse => {
-					var idx = cellAt(mouse.x, mouse.y);
-					if (idx < 0 || idx >= win.activeTileSpecs.length) {
-						pressIdx = -1;
+					if (mouse.y <= tileGrid.height) {
+						var idx = cellAt(mouse.x, mouse.y);
+						if (idx < 0 || idx >= win.activeTileSpecs.length) {
+							resetDrag();
+							return;
+						}
+						win.editInAvailable = false;
+						win.editIndex = idx;
+						pressIdx = idx;
+						pressFromAvailable = false;
+						pressX = mouse.x;
+						pressY = mouse.y;
+						var col = idx % 2;
+						var row = Math.floor(idx / 2);
+						grabOffX = mouse.x - col * cellStrideX;
+						grabOffY = mouse.y - row * cellStrideY;
+						hitRemove = isOnRemove(mouse.x, mouse.y, idx);
+						dragSpec = win.activeTileSpecs[idx];
+						mainPage.forceActiveFocus();
 						return;
 					}
-					win.editInAvailable = false;
-					win.editIndex = idx;
-					pressIdx = idx;
+					var availIdx = availCellAt(mouse.x, mouse.y);
+					if (availIdx < 0) {
+						resetDrag();
+						return;
+					}
+					win.editInAvailable = true;
+					win.editIndex = availIdx;
+					pressIdx = availIdx;
+					pressFromAvailable = true;
 					pressX = mouse.x;
 					pressY = mouse.y;
-					var col = idx % 2;
-					var row = Math.floor(idx / 2);
-					grabOffX = mouse.x - col * cellStrideX;
-					grabOffY = mouse.y - row * cellStrideY;
-					hitRemove = isOnRemove(mouse.x, mouse.y, idx);
-					dragSpec = win.activeTileSpecs[idx];
+					var aCol = availIdx % 2;
+					var aRow = Math.floor(availIdx / 2);
+					grabOffX = mouse.x - aCol * cellStrideX;
+					grabOffY = Math.min(win.tileHeight / 2, Math.max(0, mouse.y - (availGrid.y + aRow * availStrideY)));
+					hitRemove = false;
+					dragSpec = win.inactiveTileSpecs[availIdx];
 					mainPage.forceActiveFocus();
 				}
 
 				onPositionChanged: mouse => {
 					if (pressIdx < 0) {
-						var hoverIdx = cellAt(mouse.x, mouse.y);
-						if (hoverIdx >= 0 && hoverIdx < win.activeTileSpecs.length) {
-							win.editInAvailable = false;
-							win.editIndex = hoverIdx;
+						if (mouse.y <= tileGrid.height) {
+							var hoverIdx = cellAt(mouse.x, mouse.y);
+							if (hoverIdx >= 0 && hoverIdx < win.activeTileSpecs.length) {
+								win.editInAvailable = false;
+								win.editIndex = hoverIdx;
+							}
+						} else {
+							var availHover = availCellAt(mouse.x, mouse.y);
+							if (availHover >= 0) {
+								win.editInAvailable = true;
+								win.editIndex = availHover;
+							}
 						}
 						return;
 					}
@@ -1130,6 +1279,16 @@ Drawer {
 						return;
 					dragGhost.x = Math.max(-8, Math.min(gridHost.width - dragGhost.width + 8, mouse.x - grabOffX));
 					dragGhost.y = Math.max(-8, Math.min(gridHost.height - dragGhost.height + 8, mouse.y - grabOffY));
+					if (pressFromAvailable) {
+						if (mouse.y <= tileGrid.height + 16) {
+							var insertAt = Math.max(0, Math.min(win.activeTileSpecs.length, cellAt(mouse.x, mouse.y)));
+							win.insertActiveTile(dragSpec.id, insertAt);
+							pressFromAvailable = false;
+							win.editInAvailable = false;
+							win.editIndex = insertAt;
+						}
+						return;
+					}
 					var target = Math.max(0, Math.min(win.activeTileSpecs.length - 1, cellAt(mouse.x, mouse.y)));
 					var cur = win.activeTileSpecs.findIndex(t => t.id === win.dragId);
 					if (cur >= 0 && target !== cur) {
@@ -1139,20 +1298,14 @@ Drawer {
 				}
 
 				onReleased: mouse => {
-					if (hitRemove && pressIdx >= 0 && dragSpec && isOnRemove(mouse.x, mouse.y, pressIdx))
+					if (pressFromAvailable && win.dragId === "" && dragSpec)
+						win.addAvailableTile(dragSpec.id);
+					else if (hitRemove && pressIdx >= 0 && dragSpec && isOnRemove(mouse.x, mouse.y, pressIdx))
 						win.removeActiveTile(dragSpec.id);
-					win.dragId = "";
-					pressIdx = -1;
-					hitRemove = false;
-					dragSpec = null;
+					resetDrag();
 				}
 
-				onCanceled: {
-					win.dragId = "";
-					pressIdx = -1;
-					hitRemove = false;
-					dragSpec = null;
-				}
+				onCanceled: resetDrag()
 			}
 
 			// Floating lifted preview card while dragging a tile.
@@ -1194,100 +1347,6 @@ Drawer {
 						text: dragOverlay.dragSpec?.title ?? ""
 						font.bold: true
 						elide: Text.ElideRight
-					}
-				}
-			}
-		}
-
-		// Available tiles shelf shown directly below the active grid during live edit.
-		Rectangle {
-			visible: win.editing && win.inactiveTileSpecs.length > 0
-			Layout.fillWidth: true
-			Layout.preferredHeight: 1
-			color: Theme.border
-		}
-
-		StyledText {
-			visible: win.editing && win.inactiveTileSpecs.length > 0
-			text: "AVAILABLE"
-			font.pixelSize: Theme.fontSizeTiny
-			font.bold: true
-			font.letterSpacing: 0.8
-			color: Theme.textMuted
-		}
-
-		GridLayout {
-			visible: win.editing && win.inactiveTileSpecs.length > 0
-			Layout.fillWidth: true
-			columns: 2
-			columnSpacing: 8
-			rowSpacing: 6
-
-			Repeater {
-				model: win.inactiveTileSpecs
-
-				delegate: Rectangle {
-					id: availTile
-					required property var modelData
-					required property int index
-					readonly property bool selected: win.editing && win.editInAvailable && win.editIndex === index
-
-					Layout.fillWidth: true
-					Layout.preferredWidth: 1
-					Layout.preferredHeight: 46
-					radius: Theme.roundingElement
-					color: availArea.containsMouse || availTile.selected ? Theme.hoverBg : Theme.raised
-					border.color: availTile.selected ? Theme.accentBlue : Theme.tileBorder
-					border.width: availTile.selected ? Theme.borderSize : Theme.hairline
-
-					Behavior on color { ColorAnimation { duration: Theme.animFast } }
-
-					RowLayout {
-						anchors.fill: parent
-						anchors.leftMargin: 10
-						anchors.rightMargin: 10
-						spacing: 8
-
-						Rectangle {
-							Layout.preferredWidth: 28
-							Layout.preferredHeight: 28
-							radius: Theme.roundingSubtle
-							color: Theme.raisedBg
-
-							LineIcon {
-								anchors.centerIn: parent
-								name: availTile.modelData.icon
-								size: 15
-								color: availTile.selected || availArea.containsMouse ? Theme.textMain : Theme.textDim
-							}
-						}
-
-						StyledText {
-							Layout.fillWidth: true
-							text: availTile.modelData.title
-							font.pixelSize: Theme.fontSizeSmall
-							color: availTile.selected || availArea.containsMouse ? Theme.textMain : Theme.textDim
-							elide: Text.ElideRight
-						}
-
-						StyledText {
-							text: "+"
-							font.pixelSize: Theme.fontSizeLarge
-							font.bold: true
-							color: availTile.selected || availArea.containsMouse ? Theme.accentBlue : Theme.textMuted
-						}
-					}
-
-					MouseArea {
-						id: availArea
-						anchors.fill: parent
-						hoverEnabled: true
-						cursorShape: Qt.PointingHandCursor
-						onEntered: {
-							win.editInAvailable = true;
-							win.editIndex = availTile.index;
-						}
-						onClicked: win.addAvailableTile(availTile.modelData.id)
 					}
 				}
 			}
